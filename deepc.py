@@ -29,11 +29,11 @@ Last Modified: 15/10/24
 
 import math
 from dataclasses import dataclass, field
+import csv
 import matplotlib.pyplot as plt
 import cvxpy
 import numpy as np
 import copy
-import f1tenth_planning.control.deepc.preprocessing as pp
 from f1tenth_planning.utils.utils import nearest_point
 from scipy.linalg import block_diag
 from scipy.sparse import block_diag, csc_matrix, diags
@@ -357,13 +357,13 @@ class DeePCPlanner:
         :return: optimal acceleration and steering strateg
         """
         # DeePC Read data matrix
-        data_matrix = pp.read_data(self.config.FILEPATH)
+        data_matrix = self.read_data(self.config.FILEPATH)
         # DeePC Create input and output trajectory matrices from data matrix
-        self.input_matrix, self.output_matrix = pp.make_input_output_matrices(data_matrix, self.config.Tini, self.config.TK)
+        self.input_matrix, self.output_matrix = self.make_input_output_matrices(data_matrix, self.config.Tini, self.config.TK)
         # DeePC Normalize initial positions to always be [0, 0]
-        self.output_matrix = pp.normalize_positions(self.output_matrix)
+        self.output_matrix = self.normalize_positions(self.output_matrix)
         # DeePC Normalize initial yaw to always be 0
-        self.output_matrix = pp.normalize_heading_angle(self.output_matrix)
+        self.output_matrix = self.normalize_heading_angle(self.output_matrix)
         
         self.number_of_trajectories = self.input_matrix.shape[1]
 
@@ -780,3 +780,121 @@ class DeePCPlanner:
             self.ox,
             self.oy,
         )
+    
+    def read_data(self, filename):
+
+        # Initialize variables to store parameter value and data matrix
+        sample_time = None
+        data_matrix = []
+
+        # Open the CSV file
+        with open(filename, 'r') as csvfile:
+            csvreader = csv.reader(csvfile, delimiter=' ')
+            
+            # Read the first row to get the parameter value
+            #sample_time = next(csvreader)[0]
+            
+            # Iterate over the remaining rows and append them to the data matrix
+            for row in csvreader:
+                data_matrix.append(row)
+
+            data_matrix = np.array(data_matrix)
+
+        return data_matrix
+    
+    def make_input_output_matrices(self, data_matrix, estimation_horizon, prediction_horizon):
+        # parameters
+        number_of_inputs = 2
+        number_of_outputs = 4
+
+        # split data into inputs and outputs
+        input_matrix = data_matrix[:,:number_of_inputs]
+        output_matrix = data_matrix[:,number_of_inputs:]
+
+        subtrajectory_length = estimation_horizon + prediction_horizon
+
+        input_hankel_matrix = self.make_hankel_matrix(input_matrix, subtrajectory_length)
+        output_hankel_matrix = self.make_hankel_matrix(output_matrix, subtrajectory_length)
+
+        return input_hankel_matrix, output_hankel_matrix
+
+    def make_hankel_matrix(self, trajectory, subtrajectory_length):
+        # Define parameters
+        trajectory_length = trajectory.shape[0]  # Length of long trajectory
+        number_of_values_per_timestep = trajectory.shape[1] # number of values per timestep, e.g. number of inputs and outputs
+        number_of_subtrajectories = trajectory_length - subtrajectory_length + 1
+
+        # Create an empty matrix to hold subtrajectories
+        hankel_matrix = np.zeros((subtrajectory_length*number_of_values_per_timestep, number_of_subtrajectories))
+
+        for i in range(number_of_subtrajectories):
+            hankel_matrix[:, i] = trajectory[i:i+subtrajectory_length, :].flatten('C')
+
+        return hankel_matrix
+
+    def normalize_positions(self, output_matrix):
+        number_of_trajectories = output_matrix.shape[1]
+
+        for i in range(number_of_trajectories):
+            trajectory = output_matrix[:,i]
+            #print("before")
+            #print(trajectory)
+            reference_x_position = copy.copy(trajectory[16])
+            reference_y_position = copy.copy(trajectory[17])
+
+            for j in range(int(len(trajectory)/4)):
+                trajectory[j*4] = trajectory[j*4] - reference_x_position
+                trajectory[j*4+1] = trajectory[j*4+1] - reference_y_position
+            #print("after")
+            #print(trajectory)
+        
+        return output_matrix
+
+
+    def normalize_heading_angle(self, output_matrix):
+        number_of_trajectories = output_matrix.shape[1]
+        #fig, ax = plt.subplots()
+
+        for i in range(number_of_trajectories):
+            trajectory = output_matrix[:,i]
+            #print("before")
+            #print(output_matrix[:,i])
+            #ax.plot(trajectory[0::4], trajectory[1::4],label="before")
+            #plt.arrow(trajectory[16], trajectory[17], np.cos(trajectory[19])/10, np.sin(trajectory[19])/10)
+            #print("before")
+            #print(trajectory)
+            #reference_heading_angle = copy.copy(trajectory[19])
+            reference_heading_angle = copy.copy(trajectory[19])
+            reference_x_position = copy.copy(trajectory[16])
+            reference_y_position = copy.copy(trajectory[17])
+
+            for j in range(int(len(trajectory)/4)):
+                x_position = copy.copy(trajectory[j*4])
+                y_position = copy.copy(trajectory[j*4+1])
+                # rotate around origin by heading angle
+                trajectory[j*4] = (x_position-reference_x_position)*np.cos(-reference_heading_angle) - (y_position-reference_y_position)*np.sin(-reference_heading_angle) + reference_x_position
+                trajectory[j*4+1] = (y_position-reference_y_position)*np.cos(-reference_heading_angle) + (x_position-reference_x_position)*np.sin(-reference_heading_angle) + reference_y_position
+                # normalize heading angle
+                new_heading = (trajectory[j*4+3]-reference_heading_angle)
+                if new_heading > np.pi:
+                    trajectory[j*4+3] = -2*np.pi + new_heading
+                    #trajectory[j*4+3] = -(new_heading%np.pi)
+                elif new_heading < -np.pi:
+                    trajectory[j*4+3] = 2*np.pi + new_heading
+                else:
+                    trajectory[j*4+3] = new_heading
+            #print("after")
+            #print(output_matrix[:,i])
+            #ax.plot(trajectory[0::4], trajectory[1::4], label="after")
+            #plt.arrow(trajectory[16], trajectory[17], np.cos(trajectory[19])/10, np.sin(trajectory[19])/10)
+            #print("after")
+            #print(trajectory)
+            #plt.legend(loc="upper left")
+            #plt.show(block=False)
+            #plt.pause(0.2)
+
+            #plt.cla()
+        
+        return output_matrix
+
+    
