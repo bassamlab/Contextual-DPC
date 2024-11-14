@@ -29,6 +29,8 @@ Last Modified: 15/10/24
 
 import math
 from dataclasses import dataclass, field
+from typing import Tuple
+from numpy.typing import NDArray
 import csv
 import matplotlib.pyplot as plt
 import cvxpy
@@ -46,19 +48,20 @@ class deepc_config:
     NU: int = 2  # length of input vector: u = = [steering speed, acceleration]
     TK: int = 5  # finite time horizon length kinematic
     Tini: int = 5 # number of past inputs and outputs used for implicit state estimation
+    NUM_TRAJ = 200 # number of trajectories to sample from the data matrix
     Rk: list = field(
-        default_factory=lambda: np.diag([0.1, 1.0])
+        default_factory=lambda: np.diag([0.1, 10.0])
     )  # input cost matrix, penalty for inputs - [accel, steering_speed]
     Rdk: list = field(
-        default_factory=lambda: np.diag([0.1, 1.0])
+        default_factory=lambda: np.diag([0.1, 10.0])
     )  # input difference cost matrix, penalty for change of inputs - [accel, steering_speed]
     Qk: list = field(
-        default_factory=lambda: np.diag([18.5, 18.5, 3.5, 0.1])
+        default_factory=lambda: np.diag([10, 10, 3.5, 0.1])
     )  # state error cost matrix, for the the next (T) prediction time steps [x, y, v, yaw]
     Qfk: list = field(
-        default_factory=lambda: np.diag([18.5, 18.5, 3.5, 0.1])
+        default_factory=lambda: np.diag([5, 5, 3.5, 0.1])
     )  # final state error matrix, penalty  for the final state constraints: [x, y, v, yaw]
-    LAMBDA_g: float = 100 # Weight for regularization of g
+    LAMBDA_g: float = 50 # Weight for regularization of g
     LAMBDA_sigma: float = 100000 # Weight for slack variable sigma
     N_IND_SEARCH: int = 20  # Search index number
     DTK: float = 0.1  # time step [s] kinematic
@@ -364,6 +367,9 @@ class DeePCPlanner:
         self.output_matrix = self.normalize_positions(self.output_matrix)
         # DeePC Normalize initial yaw to always be 0
         self.output_matrix = self.normalize_heading_angle(self.output_matrix)
+
+        self.input_matrix, self.output_matrix = self.leverage_score_sampling(self.input_matrix, self.output_matrix, self.config.NUM_TRAJ)
+        #self.input_matrix, self.output_matrix = self.random_sampling(self.input_matrix, self.output_matrix, self.config.NUM_TRAJ)
         
         self.number_of_trajectories = self.input_matrix.shape[1]
 
@@ -896,5 +902,116 @@ class DeePCPlanner:
             #plt.cla()
         
         return output_matrix
-
     
+    def leverage_score_sampling(
+        self,
+        input_matrix: NDArray[np.float64],
+        output_matrix: NDArray[np.float64],
+        num_columns_to_sample: int
+    ) -> Tuple[NDArray[np.float64], NDArray[np.float64]]:
+        """
+        Perform leverage score sampling to select a subset of columns from input_matrix and output_matrix
+        based on leverage scores calculated from the output_matrix.
+
+        Parameters:
+            input_matrix (NDArray[np.float64]): The input matrix from which corresponding columns are sampled.
+            output_matrix (NDArray[np.float64]): The output matrix used to calculate leverage scores for sampling.
+            num_columns_to_sample (int): The number of columns to sample from the matrices.
+
+        Returns:
+            Tuple[NDArray[np.float64], NDArray[np.float64]]: Reduced input and output matrices with the same sampled columns.
+        """
+        # Check if both matrices have the same number of columns
+        if input_matrix.shape[1] != output_matrix.shape[1]:
+            raise ValueError("Input and output matrices must have the same number of columns.")
+        
+        # Check if num_columns_to_sample is valid
+        if num_columns_to_sample > output_matrix.shape[1]:
+            raise ValueError("num_columns_to_sample cannot be greater than the number of columns in the matrices.")
+
+        # Step 1: Compute leverage scores using SVD on the output_matrix
+        U, s, Vt = np.linalg.svd(output_matrix, full_matrices=False)
+        leverage_scores = np.sum(Vt**2, axis=0)  # Sum of squared rows of Vt for leverage scores
+
+        # Step 2: Normalize leverage scores to form a probability distribution
+        probabilities = leverage_scores / np.sum(leverage_scores)
+
+        # Step 3: Sample indices based on leverage scores
+        selected_indices = np.random.choice(output_matrix.shape[1], size=num_columns_to_sample, replace=False, p=probabilities)
+
+        # Step 4: Select the same columns from both matrices based on sampled indices
+        reduced_input_matrix = input_matrix[:, selected_indices]
+        reduced_output_matrix = output_matrix[:, selected_indices]
+
+        return reduced_input_matrix, reduced_output_matrix
+
+    def deterministic_leverage_score_sampling(
+        self,
+        input_matrix: NDArray[np.float64],
+        output_matrix: NDArray[np.float64],
+        num_columns_to_sample: int
+    ) -> Tuple[NDArray[np.float64], NDArray[np.float64]]:
+        """
+        Perform deterministic leverage score sampling by selecting the top columns based on leverage scores.
+
+        Parameters:
+            input_matrix (NDArray[np.float64]): The input matrix from which corresponding columns are sampled.
+            output_matrix (NDArray[np.float64]): The output matrix used to calculate leverage scores for sampling.
+            num_columns_to_sample (int): The number of columns to deterministically sample from the matrices.
+
+        Returns:
+            Tuple[NDArray[np.float64], NDArray[np.float64]]: Reduced input and output matrices with the top sampled columns.
+        """
+        # Check if both matrices have the same number of columns
+        if input_matrix.shape[1] != output_matrix.shape[1]:
+            raise ValueError("Input and output matrices must have the same number of columns.")
+        
+        if num_columns_to_sample > output_matrix.shape[1]:
+            raise ValueError("num_columns_to_sample cannot be greater than the number of columns in the matrices.")
+
+        # Compute leverage scores using SVD on the output matrix
+        U, s, Vt = np.linalg.svd(output_matrix, full_matrices=False)
+        leverage_scores = np.sum(Vt**2, axis=0)
+
+        # Select the indices of the top columns by leverage score
+        selected_indices = np.argsort(leverage_scores)[-num_columns_to_sample:]
+
+        # Select the columns for both input_matrix and output_matrix
+        reduced_input_matrix = input_matrix[:, selected_indices]
+        reduced_output_matrix = output_matrix[:, selected_indices]
+
+        return reduced_input_matrix, reduced_output_matrix
+
+    def random_sampling(
+        self,
+        input_matrix: NDArray[np.float64],
+        output_matrix: NDArray[np.float64],
+        num_columns_to_sample: int
+    ) -> Tuple[NDArray[np.float64], NDArray[np.float64]]:
+        """
+        Perform random sampling to select a subset of columns from input_matrix and output_matrix.
+
+        Parameters:
+            input_matrix (NDArray[np.float64]): The input matrix from which columns are randomly sampled.
+            output_matrix (NDArray[np.float64]): The output matrix from which columns are randomly sampled.
+            num_columns_to_sample (int): The number of columns to randomly sample from the matrices.
+
+        Returns:
+            Tuple[NDArray[np.float64], NDArray[np.float64]]: Reduced input and output matrices with the same randomly sampled columns.
+        """
+        # Check if both matrices have the same number of columns
+        if input_matrix.shape[1] != output_matrix.shape[1]:
+            raise ValueError("Input and output matrices must have the same number of columns.")
+        
+        if num_columns_to_sample > output_matrix.shape[1]:
+            raise ValueError("num_columns_to_sample cannot be greater than the number of columns in the matrices.")
+
+        # Randomly select indices without leverage scores
+        selected_indices = np.random.choice(output_matrix.shape[1], size=num_columns_to_sample, replace=False)
+
+        # Select the same columns from both matrices
+        reduced_input_matrix = input_matrix[:, selected_indices]
+        reduced_output_matrix = output_matrix[:, selected_indices]
+
+        return reduced_input_matrix, reduced_output_matrix
+        
