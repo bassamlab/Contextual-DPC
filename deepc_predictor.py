@@ -1,382 +1,464 @@
-import numpy as np
-import matplotlib.pyplot as plt
-import math
-import osqp
-from casadi import *
-import copy
+# MIT License
 
+# Copyright (c) Hongrui Zheng, Johannes Betz
+
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
+"""
+Dynamic Single Track MPC waypoint tracker
+
+Author: Hongrui Zheng, Johannes Betz, Ahmad Amine, Julius Beerwerth
+Last Modified: 15/10/24
+"""
+
+import math
+from dataclasses import dataclass, field
+from typing import Tuple
+from numpy.typing import NDArray
+import csv
+import matplotlib.pyplot as plt
+import cvxpy
+import numpy as np
+import copy
+from f1tenth_planning.utils.utils import nearest_point
 from scipy.linalg import block_diag
-from scipy.sparse import csc_matrix
-from scipy import sparse
+from scipy.sparse import block_diag, csc_matrix, diags
+from collections import deque
+
+@dataclass
+class deepc_config:
+    NXK: int = 4  # length of kinematic state vector: z = [x, y, v, yaw]
+    NU: int = 2  # length of input vector: u = = [steering speed, acceleration]
+    TK: int = 5  # finite time horizon length kinematic
+    Tini: int = 5 # number of past inputs and outputs used for implicit state estimation
+    NUM_TRAJ = 200 # number of trajectories to sample from the data matrix
+    Rk: list = field(
+        default_factory=lambda: np.diag([0.1, 20.0])
+    )  # input cost matrix, penalty for inputs - [accel, steering_speed]
+    Rdk: list = field(
+        default_factory=lambda: np.diag([0.1, 10.0])
+    )  # input difference cost matrix, penalty for change of inputs - [accel, steering_speed]
+    Qk: list = field(
+        default_factory=lambda: np.diag([10, 10, 3.5, 0.1])
+    )  # state error cost matrix, for the the next (T) prediction time steps [x, y, v, yaw]
+    Qfk: list = field(
+        default_factory=lambda: np.diag([5, 5, 3.5, 0.1])
+    )  # final state error matrix, penalty  for the final state constraints: [x, y, v, yaw]
+    LAMBDA_g: float = 50 # Weight for regularization of g
+    LAMBDA_sigma: float = 100000 # Weight for slack variable sigma
+    N_IND_SEARCH: int = 20  # Search index number
+    DTK: float = 0.1  # time step [s] kinematic
+    dlk: float = 0.03  # dist step [m] kinematic
+    #dlk: float = 0.1
+    LENGTH: float = 0.58  # Length of the vehicle [m]
+    WIDTH: float = 0.31  # Width of the vehicle [m]
+    WB: float = 0.33  # Wheelbase [m]
+    MIN_STEER: float = -0.4189  # maximum steering angle [rad]
+    MAX_STEER: float = 0.4189  # maximum steering angle [rad]
+    MAX_DSTEER: float = np.deg2rad(180.0)  # maximum steering speed [rad/s]
+    MAX_SPEED: float = 6.0  # maximum speed [m/s]
+    MIN_SPEED: float = 0.0  # minimum backward speed [m/s]
+    MAX_ACCEL: float = 3.0  # maximum acceleration [m/ss]
+    FILEPATH = "data/inputs_outputs33.csv"
+    DEBUG = False
+
+
+@dataclass
+class State:
+    x: float = 0.0
+    y: float = 0.0
+    delta: float = 0.0
+    v: float = 0.0
+    yaw: float = 0.0
+    yawrate: float = 0.0
+    beta: float = 0.0
+
 
 class DeePCPredictor:
+    """
+    Dynamic Single Track MPC Controller, uses the ST model from Common Road
 
-    def __init__(self, input_matrix, output_matrix):
-        
+    All vehicle pose used by the planner should be in the map frame.
+
+    Args:
+        waypoints (numpy.ndarray [N x 4], optional): static waypoints to track
+        mass, l_f, l_r, h_CoG, c_f, c_r, Iz, mu
+
+    Attributes:
+        waypoints (numpy.ndarray [N x 4]): static list of waypoints, columns are [x, y, velocity, heading]
+    """
+
+    def __init__(
+        self,
+        data,
+        config=deepc_config(),
+        debug=False,
+    ):
+        self.data = data
+        self.config = config
+        self.initial_inputs = [deque(maxlen=self.config.Tini), deque(maxlen=self.config.Tini)]
+        self.initial_outputs = [deque(maxlen=self.config.Tini), deque(maxlen=self.config.Tini), deque(maxlen=self.config.Tini), deque(maxlen=self.config.Tini)]
+        self.last_accl = 0.0
+        self.odelta_v = None
+        self.oa = None
+        self.odelta = None
+        self.ref_path = None
+        self.ox = None
+        self.oy = None
+        self.init_flag = 0
+        self.debug = debug
+        #self.mpc_prob_init_kinematic()
+
+        self.drawn_waypoints = []
+
+        if self.config.DEBUG:
+            self.fig, self.ax = plt.subplots()
+
+    def predict_outputs(self, initial_inputs, initial_outputs, future_inputs):
+        # Preprocess initial outputs
+        initial_inputs = initial_inputs.reshape(self.config.NU, self.config.Tini, order='F')
+        initial_outputs = initial_outputs.reshape(self.config.NXK, self.config.Tini, order='F')
+
+        x0 = initial_outputs[:,-1]
+
+        normalized_outputs = self.normalize_trajectory(initial_outputs, x0)
+
+        # Define CVXPY Variables
+        outputs = cvxpy.Variable((self.config.NXK, self.config.TK))
+        g = cvxpy.Variable(self.data.input_matrix.shape[1])
+
+        # Objective function (example: sum of squares of `g`)
+        objective = cvxpy.quad_form(g, np.diag(np.ones(g.shape[0])))
+        #objective = cvxpy.norm1(g)
+
+        # Constraints based on DeePC's input/output matrices
+        print(cvxpy.vec(initial_inputs).value)
+        print(cvxpy.vec(normalized_outputs).value)
+        print(cvxpy.vec(future_inputs).value)
+        constraints = [
+            self.data.input_matrix[:self.config.Tini * self.config.NU, :] @ g == cvxpy.vec(initial_inputs),
+            self.data.output_matrix[:self.config.Tini * self.config.NXK, :] @ g == cvxpy.vec(normalized_outputs),
+            self.data.input_matrix[self.config.Tini * self.config.NU:] @ g == cvxpy.vec(future_inputs),
+            self.data.output_matrix[self.config.Tini * self.config.NXK:] @ g == cvxpy.vec(outputs)
+        ]
+
+        # Solve the optimization problem
+        self.prob = cvxpy.Problem(cvxpy.Minimize(objective), constraints)
+        self.prob.solve(solver=cvxpy.OSQP, verbose=True, warm_start=True)
+
+        if (
+                self.prob.status == cvxpy.OPTIMAL
+                or self.prob.status == cvxpy.OPTIMAL_INACCURATE
+        ):
+            # Postprocess outputs
+            ox_normalized = self.get_nparray_from_matrix(outputs.value[0, :])
+            oy_normalized = self.get_nparray_from_matrix(outputs.value[1, :])
+            ov_normalized = self.get_nparray_from_matrix(outputs.value[2, :])
+            oyaw_normalized = self.get_nparray_from_matrix(outputs.value[3, :])
+
+            predicted_outputs = self.denormalize_trajectory([ox_normalized, oy_normalized, ov_normalized, oyaw_normalized],
+                                                         x0)
+
+        else:
+            print("Error: Cannot solve optimization problem...")
+            predicted_outputs = None
+        return predicted_outputs, g.value
+
+    def get_nparray_from_matrix(self, x):
+        return np.array(x).flatten()
+
+    # normalize trajectory
+    def normalize_trajectory(self, trajectory, pose):
+        # Extract origin and angle for normalization
+        origin = np.array([pose[0], pose[1]])
+        angle = pose[3]
+
+        # Precompute rotation matrix for efficiency
+        cos_angle = np.cos(-angle)
+        sin_angle = np.sin(-angle)
+        rotation_matrix = np.array([[cos_angle, -sin_angle], [sin_angle, cos_angle]])
+
+        # Normalize position data (x, y) with translation and rotation
+        positions = np.array([trajectory[0], trajectory[1]])  # shape: (2, n)
+        positions -= origin[:, None]  # Translate positions to origin
+        positions = rotation_matrix @ positions  # Apply rotation
+
+        # Normalize the rest of the trajectory data
+        angles = trajectory[3] - angle
+        for new_angle in angles:
+            if new_angle > np.pi:
+                new_angle = (-2*np.pi) + new_angle
+            elif new_angle < -np.pi:
+                new_angle = 2*np.pi + new_angle
+            else:
+                new_angle = new_angle
+
+
+        # Return the normalized trajectory
+        return np.array([positions[0], positions[1], trajectory[2], angles])
+    
+    # reverse normalization
+    def denormalize_trajectory(self, trajectory, pose):
+        # Extract origin and angle for normalization
+        origin = np.array([pose[0], pose[1]])
+        angle = pose[3]
+
+        # Precompute rotation matrix for efficiency
+        cos_angle = np.cos(angle)
+        sin_angle = np.sin(angle)
+        rotation_matrix = np.array([[cos_angle, -sin_angle], [sin_angle, cos_angle]])
+
+        # Normalize position data (x, y) with translation and rotation
+        positions = np.array([trajectory[0], trajectory[1]])  # shape: (2, n)
+        positions = rotation_matrix @ positions  # Apply rotation
+        positions += origin[:, None]  # Translate positions to origin
+
+        # Normalize the rest of the trajectory data
+        angles = trajectory[3] + angle
+
+        # Return the normalized trajectory
+        return np.array([positions[0], positions[1], trajectory[2], angles])
+
+    def read_data(self, filename):
+
+        # Initialize variables to store parameter value and data matrix
+        sample_time = None
+        data_matrix = []
+
+        # Open the CSV file
+        with open(filename, 'r') as csvfile:
+            csvreader = csv.reader(csvfile, delimiter=' ')
+            
+            # Read the first row to get the parameter value
+            #sample_time = next(csvreader)[0]
+            
+            # Iterate over the remaining rows and append them to the data matrix
+            for row in csvreader:
+                data_matrix.append(row)
+
+            data_matrix = np.array(data_matrix)
+
+        return data_matrix
+    
+    def make_input_output_matrices(self, data_matrix, estimation_horizon, prediction_horizon):
         # parameters
-        self.estimation_horizon = 5
-        self.prediction_horizon = 5
-        self.number_of_inputs = 2
-        self.number_of_outputs = 4
-        self.distance_threshold = 1.0 # meters, lookahead for computing reference point on path
-        self.sample_time = 0.1
-        # bounds
-        self.minimum_output = [float('-inf'), float('-inf'), 0.0, float('-inf')]
-        self.maximum_output = [float('inf'), float('inf'), 2.0, float('inf')]
-        self.minimum_input = [-1.0, -math.pi/4]
-        self.maximum_input = [2.0,  math.pi/4]
-        self.minimum_input_change = [float('-inf'), float('-inf')]
-        self.maximum_input_change = [float('inf'), float('inf')]
-        # weights
-        self.deviation_weight = np.diag([1, 1, 0, 0])
-        #self.deviation_weight[-1,-1] = 10
-        self.input_weight = np.diag([0.1, 1.0])
-        self.predictor_weight = 1.0
-        self.slack_weight = np.diag(100000*np.ones(self.number_of_outputs))
+        number_of_inputs = 2
+        number_of_outputs = 4
 
+        # split data into inputs and outputs
+        input_matrix = data_matrix[:,:number_of_inputs]
+        output_matrix = data_matrix[:,number_of_inputs:]
 
-        self.obstacles = []
+        subtrajectory_length = estimation_horizon + prediction_horizon
 
-        self.input_matrix = input_matrix
-        self.output_matrix = output_matrix
-        self.number_of_trajectories = self.input_matrix.shape[1]
-        print(self.number_of_trajectories)
+        input_hankel_matrix = self.make_hankel_matrix(input_matrix, subtrajectory_length)
+        output_hankel_matrix = self.make_hankel_matrix(output_matrix, subtrajectory_length)
 
-        self.input_matrix_past = self.input_matrix[:self.estimation_horizon*self.number_of_inputs,:]
-        self.input_matrix_future = self.input_matrix[self.estimation_horizon*self.number_of_inputs:]
-        self.output_matrix_past = self.output_matrix[:self.estimation_horizon*self.number_of_outputs]
-        self.output_matrix_future = self.output_matrix[self.estimation_horizon*self.number_of_outputs:]
+        return input_hankel_matrix, output_hankel_matrix
 
-        self.SPC_predictor = self.output_matrix_future @ np.linalg.pinv(np.concat((self.input_matrix_past,self.output_matrix_past, self.input_matrix_future)))
+    def make_hankel_matrix(self, trajectory, subtrajectory_length):
+        # Define parameters
+        trajectory_length = trajectory.shape[0]  # Length of long trajectory
+        number_of_values_per_timestep = trajectory.shape[1] # number of values per timestep, e.g. number of inputs and outputs
+        number_of_subtrajectories = trajectory_length - subtrajectory_length + 1
 
+        # Create an empty matrix to hold subtrajectories
+        hankel_matrix = np.zeros((subtrajectory_length*number_of_values_per_timestep, number_of_subtrajectories))
 
-    def setPath(self, path):
-        self.path = path
-        self.path_index = 0
+        for i in range(number_of_subtrajectories):
+            hankel_matrix[:, i] = trajectory[i:i+subtrajectory_length, :].flatten('C')
 
-    def addObstacle(self, x_position, y_position, safety_distance):
-        self.obstacles.append([x_position, y_position, safety_distance])
+        return hankel_matrix
 
-    def compute_reference_point(self, x_position, y_position):
-        # Find closest point in the path to the current position
+    def normalize_positions(self, output_matrix):
+        number_of_trajectories = output_matrix.shape[1]
+
+        for i in range(number_of_trajectories):
+            trajectory = output_matrix[:,i]
+            #print("before")
+            #print(trajectory)
+            reference_x_position = copy.copy(trajectory[16])
+            reference_y_position = copy.copy(trajectory[17])
+
+            for j in range(int(len(trajectory)/4)):
+                trajectory[j*4] = trajectory[j*4] - reference_x_position
+                trajectory[j*4+1] = trajectory[j*4+1] - reference_y_position
+            #print("after")
+            #print(trajectory)
         
-        distance = np.sqrt((self.path[self.path_index][0] - x_position)**2 + (self.path[self.path_index][1] - y_position)**2)
-        if distance < self.distance_threshold:
-            self.path_index = (self.path_index + 1)
-
-        if self.path_index >= len(self.path):
-            self.path_index = len(self.path)-1
-
-        return self.path[self.path_index] # If no point found ahead in the path  
+        return output_matrix
 
 
-    def compute_outputs(self, initial_inputs, initial_outputs, inputs):
+    def normalize_heading_angle(self, output_matrix):
+        number_of_trajectories = output_matrix.shape[1]
+        #fig, ax = plt.subplots()
 
-        x_position = initial_outputs[-4]
-        y_position = initial_outputs[-3]
+        for i in range(number_of_trajectories):
+            trajectory = output_matrix[:,i]
+            #print("before")
+            #print(output_matrix[:,i])
+            #ax.plot(trajectory[0::4], trajectory[1::4],label="before")
+            #plt.arrow(trajectory[16], trajectory[17], np.cos(trajectory[19])/10, np.sin(trajectory[19])/10)
+            #print("before")
+            #print(trajectory)
+            #reference_heading_angle = copy.copy(trajectory[19])
+            reference_heading_angle = copy.copy(trajectory[19])
+            reference_x_position = copy.copy(trajectory[16])
+            reference_y_position = copy.copy(trajectory[17])
 
-        most_recent_input = initial_inputs[-4:]
+            for j in range(int(len(trajectory)/4)):
+                x_position = copy.copy(trajectory[j*4])
+                y_position = copy.copy(trajectory[j*4+1])
+                # rotate around origin by heading angle
+                trajectory[j*4] = (x_position-reference_x_position)*np.cos(-reference_heading_angle) - (y_position-reference_y_position)*np.sin(-reference_heading_angle) + reference_x_position
+                trajectory[j*4+1] = (y_position-reference_y_position)*np.cos(-reference_heading_angle) + (x_position-reference_x_position)*np.sin(-reference_heading_angle) + reference_y_position
+                # normalize heading angle
+                new_heading = (trajectory[j*4+3]-reference_heading_angle)
+                if new_heading > np.pi:
+                    trajectory[j*4+3] = -2*np.pi + new_heading
+                    #trajectory[j*4+3] = -(new_heading%np.pi)
+                elif new_heading < -np.pi:
+                    trajectory[j*4+3] = 2*np.pi + new_heading
+                else:
+                    trajectory[j*4+3] = new_heading
+            #print("after")
+            #print(output_matrix[:,i])
+            #ax.plot(trajectory[0::4], trajectory[1::4], label="after")
+            #plt.arrow(trajectory[16], trajectory[17], np.cos(trajectory[19])/10, np.sin(trajectory[19])/10)
+            #print("after")
+            #print(trajectory)
+            #plt.legend(loc="upper left")
+            #plt.show(block=False)
+            #plt.pause(0.2)
 
-        origin = copy.copy(initial_outputs[-4:-2])
-        angle = copy.copy(initial_outputs[-1])
-        #print(f"origin ini {origin}")
-
-        # Normalize trajectory
-        #print("before")
-        #print(initial_outputs)
-        initial_outputs = self.preprocessing(copy.copy(initial_outputs), origin, angle)
-        #print("after")
-        #print(initial_outputs)
-
-        #hessian, linear_cost_vector = self.make_cost(self.deviation_weight, self.input_weight, self.prediction_horizon, self.number_of_inputs, self.number_of_states, most_recent_input, reference)
-        #equality_matrix, equality_vector = self.make_equality(self.prediction_horizon, self.number_of_inputs, self.number_of_states, initial_state, initial_input)
-        #inequality_matrix, lower_bounds, upper_bounds = self.make_inequality(self.prediction_horizon, self.number_of_inputs, self.number_of_states, self.minimum_input, self.maximum_input, self.minimum_state, self.maximum_state, self.minimum_input_change, self.maximum_input_change, most_recent_input)
-
-        #print("Hessian:")
-        #print(hessian)
-
-        #print("Linear cost vector:")
-        #print(linear_cost_vector)
-
-        #print(equality_matrix.shape)
-        #Aqp = sparse.vstack((np.asmatrix(equality_matrix), inequality_matrix),format='csc')
-        #lqp = np.vstack((equality_vector,lower_bounds))
-        #uqp = np.vstack((equality_vector,upper_bounds))
-
-        #Aqp = sparse.csc_matrix(inequality_matrix)
-        #lqp = lower_bounds
-        #uqp = upper_bounds
-
-        # Create an OSQP object
-        #prob = osqp.OSQP()
-
-        # Setup workspace and change alpha parameter
-        #prob.setup(P, q, A, l, u, alpha=1.0)
-        #prob.setup(hessian,linear_cost_vector,Aqp,lqp,uqp,alpha=1.6,verbose=True)
-        # Solve problem
-        #res = prob.solve()
-
-        #print("Result:")
-        #print(res.x)
-
-        # debug
-        #quadratic_cost = res.x@hessian@res.x.T
-        #linear_cost = res.x.T@linear_cost_vector
-        #print(["quadratic cost: \n", quadratic_cost])
-        #print(["linear cost: \n", linear_cost])
-
-        optimization_problem = Opti()
-
-        # optimization variables
-        outputs = optimization_problem.variable(self.number_of_outputs, self.prediction_horizon)
-        g = optimization_problem.variable(self.number_of_trajectories)
-        #x = optimization_problem.variable(self.number_of_trajectories)
-        #y = optimization_problem.variable(self.number_of_trajectories)
-        #slack_uini = optimization_problem.variable(self.number_of_inputs, self.estimation_horizon)
-        #slack_yini = optimization_problem.variable(self.number_of_outputs, self.estimation_horizon)
-        #slack_u = optimization_problem.variable(self.number_of_inputs, self.prediction_horizon)
-        #slack_y = optimization_problem.variable(self.number_of_outputs, self.prediction_horizon)
-
-        # cost function
-        #reference = np.tile(reference.T, self.prediction_horizon)
-        #optimization_problem.minimize( (vec(states)-vec(reference)).T@Q_block@(vec(states)-vec(reference)) + vec(inputs).T@R_blockH@vec(inputs))
-        #print(reference)
-        objective = 0
-        #optimization_problem.minimize((states[:,self.prediction_horizon-1]-terminal_reference).T @ self.deviation_weight @ (states[:,self.prediction_horizon-1]-terminal_reference) + inputs[:,self.prediction_horizon-1].T @ self.input_weight @ inputs[:,self.prediction_horizon-1])
-        objective = g.T @ g
-        #objective = sum1(x+y) 
-        #optimization_problem.subject_to(g == x-y)
-        #optimization_problem.subject_to(x >= 0)
-        #optimization_problem.subject_to(y >= 0)
-
-        optimization_problem.minimize(objective)
-
-        # z score normalization
+            #plt.cla()
         
-        #input_mean = self.mean[:self.number_of_inputs]
-        #input_standard_deviation = self.standard_deviation[:self.number_of_inputs]
-        #output_mean = self.mean[self.number_of_inputs:]
-        #output_standard_deviation = self.standard_deviation[self.number_of_inputs:]
-        
-
-        augmented_initial_inputs = optimization_problem.variable(self.number_of_inputs, self.estimation_horizon)
-        augmented_initial_outputs = optimization_problem.variable(self.number_of_outputs, self.estimation_horizon)
-        augmented_inputs = optimization_problem.variable(self.number_of_inputs, self.prediction_horizon)
-        augmented_outputs = optimization_problem.variable(self.number_of_outputs, self.prediction_horizon)
-        #'''
-        for i in range(self.prediction_horizon):
-            for j in range(self.number_of_inputs):
-                optimization_problem.subject_to(augmented_initial_inputs[j,i] == (initial_inputs[i*self.number_of_inputs+j]))# - input_mean[j]) / input_standard_deviation[j])
-            for j in range(self.number_of_outputs):
-                optimization_problem.subject_to(augmented_initial_outputs[j,i] == (initial_outputs[i*self.number_of_outputs+j]))# - output_mean[j]) / output_standard_deviation[j])
-        for i in range(self.estimation_horizon):
-            for j in range(self.number_of_inputs):
-                optimization_problem.subject_to(augmented_inputs[j,i] == (inputs[i*self.number_of_inputs+j]))# - input_mean[j]) / input_standard_deviation[j])
-            for j in range(self.number_of_outputs):
-                optimization_problem.subject_to(augmented_outputs[j,i] == (outputs[j,i]))# - output_mean[j]) / output_standard_deviation[j])
-        #'''
-        '''
-        optimization_problem.subject_to(vec(outputs) == self.SPC_predictor @ np.concat((vec(initial_inputs), vec(initial_outputs), vec(inputs))))
-        '''
-        '''
-        # equality constraints - dynamics model
-        optimization_problem.subject_to(self.input_matrix_past@g == vec(initial_inputs))
-        optimization_problem.subject_to(self.output_matrix_past@g == vec(initial_outputs))
-        optimization_problem.subject_to(self.input_matrix_future@g == vec(inputs))
-        optimization_problem.subject_to(self.output_matrix_future@g == vec(outputs))
-        '''
-        '''
-        state_change = optimization_problem.variable(4,1)
-        slip_angle = np.arctan(self.center_of_mass_to_rear_axle/self.wheel_base*np.tan(initial_input[1]))
-        state_change[0] = self.sample_time*(initial_state[2]*np.cos(initial_state[3] + slip_angle))
-        state_change[1] = self.sample_time*(initial_state[2]*np.sin(initial_state[3] + slip_angle))
-        state_change[2] = self.sample_time*initial_input[0]
-        state_change[3] = self.sample_time*(initial_state[2]*np.tan(initial_input[1]*np.cos(slip_angle)/self.wheel_base))
-        optimization_problem.subject_to(states[:,0] == initial_state + state_change)
-        for k in range(self.prediction_horizon-1):
-            slip_angle = np.arctan(self.center_of_mass_to_rear_axle/self.wheel_base*np.tan(inputs[1,k]))
-            state_change[0] = self.sample_time*(states[2,k]*np.cos(states[3,k] + slip_angle))
-            state_change[1] = self.sample_time*(states[2,k]*np.sin(states[3,k] + slip_angle))
-            state_change[2] = self.sample_time*inputs[0,k]
-            state_change[3] = self.sample_time*(states[2,k]*np.tan(inputs[1,k]*np.cos(slip_angle)/self.wheel_base))
-            optimization_problem.subject_to(states[:,k+1] == states[:,k] + state_change)
-        '''
-
-        optimization_problem.solver('ipopt')
-        result = optimization_problem.solve()
-
-        outputs = result.value(outputs)
-        #print("before")
-        #print(outputs)
-        # Denormalize trajectory
-        outputs = self.postprocessing(outputs, origin, angle)
-        #print("after")
-        #print(outputs)
-        g = result.value(g)
-        print(sum(g))
-        predicted_x_position = outputs[0,0]
-        predicted_y_position = outputs[1,0]
-
-
-        return outputs
-
-    def preprocessing(self, initial_outputs, origin, angle):
-        for j in range(int(len(initial_outputs)/4)):
-            point = initial_outputs[j*4:j*4+2]
-            point = self.translate_point(-origin, point)
-            point = self.rotate_point([0,0], -angle, point)
-            initial_outputs[j*4:j*4+2] = point
-            normalized_angle = initial_outputs[j*4+3]-angle
-            if normalized_angle > np.pi:
-                initial_outputs[j*4+3] = -2*np.pi + normalized_angle
-                #trajectory[j*4+3] = -(new_heading%np.pi)
-            elif normalized_angle < -np.pi:
-                initial_outputs[j*4+3] = 2*np.pi + normalized_angle
-            else:
-                initial_outputs[j*4+3] = normalized_angle
-
-        return initial_outputs
-
-    def postprocessing(self, outputs, origin, angle):
-        #print(f"origin {origin}")
-        for k in range(self.prediction_horizon):
-            point = outputs[0:2,k]
-            #print(f"point before {point}")
-            point = self.rotate_point([0,0], angle, point)
-            point = self.translate_point(origin, point)
-            #print(f"point after {point}")
-            outputs[0:2,k] = point
-            denormalized_angle = outputs[3,k] + angle
-            if denormalized_angle > np.pi:
-                outputs[3,k] = -2*np.pi + denormalized_angle
-                #trajectory[j*4+3] = -(new_heading%np.pi)
-            elif denormalized_angle < -np.pi:
-                outputs[3,k] = 2*np.pi + denormalized_angle
-            else:
-                outputs[3,k] = denormalized_angle
-
-        return outputs 
-
-    def translate_point(self, origin, point):
-        point[0] = point[0] + origin[0] # x position
-        point[1] = point[1] + origin[1] # y position
-        
-        return point
+        return output_matrix
     
-    def rotate_point(self, origin, angle, point):
-        temp = copy.copy(point)
-        point[0] = origin[0] + (temp[0]-origin[0])*np.cos(angle) - (temp[1]-origin[1])*np.sin(angle)
-        point[1] = origin[1] + (temp[1]-origin[1])*np.cos(angle) + (temp[0]-origin[0])*np.sin(angle)
+    def leverage_score_sampling(
+        self,
+        input_matrix: NDArray[np.float64],
+        output_matrix: NDArray[np.float64],
+        num_columns_to_sample: int
+    ) -> Tuple[NDArray[np.float64], NDArray[np.float64]]:
+        """
+        Perform leverage score sampling to select a subset of columns from input_matrix and output_matrix
+        based on leverage scores calculated from the output_matrix.
 
-        return point
+        Parameters:
+            input_matrix (NDArray[np.float64]): The input matrix from which corresponding columns are sampled.
+            output_matrix (NDArray[np.float64]): The output matrix used to calculate leverage scores for sampling.
+            num_columns_to_sample (int): The number of columns to sample from the matrices.
 
-
-
-    def make_cost(self, Q,R,lamg,lamy, Tini, T, N, l, m, uLast, ref):
-
-        #hotfix = Q[:4, :4]
-        #l:inputs; m:outputs; 
-        R_block = np.kron(np.eye(N), R)
-        K = np.diag(np.ones(N*l))   # penalize u
-        #K = np.diag(np.ones(N*l)) + np.diag(-1 * np.ones((N-1)*l), -l)  # penalize du
-        R_blockH = K.T * R_block * K
-        Q_block = np.kron(np.eye(N), Q) #should be Q
-        G_block = np.kron(np.eye(T),lamg)
-        S_block = np.kron(np.eye(Tini),lamy)
-
-        H = block_diag(R_blockH, Q_block, G_block, S_block)
-        H = csc_matrix(H)
-
+        Returns:
+            Tuple[NDArray[np.float64], NDArray[np.float64]]: Reduced input and output matrices with the same sampled columns.
+        """
+        # Check if both matrices have the same number of columns
+        if input_matrix.shape[1] != output_matrix.shape[1]:
+            raise ValueError("Input and output matrices must have the same number of columns.")
         
-        #part1 = np.zeros((l*N,1))
-        uLast = uLast.reshape([2,1])
-        ref = np.tile(ref.T, N)
-        part1 = np.dot(-K.T, np.dot(R_block, np.zeros((l*N, 1))))  # penalize u
-        #part1 = np.dot(-K.T, np.dot(R_block, np.concatenate([uLast, np.zeros((l*(N-1), 1))])))  # penalize du
-        part2 = np.dot(-Q_block, ref.T)
-        part3 = np.zeros((T,1))
-        part4 = np.zeros((m*Tini,1))
-        q = np.concatenate([part1,part2,part3,part4])
-        return H, q
+        # Check if num_columns_to_sample is valid
+        if num_columns_to_sample > output_matrix.shape[1]:
+            raise ValueError("num_columns_to_sample cannot be greater than the number of columns in the matrices.")
 
-    def make_equality(self, N,Tini,l, m, Up, Uf, Yp,Yf, uini,yini):
-        uini = np.asmatrix(uini).T
-        yini = np.asmatrix(yini).T
+        # Step 1: Compute leverage scores using SVD on the output_matrix
+        U, s, Vt = np.linalg.svd(output_matrix, full_matrices=False)
+        leverage_scores = np.sum(Vt**2, axis=0)  # Sum of squared rows of Vt for leverage scores
 
-        N1 = np.zeros((l*Tini,l*N))
-        N2 = np.zeros((l*Tini, m*N))
-        N3 = np.zeros((l*Tini, m*Tini))
-        N4 = np.zeros((m*Tini, l*N))
-        N5 = np.zeros((m*Tini, m*N))
-        N6 = np.zeros((l*N, m*N))
-        N7 = np.zeros((l*N, m*Tini))
-        N8 = np.zeros((m*N, l*N))
-        N9 = np.zeros((m*N, m*Tini))
-        Io_y = np.eye(m*Tini)
-        Iu = np.eye(l*N)
-        Iy = np.eye(m*N)
+        # Step 2: Normalize leverage scores to form a probability distribution
+        probabilities = leverage_scores / np.sum(leverage_scores)
 
-        row1 = np.hstack([N1, N2, Up, N3])
-        row2 = np.hstack([N4, N5, Yp, -Io_y])
-        row3 = np.hstack([-Iu, N6, Uf, N7])
-        row4 = np.hstack([N8, -Iy, Yf, N9])
+        # Step 3: Sample indices based on leverage scores
+        selected_indices = np.random.choice(output_matrix.shape[1], size=num_columns_to_sample, replace=False, p=probabilities)
 
-        Aeq = np.vstack([row1,row2,row3,row4])
-        zero1 =np.zeros((l*N,1))
-        zero2 =np.zeros((m*N,1))
-        beq = np.vstack([uini, yini, zero1, zero2])
-        return Aeq, beq
+        # Step 4: Select the same columns from both matrices based on sampled indices
+        reduced_input_matrix = input_matrix[:, selected_indices]
+        reduced_output_matrix = output_matrix[:, selected_indices]
 
-    def make_inequality(self, Tini, N, T, l, m, umin, umax, ymin, ymax, dumin, dumax, uLast):
-        umin = np.asmatrix(umin)
-        umax = np.asmatrix(umax)
-        ymin = np.asmatrix(ymin)
-        ymax = np.asmatrix(ymax)
-        dumin = np.asmatrix(dumin)
-        dumax = np.asmatrix(dumax)
-        uLast = np.asmatrix(uLast)
+        return reduced_input_matrix, reduced_output_matrix
 
-        Iu = np.eye(l*N)
-        Iy = np.eye(m*N)
-        I4 = np.eye(l)
+    def deterministic_leverage_score_sampling(
+        self,
+        input_matrix: NDArray[np.float64],
+        output_matrix: NDArray[np.float64],
+        num_columns_to_sample: int
+    ) -> Tuple[NDArray[np.float64], NDArray[np.float64]]:
+        """
+        Perform deterministic leverage score sampling by selecting the top columns based on leverage scores.
 
-        K = tridiag(I4, -I4, np.zeros((l, l)), N)    
-        N6 = np.zeros((l*N,m*N))
-        N7 = np.zeros((l*N,m*Tini))
-        N8 = np.zeros((m*N,l*N))
-        N9 = np.zeros((m*N,m*Tini))
-        N10 = np.zeros((l*N,T))
-        N11 = np.zeros((m*N,T))
+        Parameters:
+            input_matrix (NDArray[np.float64]): The input matrix from which corresponding columns are sampled.
+            output_matrix (NDArray[np.float64]): The output matrix used to calculate leverage scores for sampling.
+            num_columns_to_sample (int): The number of columns to deterministically sample from the matrices.
 
-        Ain = np.block([
-        [K, N6, N10, N7],  # constraints on du
-        [Iu, N6, N10, N7],  # constraints on u 
-        [N8, Iy, N11, N9],  # constraints on y
-        ])
+        Returns:
+            Tuple[NDArray[np.float64], NDArray[np.float64]]: Reduced input and output matrices with the top sampled columns.
+        """
+        # Check if both matrices have the same number of columns
+        if input_matrix.shape[1] != output_matrix.shape[1]:
+            raise ValueError("Input and output matrices must have the same number of columns.")
+        
+        if num_columns_to_sample > output_matrix.shape[1]:
+            raise ValueError("num_columns_to_sample cannot be greater than the number of columns in the matrices.")
 
-        lbA = np.concatenate([
-            dumin + uLast,
-            np.tile(dumin, N-1),
-            np.tile(umin, N),
-            np.tile(ymin, N),
-        ], 1)
-        lbA = lbA.reshape(-1,1)
-        ubA = np.concatenate([
-            dumax + uLast,
-            np.tile(dumax, N-1),
-            np.tile(umax, N),
-            np.tile(ymax, N),
-        ], 1)
-        ubA = ubA.reshape(-1,1)
+        # Compute leverage scores using SVD on the output matrix
+        U, s, Vt = np.linalg.svd(output_matrix, full_matrices=False)
+        leverage_scores = np.sum(Vt**2, axis=0)
 
-        return Ain, lbA, ubA
-    
-def tridiag(c, u, d, N): 
-    # c, u, d are center, upper and lower blocks, repeat N times
-    cc = block_diag(*([c]*N)) 
-    shift = c.shape[1]
-    uu = block_diag(*([u]*N)) 
-    uu = np.hstack((np.zeros((uu.shape[0], shift)), uu[:,:-shift]))
-    dd = block_diag(*([d]*N)) 
-    dd = np.hstack((dd[:,shift:],np.zeros((uu.shape[0], shift))))
-    return cc+uu+dd
+        # Select the indices of the top columns by leverage score
+        selected_indices = np.argsort(leverage_scores)[-num_columns_to_sample:]
+
+        # Select the columns for both input_matrix and output_matrix
+        reduced_input_matrix = input_matrix[:, selected_indices]
+        reduced_output_matrix = output_matrix[:, selected_indices]
+
+        return reduced_input_matrix, reduced_output_matrix
+
+    def random_sampling(
+        self,
+        input_matrix: NDArray[np.float64],
+        output_matrix: NDArray[np.float64],
+        num_columns_to_sample: int
+    ) -> Tuple[NDArray[np.float64], NDArray[np.float64]]:
+        """
+        Perform random sampling to select a subset of columns from input_matrix and output_matrix.
+
+        Parameters:
+            input_matrix (NDArray[np.float64]): The input matrix from which columns are randomly sampled.
+            output_matrix (NDArray[np.float64]): The output matrix from which columns are randomly sampled.
+            num_columns_to_sample (int): The number of columns to randomly sample from the matrices.
+
+        Returns:
+            Tuple[NDArray[np.float64], NDArray[np.float64]]: Reduced input and output matrices with the same randomly sampled columns.
+        """
+        # Check if both matrices have the same number of columns
+        if input_matrix.shape[1] != output_matrix.shape[1]:
+            raise ValueError("Input and output matrices must have the same number of columns.")
+        
+        if num_columns_to_sample > output_matrix.shape[1]:
+            raise ValueError("num_columns_to_sample cannot be greater than the number of columns in the matrices.")
+
+        # Randomly select indices without leverage scores
+        selected_indices = np.random.choice(output_matrix.shape[1], size=num_columns_to_sample, replace=False)
+
+        # Select the same columns from both matrices
+        reduced_input_matrix = input_matrix[:, selected_indices]
+        reduced_output_matrix = output_matrix[:, selected_indices]
+
+        return reduced_input_matrix, reduced_output_matrix
