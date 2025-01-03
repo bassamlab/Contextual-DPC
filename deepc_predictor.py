@@ -148,9 +148,6 @@ class DeePCPredictor:
         #objective = cvxpy.norm1(g)
 
         # Constraints based on DeePC's input/output matrices
-        print(cvxpy.vec(initial_inputs).value)
-        print(cvxpy.vec(normalized_outputs).value)
-        print(cvxpy.vec(future_inputs).value)
         constraints = [
             self.data.input_matrix[:self.config.Tini * self.config.NU, :] @ g == cvxpy.vec(initial_inputs),
             self.data.output_matrix[:self.config.Tini * self.config.NXK, :] @ g == cvxpy.vec(normalized_outputs),
@@ -160,7 +157,7 @@ class DeePCPredictor:
 
         # Solve the optimization problem
         self.prob = cvxpy.Problem(cvxpy.Minimize(objective), constraints)
-        self.prob.solve(solver=cvxpy.OSQP, verbose=True, warm_start=True)
+        self.prob.solve(solver=cvxpy.OSQP, verbose=False, warm_start=True)
 
         if (
                 self.prob.status == cvxpy.OPTIMAL

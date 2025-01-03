@@ -184,7 +184,37 @@ def calculate_state_space_distance(
         raise ValueError("Trajectory length (T * d) must match the first dimension of training data matrix.")
 
     # Compute the Euclidean distance between the current trajectory and each training trajectory
-    distances = np.linalg.norm(training_data_matrix - current_trajectory[:, np.newaxis], axis=0)
+    distances = np.sum((training_data_matrix - current_trajectory[:, np.newaxis])**2, axis=0)
+
+    # Return the average distance across all training trajectories
+    return distances
+
+def calculate_velocity_distance(
+    current_trajectory: np.ndarray,
+    training_data_matrix: np.ndarray
+) -> Tuple[float, float, float]:
+    """
+    Calculates the average state-space distance between a current trajectory
+    and a matrix of training trajectories stored as columns.
+
+    Args:
+        current_trajectory (np.ndarray): The current trajectory of shape (T * d,).
+        training_data_matrix (np.ndarray): The training data matrix of shape (T * d, N),
+                                           where N is the number of training trajectories.
+
+    Returns:
+        float: The average state-space distance.
+    """
+    # Ensure type safety for input arrays
+    if current_trajectory.ndim != 1:
+        raise ValueError("Current trajectory must be a 1D array of shape (T * d,).")
+    if training_data_matrix.ndim != 2:
+        raise ValueError("Training data matrix must be a 2D array of shape (T * d, N).")
+    if current_trajectory.shape[0] != training_data_matrix.shape[0]:
+        raise ValueError("Trajectory length (T * d) must match the first dimension of training data matrix.")
+
+    # Compute the Euclidean distance between the current trajectory and each training trajectory
+    distances = np.linalg.norm(training_data_matrix[2::4,:] - current_trajectory[2::4, np.newaxis], axis=0)
 
     # Return the average distance across all training trajectories
     return distances
@@ -241,6 +271,76 @@ def calculate_dtw_distance(
 
     distances = np.array(distances)
     return float(np.mean(distances)), float(np.var(distances)), float(np.std(distances))
+
+def compute_curvature(x: np.ndarray, y: np.ndarray) -> np.ndarray:
+    """
+    Computes the curvature at each point in a 2D trajectory.
+
+    Args:
+        x (np.ndarray): x-coordinates of the trajectory.
+        y (np.ndarray): y-coordinates of the trajectory.
+
+    Returns:
+        np.ndarray: Curvature values at each point in the trajectory.
+    """
+    # Compute first derivatives
+    dx = np.gradient(x)
+    dy = np.gradient(y)
+
+    # Compute second derivatives
+    ddx = np.gradient(dx)
+    ddy = np.gradient(dy)
+
+    # Compute curvature
+    curvature = np.abs(dx * ddy - dy * ddx) / (dx**2 + dy**2)**(3/2)
+
+    # Handle division by zero for straight lines
+    curvature[np.isnan(curvature)] = 0
+
+    return curvature
+
+def compute_curvature_distance(current_trajectory: np.ndarray,
+    training_data_matrix: np.ndarray
+) -> Tuple[float, float, float]:
+    """
+    Computes the curvature distance between a trajectory and a set of training trajectories.
+
+    Args:
+        current_trajectory (np.ndarray): The current trajectory of shape (T, 2), where T is the number of time steps.
+        training_data_matrix (np.ndarray): Training trajectories of shape (N, T, 2),
+                                           where N is the number of trajectories.
+
+    Returns:
+        np.ndarray, variance, and standard deviation of the curvature distances.
+    """
+    # Compute curvature for the current trajectory
+    T = int(copy.deepcopy(current_trajectory).shape[0]/4)
+    current_trajectory = current_trajectory.reshape(T, 4)
+    x, y = current_trajectory[:, 0], current_trajectory[:, 1]
+    test_curvature = compute_curvature(x, y)
+
+    # Compute curvatures for all training trajectories
+    distances = []
+    # Iterate over each column in the training data matrix
+    distances = []
+    for i in range(training_data_matrix.shape[1]):
+        # Extract the training trajectory and reshape to (T, 4)
+        training_trajectory = training_data_matrix[:, i].reshape(T, 4)
+        x_train, y_train = training_trajectory[:, 0], training_trajectory[:, 1]
+
+        # Compute curvature for the training trajectory
+        training_curvature = compute_curvature(x_train, y_train)
+
+        # Compute Euclidean distance between curvature sequences
+        min_length = min(len(test_curvature), len(training_curvature))
+        distance = np.linalg.norm(test_curvature[:min_length] - training_curvature[:min_length])
+        distances.append(distance)
+
+    # Convert to numpy array for statistical operations
+    distances = np.array(distances)
+
+    # Return mean, variance, and standard deviation
+    return distances
 
 def leverage_score_sampling(
     input_matrix: NDArray[np.float64],
@@ -357,4 +457,13 @@ def random_sampling(
     reduced_output_matrix = output_matrix[:, selected_indices]
 
     return reduced_input_matrix, reduced_output_matrix
-    
+
+def plot_output_matrix(output_matrix):
+    for idx in range(output_matrix.shape[1]):  # Loop through each trajectory
+        plt.plot(
+            output_matrix[0::4, idx],  # X-coordinates for trajectory
+            output_matrix[1::4, idx],  # Y-coordinates for trajectory
+            color="gray",
+            linewidth=0.8,
+            label="Training Trajectory" if idx == 0 else None  # Add legend only once
+        )
