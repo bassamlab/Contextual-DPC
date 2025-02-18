@@ -159,34 +159,67 @@ def normalize_heading_angle(output_matrix):
     
     return output_matrix
 
-def calculate_state_space_distance(
-    current_trajectory: np.ndarray,
-    training_data_matrix: np.ndarray
-) -> Tuple[float, float, float]:
+def compute_state_space_distance(
+    initial_inputs: np.ndarray,
+    initial_outputs: np.ndarray,
+    future_outputs: np.ndarray,
+    input_matrix_past: np.ndarray,
+    output_matrix_past: np.ndarray,
+    output_matrix_future: np.ndarray,
+) -> np.ndarray:
     """
-    Calculates the average state-space distance between a current trajectory
-    and a matrix of training trajectories stored as columns.
+    Calculates the normalized Euclidean distance between a current trajectory
+    (initial inputs + initial outputs) and a matrix of training trajectories.
 
     Args:
-        current_trajectory (np.ndarray): The current trajectory of shape (T * d,).
-        training_data_matrix (np.ndarray): The training data matrix of shape (T * d, N),
-                                           where N is the number of training trajectories.
+        initial_inputs (np.ndarray): The initial input trajectory of shape (T * m,).
+        initial_outputs (np.ndarray): The initial output trajectory of shape (T * p,).
+        input_matrix_past (np.ndarray): The past input trajectories of shape (T * m, N),
+                                        where N is the number of past trajectories.
+        output_matrix_past (np.ndarray): The past output trajectories of shape (T * p, N).
 
     Returns:
-        float: The average state-space distance.
+        np.ndarray: The normalized Euclidean distances to each past trajectory (shape (N,)).
     """
-    # Ensure type safety for input arrays
-    if current_trajectory.ndim != 1:
-        raise ValueError("Current trajectory must be a 1D array of shape (T * d,).")
-    if training_data_matrix.ndim != 2:
-        raise ValueError("Training data matrix must be a 2D array of shape (T * d, N).")
-    if current_trajectory.shape[0] != training_data_matrix.shape[0]:
-        raise ValueError("Trajectory length (T * d) must match the first dimension of training data matrix.")
 
-    # Compute the Euclidean distance between the current trajectory and each training trajectory
-    distances = np.sum((training_data_matrix - current_trajectory[:, np.newaxis])**2, axis=0)
+    # Ensure shape consistency
+    if initial_inputs.ndim != 1 or initial_outputs.ndim != 1:
+        raise ValueError("Initial inputs and outputs must be 1D arrays.")
+    if input_matrix_past.ndim != 2 or output_matrix_past.ndim != 2:
+        raise ValueError("Input and output past matrices must be 2D arrays.")
+    if initial_inputs.shape[0] != input_matrix_past.shape[0] or initial_outputs.shape[0] != output_matrix_past.shape[0]:
+        raise ValueError("Initial inputs/outputs must match the first dimension of their respective matrices.")
+    if input_matrix_past.shape[1] != output_matrix_past.shape[1]:
+        raise ValueError("Input and output past matrices must have the same number of columns (N).")
 
-    # Return the average distance across all training trajectories
+    #print(future_outputs)
+
+    # Compute standard deviation across all past trajectories for normalization
+    std_dev_inputs_past = np.std(input_matrix_past, axis=1, ddof=1)
+    std_dev_inputs_past[std_dev_inputs_past == 0] = 1  # Prevent division by zero
+    std_dev_outputs_past = np.std(output_matrix_past, axis=1, ddof=1)
+    std_dev_outputs_past[std_dev_outputs_past == 0] = 1  # Prevent division by zero
+    std_dev_outputs_future = np.std(output_matrix_future, axis=1, ddof=1)
+    std_dev_outputs_future[std_dev_outputs_future == 0] = 1  # Prevent division by zero
+
+    # Compute the normalized Euclidean distance
+    distances = np.sqrt(
+        np.sum(
+            ((input_matrix_past - initial_inputs[:, np.newaxis]) / std_dev_inputs_past[:, np.newaxis]) ** 2,
+            axis=0)
+    )
+    distances += np.sqrt(
+        np.sum(
+            ((output_matrix_past - initial_outputs[:, np.newaxis]) / std_dev_outputs_past[:, np.newaxis]) ** 2,
+        axis=0)
+    )
+    distances += np.sqrt(
+        np.sum(
+            ((output_matrix_future - future_outputs[:, np.newaxis]) / std_dev_outputs_future[:, np.newaxis]) ** 2,
+            axis=0)
+    )
+
+
     return distances
 
 def calculate_velocity_distance(

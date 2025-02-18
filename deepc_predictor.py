@@ -61,7 +61,7 @@ class deepc_config:
         default_factory=lambda: np.diag([5, 5, 3.5, 0.1])
     )  # final state error matrix, penalty  for the final state constraints: [x, y, v, yaw]
     LAMBDA_g: float = 50 # Weight for regularization of g
-    LAMBDA_sigma: float = 100000 # Weight for slack variable sigma
+    LAMBDA_sigma: float = 1 # Weight for slack variable sigma
     N_IND_SEARCH: int = 20  # Search index number
     DTK: float = 0.1  # time step [s] kinematic
     dlk: float = 0.03  # dist step [m] kinematic
@@ -78,6 +78,10 @@ class deepc_config:
     FILEPATH = "data/inputs_outputs33.csv"
     DEBUG = False
 
+@dataclass
+class deepc_data:
+    input_matrix: np.ndarray
+    output_matrix: np.ndarray
 
 @dataclass
 class State:
