@@ -45,22 +45,22 @@ from collections import deque
 
 @dataclass
 class deepc_config:
-    NXK: int = 4  # length of kinematic state vector: z = [x, y, v, yaw]
+    NXK: int = 5  # length of kinematic state vector: z = [x, y, v, yaw, steering_angle]
     NU: int = 2  # length of input vector: u = = [steering speed, acceleration]
     TK: int = 5  # finite time horizon length kinematic
     T_INI: int = 5 # number of past inputs and outputs used for implicit state estimation
     NUM_TRAJ = 70 # number of trajectories to sample from the data matrix
     R_K: list = field(
-        default_factory=lambda: np.diag([0.1, 1])
+        default_factory=lambda: np.diag([0.1, 1.0])
     )  # input cost matrix, penalty for inputs - [accel, steering_speed]
     R_DK: list = field(
-        default_factory=lambda: np.diag([0.1, 10])
+        default_factory=lambda: np.diag([0.1, 0.0])
     )  # input difference cost matrix, penalty for change of inputs - [accel, steering_speed]
     Q_K: list = field(
-        default_factory=lambda: np.diag([10, 10, 1.0, 0.1])
+        default_factory=lambda: np.diag([10, 10, 1.0, 1.0, 1.0])
     )  # state error cost matrix, for the the next (T) prediction time steps [x, y, v, yaw]
     Q_FK: list = field(
-        default_factory=lambda: np.diag([10, 10, 1.0, 0.1])
+        default_factory=lambda: np.diag([10, 10, 1.0, 1.0, 1.0])
     )  # final state error matrix, penalty  for the final state constraints: [x, y, v, yaw]
     LAMBDA_G: float = 10.0 # Weight for regularization of g
     LAMBDA_SIGMA: float = 10 # Weight for slack variable sigma
@@ -77,7 +77,8 @@ class deepc_config:
     MAX_SPEED: float = 9.0  # maximum speed [m/s]
     MIN_SPEED: float = 0.0  # minimum backward speed [m/s]
     MAX_ACCEL: float = 3.0  # maximum acceleration [m/ss]
-    FILEPATH = "data/paper/inputs_outputs1.csv"
+    SAMPLING = None
+    #FILEPATH = "data/paper/inputs_outputs1.csv"
     DEBUG = False
     VERBOSE = False
 
@@ -131,8 +132,9 @@ class ContextualDeePCPlanner:
         self.config = config
         self.vehicle_params = params
         self.initial_inputs = [deque(maxlen=self.config.T_INI), deque(maxlen=self.config.T_INI)]
-        self.initial_outputs = [deque(maxlen=self.config.T_INI), deque(maxlen=self.config.T_INI), deque(maxlen=self.config.T_INI), deque(maxlen=self.config.T_INI)]
-        self.last_accl = 0.0
+        self.initial_outputs = [deque(maxlen=self.config.T_INI), deque(maxlen=self.config.T_INI), deque(maxlen=self.config.T_INI), deque(maxlen=self.config.T_INI), deque(maxlen=self.config.T_INI)]
+        self.last_acceleration = 0.0
+        self.last_steering_speed = 0.0
         self.odelta_v = None
         self.oa = None
         self.odelta = None
@@ -187,12 +189,13 @@ class ContextualDeePCPlanner:
         elif states["pose_theta"] < -np.pi:
             states["pose_theta"] = (2*np.pi) + states["pose_theta"]
 
-        self.initial_inputs[0].append(self.last_accl)
-        self.initial_inputs[1].append(states["delta"])
+        self.initial_inputs[0].append(self.last_acceleration)
+        self.initial_inputs[1].append(self.last_steering_speed)
         self.initial_outputs[0].append(states["pose_x"])
         self.initial_outputs[1].append(states["pose_y"])
         self.initial_outputs[2].append(states["linear_vel_x"])
         self.initial_outputs[3].append(states["pose_theta"])
+        self.initial_outputs[4].append(states["delta"])
 
         if states["linear_vel_x"] < 0.3:
             svel, accl = 0.0, self.config.MAX_ACCEL
@@ -233,7 +236,9 @@ class ContextualDeePCPlanner:
             svel, accl = 0.0, 0.0
             mpc_ref_path_x = mpc_ref_path_y = mpc_ref_path_v = mpc_ref_path_yaw = mpc_pred_x = mpc_pred_y = None
 
-        self.last_accl = accl
+        self.last_acceleration = accl
+        self.last_steering_speed = svel
+
         return svel, accl, mpc_ref_path_x, mpc_ref_path_y, mpc_ref_path_v,mpc_ref_path_yaw, mpc_pred_x, mpc_pred_y
 
     def calc_ref_trajectory_kinematic(self, state, cx, cy, cyaw, sp):
@@ -381,19 +386,21 @@ class ContextualDeePCPlanner:
         # DeePC Normalize initial yaw to always be 0
         self.data.output_matrix = self.normalize_heading_angle(self.data.output_matrix)
 
-        #self.input_matrix, self.output_matrix = self.leverage_score_sampling(self.input_matrix, self.output_matrix, self.config.NUM_TRAJ)
-        #self.input_matrix, self.output_matrix = self.random_sampling(self.input_matrix, self.output_matrix, self.config.NUM_TRAJ)
+        if self.config.SAMPLING == "leverage":
+            self.data.input_matrix, self.data.output_matrix = self.leverage_score_sampling(self.data.input_matrix, self.data.output_matrix, self.config.NUM_TRAJ)
+        if self.config.SAMPLING == "random":
+            self.data.input_matrix, self.data.output_matrix = self.random_sampling(self.data.input_matrix, self.data.output_matrix, self.config.NUM_TRAJ)
         
         #self.number_of_trajectories = self.input_matrix.shape[1]
         self.number_of_trajectories = self.config.NUM_TRAJ
 
         # DeePC Divide trajectory matrices into past and future 
-        self.input_matrix_past = self.data.input_matrix[:self.config.T_INI*self.config.NU]
-        self.input_matrix_future = self.data.input_matrix[self.config.T_INI*self.config.NU:]
-        self.output_matrix_past = self.data.output_matrix[:self.config.T_INI*self.config.NXK]
-        self.output_matrix_future = self.data.output_matrix[self.config.T_INI*self.config.NXK:]
+        self.data.input_matrix_past = self.data.input_matrix[:self.config.T_INI*self.config.NU]
+        self.data.input_matrix_future = self.data.input_matrix[self.config.T_INI*self.config.NU:]
+        self.data.output_matrix_past = self.data.output_matrix[:self.config.T_INI*self.config.NXK]
+        self.data.output_matrix_future = self.data.output_matrix[self.config.T_INI*self.config.NXK:]
 
-        self.SPC_predictor = self.output_matrix_future @ np.linalg.pinv(np.concat((self.input_matrix_past,self.output_matrix_past, self.input_matrix_future)))
+        #self.SPC_predictor = self.data.output_matrix_future @ np.linalg.pinv(np.concat((self.data.input_matrix_past,self.data.output_matrix_past, self.data.input_matrix_future)))
 
         # Initialize and create vectors for the optimization problem
         self.xk = cvxpy.Variable(
@@ -409,14 +416,14 @@ class ContextualDeePCPlanner:
         constraints = []  # Create constraints array
 
         # DeePC Initialize contextual matrices
-        self.contextual_input_matrix_past = cvxpy.Parameter((self.config.T_INI*self.config.NU, self.config.NUM_TRAJ))
-        self.contextual_input_matrix_past.value = np.zeros((self.config.T_INI*self.config.NU, self.config.NUM_TRAJ))
-        self.contextual_input_matrix_future = cvxpy.Parameter((self.config.TK*self.config.NU, self.config.NUM_TRAJ))
-        self.contextual_input_matrix_future.value = np.zeros((self.config.TK*self.config.NU, self.config.NUM_TRAJ))
-        self.contextual_output_matrix_past = cvxpy.Parameter((self.config.T_INI*self.config.NXK, self.config.NUM_TRAJ))
-        self.contextual_output_matrix_past.value = np.zeros((self.config.T_INI * self.config.NXK, self.config.NUM_TRAJ))
-        self.contextual_output_matrix_future = cvxpy.Parameter((self.config.TK * self.config.NXK, self.config.NUM_TRAJ))
-        self.contextual_output_matrix_future.value = np.zeros((self.config.TK * self.config.NXK, self.config.NUM_TRAJ))
+        self.input_matrix_past = cvxpy.Parameter((self.config.T_INI*self.config.NU, self.config.NUM_TRAJ))
+        self.input_matrix_past.value = np.zeros((self.config.T_INI*self.config.NU, self.config.NUM_TRAJ))
+        self.input_matrix_future = cvxpy.Parameter((self.config.TK*self.config.NU, self.config.NUM_TRAJ))
+        self.input_matrix_future.value = np.zeros((self.config.TK*self.config.NU, self.config.NUM_TRAJ))
+        self.output_matrix_past = cvxpy.Parameter((self.config.T_INI*self.config.NXK, self.config.NUM_TRAJ))
+        self.output_matrix_past.value = np.zeros((self.config.T_INI * self.config.NXK, self.config.NUM_TRAJ))
+        self.output_matrix_future = cvxpy.Parameter((self.config.TK * self.config.NXK, self.config.NUM_TRAJ))
+        self.output_matrix_future.value = np.zeros((self.config.TK * self.config.NXK, self.config.NUM_TRAJ))
 
 
         # DeePC Initialize initial inputs
@@ -538,27 +545,27 @@ class ContextualDeePCPlanner:
         #'''
         # Data-enabled Predictive Control
         constraints += [
-            self.contextual_input_matrix_past @ self.g == cvxpy.vec(self.initial_inputs_k) + cvxpy.vec(self.sigma_u),
-            self.contextual_output_matrix_past @ self.g == cvxpy.vec(self.initial_outputs_k) + cvxpy.vec(self.sigma_y),
-            self.contextual_input_matrix_future @ self.g == cvxpy.vec(self.uk),
-            self.contextual_output_matrix_future @ self.g == cvxpy.vec(self.xk[:, 1:])
+            self.input_matrix_past @ self.g == cvxpy.vec(self.initial_inputs_k),
+            self.output_matrix_past @ self.g == cvxpy.vec(self.initial_outputs_k) + cvxpy.vec(self.sigma_y),
+            self.input_matrix_future @ self.g == cvxpy.vec(self.uk),
+            self.output_matrix_future @ self.g == cvxpy.vec(self.xk[:, 1:]),
+            sum(self.g) == 1
         ]
         #'''
 
         # Slack variable
         #constraints += [cvxpy.vec(self.sigma_y) >= 0]
 
-        constraints += [
-            cvxpy.abs(cvxpy.diff(self.uk[1, :]))
-            <= self.config.MAX_DSTEER * self.config.DTK
-        ]
+
 
         # Create the constraints (upper and lower bounds of states and inputs) for the optimization problem
         constraints += [self.xk[:, 0] == self.x0k]  # initial condition
         constraints += [self.xk[2, :] <= self.config.MAX_SPEED]
         constraints += [self.xk[2, :] >= self.config.MIN_SPEED]
+        constraints += [self.xk[4, :] <= self.config.MAX_STEER]
+        constraints += [self.xk[4, :] >= self.config.MIN_STEER]
         constraints += [cvxpy.abs(self.uk[0, :]) <= self.config.MAX_ACCEL]
-        constraints += [cvxpy.abs(self.uk[1, :]) <= self.config.MAX_STEER]
+        constraints += [cvxpy.abs(self.uk[1, :]) <= self.config.MAX_DSTEER]
 
         # Create the optimization problem in CVXPY and setup the woR_Kspace
         # Optimization goal: minimize the objective function
@@ -566,7 +573,7 @@ class ContextualDeePCPlanner:
 
     def mpc_prob_solve_kinematic(self, ref_traj, path_predict, x0, initial_inputs,  initial_outputs):
         # CHANGED: x0, path_predict and ref_traj are being transformed into the frame of reference of the ego vehicle
-        x0_normalized = [np.float32(0.0), np.float32(0.0), x0[2], np.float32(0.0)]
+        x0_normalized = [np.float32(0.0), np.float32(0.0), x0[2], np.float32(0.0), x0[4]]
         #self.x0k.value = x0
         self.x0k.value = x0_normalized
         path_predict = self.normalize_trajectory(path_predict, x0)
@@ -578,18 +585,27 @@ class ContextualDeePCPlanner:
         # self.ref_traj_k.value = ref_traj
         self.ref_traj_k.value = ref_traj_normalized
 
+        #print(initial_inputs)
         self.initial_inputs_k.value = np.array(initial_inputs)
         self.initial_outputs_k.value = initial_outputs_normalized
 
-        distances = dp.compute_state_space_distance(np.matrix.flatten(initial_inputs, order='F'), np.matrix.flatten(initial_outputs_normalized, order='F'), np.matrix.flatten(ref_traj_normalized[:,1:], order='F'), self.input_matrix_past, self.output_matrix_past, self.output_matrix_future)
-        #distances = dp.calculate_velocity_distance(np.matrix.flatten(initial_outputs_normalized, order='F'), self.output_matrix_past)
+        if self.config.SAMPLING == "contextual":
+            #distances = dp.compute_state_space_distance(np.concatenate((np.matrix.flatten(initial_outputs_normalized, order='F'), np.matrix.flatten(ref_traj_normalized[:,1:], order='F'))), np.vstack((self.data.output_matrix_past, self.data.output_matrix_future)))
+            distances = dp.compute_state_space_distance(np.matrix.flatten(initial_outputs_normalized, order='F'),
+                                                        self.data.output_matrix_past)
+            #distances = dp.calculate_velocity_distance(np.matrix.flatten(initial_outputs_normalized, order='F'), self.output_matrix_past)
 
-        # select the trajectories most "similar" to the test trajectory
-        closest_indices = np.argsort(distances)  # Indices of the N closest trajectories
-        self.contextual_input_matrix_past.value = self.input_matrix_past[:, closest_indices[:self.config.NUM_TRAJ]]
-        self.contextual_input_matrix_future.value = self.input_matrix_future[:, closest_indices[:self.config.NUM_TRAJ]]
-        self.contextual_output_matrix_past.value = self.output_matrix_past[:, closest_indices[:self.config.NUM_TRAJ]]
-        self.contextual_output_matrix_future.value = self.output_matrix_future[:, closest_indices[:self.config.NUM_TRAJ]]
+            # select the trajectories most "similar" to the test trajectory
+            closest_indices = np.argsort(distances)  # Indices of the N closest trajectories
+            self.input_matrix_past.value = self.data.input_matrix_past[:, closest_indices[:self.config.NUM_TRAJ]]
+            self.input_matrix_future.value = self.data.input_matrix_future[:, closest_indices[:self.config.NUM_TRAJ]]
+            self.output_matrix_past.value = self.data.output_matrix_past[:, closest_indices[:self.config.NUM_TRAJ]]
+            self.output_matrix_future.value = self.data.output_matrix_future[:, closest_indices[:self.config.NUM_TRAJ]]
+        else:
+            self.input_matrix_past.value = self.data.input_matrix_past
+            self.input_matrix_future.value = self.data.input_matrix_future
+            self.output_matrix_past.value = self.data.output_matrix_past
+            self.output_matrix_future.value = self.data.output_matrix_future
 
         A_block = []
         B_block = []
@@ -612,7 +628,7 @@ class ContextualDeePCPlanner:
 
         # Solve the optimization problem in CVXPY
         # Solver selections: cvxpy.OSQP; cvxpy.GUROBI
-        self.MPC_prob.solve(solver=cvxpy.OSQP, verbose=self.config.VERBOSE, warm_start=True)
+        self.MPC_prob.solve(solver=cvxpy.OSQP, verbose=self.config.VERBOSE, warm_start=True, eps_abs=1e-3, eps_rel=1e-3)
 
         if (
             self.MPC_prob.status == cvxpy.OPTIMAL
@@ -629,18 +645,17 @@ class ContextualDeePCPlanner:
             oy_normalized = self.get_nparray_from_matrix(self.xk.value[1, :])
             ov_normalized = self.get_nparray_from_matrix(self.xk.value[2, :])
             oyaw_normalized = self.get_nparray_from_matrix(self.xk.value[3, :])
+            odelta_normalized = self.get_nparray_from_matrix(self.xk.value[4, :])
             oa = self.get_nparray_from_matrix(self.uk.value[0, :])
-            odelta = self.get_nparray_from_matrix(self.uk.value[1, :])
+            odelta_v = self.get_nparray_from_matrix(self.uk.value[1, :])
             og = self.get_nparray_from_matrix(self.g.value)
-            ooutput_matrix_past = self.get_nparray_from_matrix(self.contextual_output_matrix_past.value)
-            ooutput_matrix_past= ooutput_matrix_past.reshape(self.config.T_INI*self.config.NXK, self.config.NUM_TRAJ)
-            ooutput_matrix_future = self.get_nparray_from_matrix(self.contextual_output_matrix_future.value)
-            ooutput_matrix_future = ooutput_matrix_future.reshape(self.config.TK * self.config.NXK, self.config.NUM_TRAJ)
-            ooutput_matrix = np.concatenate((ooutput_matrix_past, ooutput_matrix_future), axis=0)
-            predicted_outputs = np.concatenate((ox_normalized, oy_normalized, ov_normalized, oyaw_normalized))
-            predicted_outputs = predicted_outputs.reshape(self.config.TK+1, 4, order='F')
+            osigma_y = self.get_nparray_from_matrix(self.sigma_y.value)
+            #print(osigma_y)
+            ooutput_matrix = np.vstack((self.output_matrix_past.value, self.output_matrix_future.value))
+            predicted_outputs = np.concatenate((ox_normalized, oy_normalized, ov_normalized, oyaw_normalized, odelta_normalized))
+            predicted_outputs = predicted_outputs.reshape(self.config.TK+1, self.config.NXK, order='F')
 
-            [ox, oy, ov, oyaw] = self.denormalize_trajectory([ox_normalized, oy_normalized, ov_normalized, oyaw_normalized], x0)
+            [ox, oy, ov, oyaw, odelta] = self.denormalize_trajectory([ox_normalized, oy_normalized, ov_normalized, oyaw_normalized, odelta_normalized], x0)
 
             if self.config.DEBUG:
                 #dp.plot_output_matrix(ooutput_matrix)
@@ -653,15 +668,14 @@ class ContextualDeePCPlanner:
         else:
             print("Error: Cannot solve mpc..")
             self.MPC_prob.solve(solver=cvxpy.OSQP, verbose=True, warm_start=True)
-            oa, odelta, ox, oy, oyaw, ov = None, None, None, None, None, None
-            output_matrix = np.concatenate((self.contextual_output_matrix_past.value, self.contextual_output_matrix_future.value), axis=0)
-            print(output_matrix.shape)
+            oa, odelta_v, ox, oy, ov, oyaw, odelta = None, None, None, None, None, None, None
+            output_matrix = np.concatenate((self.output_matrix_past.value, self.output_matrix_future.value), axis=0)
             self.plot_plan(np.array(initial_outputs_normalized), ref_traj_normalized, np.array(0), np.ones(self.config.NUM_TRAJ),
                            output_matrix)
             plt.show()
 
 
-        return oa, odelta, ox, oy, oyaw, ov
+        return oa, odelta_v, ox, oy, ov, oyaw, odelta
     
     # normalize trajectory
     def normalize_trajectory(self, trajectory, pose):
@@ -688,7 +702,7 @@ class ContextualDeePCPlanner:
                 angles[i] = 2 * np.pi + angles[i]
 
         # Return the normalized trajectory
-        return np.array([positions[0], positions[1], trajectory[2], angles])
+        return np.array([positions[0], positions[1], trajectory[2], angles, trajectory[4]])
     
     # reverse normalization
     def denormalize_trajectory(self, trajectory, pose):
@@ -710,7 +724,7 @@ class ContextualDeePCPlanner:
         angles = trajectory[3] + angle
 
         # Return the normalized trajectory
-        return np.array([positions[0], positions[1], trajectory[2], angles])
+        return np.array([positions[0], positions[1], trajectory[2], angles, trajectory[4]])
 
     def linear_mpc_control_kinematic(self, ref_path, x0, oa, od, initial_inputs, initial_outputs):
         """
@@ -731,11 +745,11 @@ class ContextualDeePCPlanner:
         poa, pod = oa[:], od[:]
 
         # Run the MPC optimization: Create and solve the optimization problem
-        mpc_a, mpc_delta, mpc_x, mpc_y, mpc_yaw, mpc_v = self.mpc_prob_solve_kinematic(
+        mpc_a, mpc_delta_v, mpc_x, mpc_y, mpc_v, mpc_yaw, mpc_delta = self.mpc_prob_solve_kinematic(
             ref_path, path_predict, x0, initial_inputs, initial_outputs
         )
 
-        return mpc_a, mpc_delta, mpc_x, mpc_y, mpc_yaw, mpc_v, path_predict
+        return mpc_a, mpc_delta_v, mpc_x, mpc_y, mpc_v, mpc_yaw, mpc_delta, path_predict
 
     def MPC_Control_kinematic(self, vehicle_state, path, initial_inputs, initial_outputs):
         # Extract information about the trajectory that needs to be followed
@@ -749,7 +763,7 @@ class ContextualDeePCPlanner:
             vehicle_state, cx, cy, cyaw, sp
         )
         # Create state vector based on current vehicle state: x-position, y-position,  velocity, heading
-        x0 = [vehicle_state.x, vehicle_state.y, vehicle_state.v, vehicle_state.yaw]
+        x0 = [vehicle_state.x, vehicle_state.y, vehicle_state.v, vehicle_state.yaw, vehicle_state.delta]
 
         # Solve the Linear MPC Control problem
         (
@@ -757,17 +771,18 @@ class ContextualDeePCPlanner:
             self.odelta_v,
             self.ox,
             self.oy,
-            oyaw,
             ov,
+            oyaw,
+            odelta,
             state_predict,
-        ) = self.linear_mpc_control_kinematic(self.ref_path, x0, self.oa, self.odelta_v, initial_inputs, initial_outputs)
+        ) = self.linear_mpc_control_kinematic(self.ref_path, x0, self.oa, self.odelta, initial_inputs, initial_outputs)
 
         if self.odelta_v is not None:
             di, ai = self.odelta_v[0], self.oa[0]
 
         accl_output = self.oa[0]
-        sv_output = (self.odelta_v[0] - vehicle_state.delta) / self.config.DTK
-        #sv_output = self.odelta_v[0]
+        #sv_output = (self.odelta_v[0] - vehicle_state.delta) / self.config.DTK
+        sv_output = self.odelta_v[0]
 
         if self.debug:
             plt.cla()
@@ -852,7 +867,7 @@ class ContextualDeePCPlanner:
     def make_input_output_matrices(self, data_matrix, estimation_horizon, prediction_horizon):
         # parameters
         number_of_inputs = 2
-        number_of_outputs = 4
+        number_of_outputs = 5
 
         # split data into inputs and outputs
         input_matrix = data_matrix[:,:number_of_inputs]
@@ -886,12 +901,12 @@ class ContextualDeePCPlanner:
             trajectory = output_matrix[:,i]
             #print("before")
             #print(trajectory)
-            reference_x_position = copy.copy(trajectory[16])
-            reference_y_position = copy.copy(trajectory[17])
+            reference_x_position = copy.copy(trajectory[((self.config.NXK-1)*self.config.T_INI)])
+            reference_y_position = copy.copy(trajectory[((self.config.NXK-1)*self.config.T_INI) + 1])
 
-            for j in range(int(len(trajectory)/4)):
-                trajectory[j*4] = trajectory[j*4] - reference_x_position
-                trajectory[j*4+1] = trajectory[j*4+1] - reference_y_position
+            for j in range(int(len(trajectory)/self.config.NXK)):
+                trajectory[j*self.config.NXK] = trajectory[j*self.config.NXK] - reference_x_position
+                trajectory[j*self.config.NXK+1] = trajectory[j*self.config.NXK+1] - reference_y_position
             #print("after")
             #print(trajectory)
         
@@ -911,25 +926,25 @@ class ContextualDeePCPlanner:
             #print("before")
             #print(trajectory)
             #reference_heading_angle = copy.copy(trajectory[19])
-            reference_heading_angle = copy.copy(trajectory[19])
-            reference_x_position = copy.copy(trajectory[16])
-            reference_y_position = copy.copy(trajectory[17])
+            reference_heading_angle = copy.copy(trajectory[((self.config.NXK-1)*self.config.T_INI) + 3])
+            reference_x_position = copy.copy(trajectory[((self.config.NXK-1)*self.config.T_INI)])
+            reference_y_position = copy.copy(trajectory[((self.config.NXK-1)*self.config.T_INI) + 1])
 
-            for j in range(int(len(trajectory)/4)):
-                x_position = copy.copy(trajectory[j*4])
-                y_position = copy.copy(trajectory[j*4+1])
+            for j in range(int(len(trajectory)/self.config.NXK)):
+                x_position = copy.copy(trajectory[j*self.config.NXK])
+                y_position = copy.copy(trajectory[j*self.config.NXK+1])
                 # rotate around origin by heading angle
-                trajectory[j*4] = (x_position-reference_x_position)*np.cos(-reference_heading_angle) - (y_position-reference_y_position)*np.sin(-reference_heading_angle) + reference_x_position
-                trajectory[j*4+1] = (y_position-reference_y_position)*np.cos(-reference_heading_angle) + (x_position-reference_x_position)*np.sin(-reference_heading_angle) + reference_y_position
+                trajectory[j*self.config.NXK] = (x_position-reference_x_position)*np.cos(-reference_heading_angle) - (y_position-reference_y_position)*np.sin(-reference_heading_angle) + reference_x_position
+                trajectory[j*self.config.NXK+1] = (y_position-reference_y_position)*np.cos(-reference_heading_angle) + (x_position-reference_x_position)*np.sin(-reference_heading_angle) + reference_y_position
                 # normalize heading angle
-                new_heading = (trajectory[j*4+3]-reference_heading_angle)
+                new_heading = (trajectory[j*self.config.NXK+3]-reference_heading_angle)
                 if new_heading > np.pi:
-                    trajectory[j*4+3] = -2*np.pi + new_heading
+                    trajectory[j*self.config.NXK+3] = -2*np.pi + new_heading
                     #trajectory[j*4+3] = -(new_heading%np.pi)
                 elif new_heading < -np.pi:
-                    trajectory[j*4+3] = 2*np.pi + new_heading
+                    trajectory[j*self.config.NXK+3] = 2*np.pi + new_heading
                 else:
-                    trajectory[j*4+3] = new_heading
+                    trajectory[j*self.config.NXK+3] = new_heading
             #print("after")
             #print(output_matrix[:,i])
             #ax.plot(trajectory[0::4], trajectory[1::4], label="after")
@@ -1077,8 +1092,8 @@ class ContextualDeePCPlanner:
         for idx in range(output_matrix.shape[1]):  # Loop through each trajectory
             if g_plot[idx] > 0.0:
                 plt.plot(
-                    output_matrix[0::4, idx],  # X-coordinates for trajectory
-                    output_matrix[1::4, idx],  # Y-coordinates for trajectory
+                    output_matrix[0::self.config.NXK, idx],  # X-coordinates for trajectory
+                    output_matrix[1::self.config.NXK, idx],  # Y-coordinates for trajectory
                     color="gray",
                     alpha=g_plot[idx],  # Use the normalized g value as the alpha for this trajectory
                     linewidth=0.8,
