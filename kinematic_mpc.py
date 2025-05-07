@@ -49,21 +49,21 @@ class deepc_config:
     NU: int = 2  # length of input vector: u = = [steering speed, acceleration]
     TK: int = 5  # finite time horizon length kinematic
     R_K: list = field(
-        default_factory=lambda: np.diag([0.1, 10.0])
+        default_factory=lambda: np.diag([0.1, 1.0])
     )  # input cost matrix, penalty for inputs - [accel, steering_speed]
     R_DK: list = field(
-        default_factory=lambda: np.diag([0.1, 10.0])
+        default_factory=lambda: np.diag([0.1, 100.0])
     )  # input difference cost matrix, penalty for change of inputs - [accel, steering_speed]
     Q_K: list = field(
-        default_factory=lambda: np.diag([10, 10, 0.1, 0.1])
+        default_factory=lambda: np.diag([10, 10, 1.0, 0.1])
     )  # state error cost matrix, for the the next (T) prediction time steps [x, y, v, yaw]
     Q_FK: list = field(
-        default_factory=lambda: np.diag([10, 10, 0.1, 0.1])
+        default_factory=lambda: np.diag([10, 10, 1.0, 0.1])
     )  # final state error matrix, penalty  for the final state constraints: [x, y, v, yaw]
     N_IND_SEARCH: int = 20  # Search index number
     DTK: float = 0.1  # time step [s] kinematic
     # DLK: float = 0.03  # dist step [m] kinematic
-    DLK: float = 0.2  # dist step [m] kinematic
+    DLK: float = 0.2 # dist step [m] kinematic
     LENGTH: float = 0.58  # Length of the vehicle [m]
     WIDTH: float = 0.31  # Width of the vehicle [m]
     WB: float = 0.33  # Wheelbase [m]

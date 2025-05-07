@@ -67,7 +67,7 @@ def read_data(filename):
 def make_input_output_matrices(data_matrix, estimation_horizon, prediction_horizon):
     # parameters
     number_of_inputs = 2
-    number_of_outputs = 4
+    number_of_outputs = 5
 
     # split data into inputs and outputs
     input_matrix = data_matrix[:,:number_of_inputs]
@@ -160,12 +160,8 @@ def normalize_heading_angle(output_matrix):
     return output_matrix
 
 def compute_state_space_distance(
-    initial_inputs: np.ndarray,
-    initial_outputs: np.ndarray,
-    future_outputs: np.ndarray,
-    input_matrix_past: np.ndarray,
-    output_matrix_past: np.ndarray,
-    output_matrix_future: np.ndarray,
+    trajectory: np.ndarray,
+    trajectory_matrix: np.ndarray,
 ) -> np.ndarray:
     """
     Calculates the normalized Euclidean distance between a current trajectory
@@ -183,41 +179,36 @@ def compute_state_space_distance(
     """
 
     # Ensure shape consistency
-    if initial_inputs.ndim != 1 or initial_outputs.ndim != 1:
-        raise ValueError("Initial inputs and outputs must be 1D arrays.")
-    if input_matrix_past.ndim != 2 or output_matrix_past.ndim != 2:
-        raise ValueError("Input and output past matrices must be 2D arrays.")
-    if initial_inputs.shape[0] != input_matrix_past.shape[0] or initial_outputs.shape[0] != output_matrix_past.shape[0]:
-        raise ValueError("Initial inputs/outputs must match the first dimension of their respective matrices.")
-    if input_matrix_past.shape[1] != output_matrix_past.shape[1]:
-        raise ValueError("Input and output past matrices must have the same number of columns (N).")
+    if trajectory.ndim != 1:
+        raise ValueError("Trajectory be 1D arrays.")
+    if trajectory_matrix.ndim != 2:
+        raise ValueError("Trajectory matrix must be 2D array.")
+    if trajectory.shape[0] != trajectory_matrix.shape[0]:
+        raise ValueError("Trajectory must match the first dimension of the trajectory matrix.")
+
 
     #print(future_outputs)
 
     # Compute standard deviation across all past trajectories for normalization
-    std_dev_inputs_past = np.std(input_matrix_past, axis=1, ddof=1)
-    std_dev_inputs_past[std_dev_inputs_past == 0] = 1  # Prevent division by zero
-    std_dev_outputs_past = np.std(output_matrix_past, axis=1, ddof=1)
-    std_dev_outputs_past[std_dev_outputs_past == 0] = 1  # Prevent division by zero
-    std_dev_outputs_future = np.std(output_matrix_future, axis=1, ddof=1)
-    std_dev_outputs_future[std_dev_outputs_future == 0] = 1  # Prevent division by zero
+    std_dev = np.std(trajectory_matrix, axis=1, ddof=1)
+    std_dev[std_dev == 0] = 1  # Prevent division by zero
 
     # Compute the normalized Euclidean distance
+    #distances = np.sqrt(
+    #    np.sum(
+    #        ((input_matrix_past - initial_inputs[:, np.newaxis]) / std_dev_inputs_past[:, np.newaxis]) ** 2,
+    #        axis=0)
+    #)
     distances = np.sqrt(
         np.sum(
-            ((input_matrix_past - initial_inputs[:, np.newaxis]) / std_dev_inputs_past[:, np.newaxis]) ** 2,
-            axis=0)
-    )
-    distances += np.sqrt(
-        np.sum(
-            ((output_matrix_past - initial_outputs[:, np.newaxis]) / std_dev_outputs_past[:, np.newaxis]) ** 2,
+            ((trajectory_matrix - trajectory[:, np.newaxis]) / std_dev[:, np.newaxis]) ** 2,
         axis=0)
     )
-    distances += np.sqrt(
-        np.sum(
-            ((output_matrix_future - future_outputs[:, np.newaxis]) / std_dev_outputs_future[:, np.newaxis]) ** 2,
-            axis=0)
-    )
+    #distances += np.sqrt(
+    #    np.sum(
+    #        ((output_matrix_future - future_outputs[:, np.newaxis]) / std_dev_outputs_future[:, np.newaxis]) ** 2,
+    #        axis=0)
+    #)
 
 
     return distances
@@ -247,7 +238,7 @@ def calculate_velocity_distance(
         raise ValueError("Trajectory length (T * d) must match the first dimension of training data matrix.")
 
     # Compute the Euclidean distance between the current trajectory and each training trajectory
-    distances = np.linalg.norm(training_data_matrix[2::4,:] - current_trajectory[2::4, np.newaxis], axis=0)
+    distances = np.linalg.norm(training_data_matrix[2::5,:] - current_trajectory[2::5, np.newaxis], axis=0)
 
     # Return the average distance across all training trajectories
     return distances
@@ -439,8 +430,10 @@ def deterministic_leverage_score_sampling(
     if num_columns_to_sample > output_matrix.shape[1]:
         raise ValueError("num_columns_to_sample cannot be greater than the number of columns in the matrices.")
 
+    matrix = np.vstack([input_matrix, output_matrix])
+
     # Compute leverage scores using SVD on the output matrix
-    U, s, Vt = np.linalg.svd(output_matrix, full_matrices=False)
+    U, s, Vt = np.linalg.svd(matrix, full_matrices=False)
     leverage_scores = np.sum(Vt**2, axis=0)
 
     # Select the indices of the top columns by leverage score
@@ -494,9 +487,16 @@ def random_sampling(
 def plot_output_matrix(output_matrix):
     for idx in range(output_matrix.shape[1]):  # Loop through each trajectory
         plt.plot(
-            output_matrix[0::4, idx],  # X-coordinates for trajectory
-            output_matrix[1::4, idx],  # Y-coordinates for trajectory
-            color="gray",
+            output_matrix[0:5*4:4, idx],  # X-coordinates for trajectory
+            output_matrix[1:5*4+1:4, idx],  # Y-coordinates for trajectory
+            color="tab:green",
+            linewidth=0.8,
+            label="Training Trajectory" if idx == 0 else None  # Add legend only once
+        )
+        plt.plot(
+            output_matrix[5 * 4::4, idx],  # X-coordinates for trajectory
+            output_matrix[5 * 4+1::4, idx],  # Y-coordinates for trajectory
+            color="tab:purple",
             linewidth=0.8,
             label="Training Trajectory" if idx == 0 else None  # Add legend only once
         )
