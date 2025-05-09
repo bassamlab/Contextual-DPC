@@ -25,13 +25,13 @@ trajectory-following-framework/
 
 ```bash
 git clone https://your.repo.url.git
-cd trajectory-following-framework
+cd deepc
 ```
 
 ### 2. Create a virtual environment (named `.venv-research`)
 
 ```bash
-python3 -m venv .venv-research
+python3 -m venv .venv-dpc
 ```
 
 ### 3. Activate the virtual environment
@@ -39,13 +39,13 @@ python3 -m venv .venv-research
 * **macOS/Linux**:
 
   ```bash
-  source .venv-research/bin/activate
+  source .venv-dpc/bin/activate
   ```
 
 * **Windows**:
 
   ```bash
-  .venv-research\Scripts\activate
+  .venv-dpc\Scripts\activate
   ```
 
 ### 4. Install dependencies
@@ -60,7 +60,7 @@ Note: This will install all required packages, including `f1tenth_gym` directly 
 
 ## 💻 IDE Integration
 
-### ✅ PyCharm (Professional)
+### ✅ PyCharm (Professional or Community Edition - Recommended)
 
 1. Open the project folder.
 2. Go to **File → Settings → Project → Python Interpreter**.
