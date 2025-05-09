@@ -36,7 +36,7 @@ import matplotlib.pyplot as plt
 import cvxpy
 import numpy as np
 import copy
-from f1tenth_planning.utils.utils import nearest_point
+from utils.utils import nearest_point
 from scipy.linalg import block_diag
 from scipy.sparse import block_diag, csc_matrix, diags
 from collections import deque
