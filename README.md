@@ -11,7 +11,6 @@ trajectory-following-framework/
 ├── controllers/        # Controller implementations (e.g., MPC, learned controllers)
 ├── experiments/        # Experiment scripts and configurations
 ├── scenarios/          # Scenario definitions (e.g., track layouts)
-├── simulation/         # Simulation environment (added as a git submodule)
 ├── data/               # Collected input-output data (generated during runs)
 ├── notebooks/          # Optional: Jupyter notebooks for analysis
 ├── requirements.txt    # List of Python dependencies
@@ -25,14 +24,14 @@ trajectory-following-framework/
 ### 1. Clone the repository
 
 ```bash
-git clone git@git.rwth-aachen.de:CPM/Project/julius/software/deepc.git
-cd deepc
+git clone https://your.repo.url.git
+cd trajectory-following-framework
 ```
 
 ### 2. Create a virtual environment (named `.venv-research`)
 
 ```bash
-python3 -m venv .venv-dpc
+python3 -m venv .venv-research
 ```
 
 ### 3. Activate the virtual environment
@@ -54,6 +53,8 @@ python3 -m venv .venv-dpc
 ```bash
 pip install -r requirements.txt
 ```
+
+Note: This will install all required packages, including `f1tenth_gym` directly from GitHub using pip. It is **not included as a submodule**, so there's no need to initialize submodules.
 
 ---
 
@@ -88,16 +89,18 @@ pip install -r requirements.txt
 
 ## 🧪 Running Experiments
 
-Example:
+From the project root, use:
 
 ```bash
-python experiments/example_experiment.py
+python -m experiments.deepc
 ```
+
+This ensures Python finds the correct project modules like `controllers` or `scenarios`.
 
 All data is saved to:
 
 ```
-{project-root}/data/
+{project-root}/data/paper/
 ```
 
 ---
@@ -113,15 +116,10 @@ pip freeze > requirements.txt
 
 Commit the updated `requirements.txt` to version control.
 
----
+Notable dependencies include:
 
-## 🔄 Git Submodule
-
-This repository uses a simulation environment as a submodule (e.g., F1TENTH Gym), initialize it after cloning:
-
-```bash
-git submodule update --init --recursive
-```
+* `f1tenth_gym` (installed via pip from GitHub)
+* `dtaidistance` (for trajectory comparison using DTW)
 
 ---
 
