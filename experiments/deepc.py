@@ -93,8 +93,9 @@ def main():
     }
 
     for num_traj, lambda_g, sampling in zip(NUMBERS_OF_TRAJECTORIES, LAMBDA_G, SAMPLING):
-        filename = 'inputs_outputs30.csv'
-        data_matrix = read_data('data/' + filename)
+        numbers_filenames = [int(''.join(filter(str.isdigit, f))) for f in os.listdir('data/')
+                     if f.startswith('inputs_outputs') and f.endswith('.csv')]
+        data_matrix = read_data(f'data/inputs_outputs{max(numbers_filenames)}.csv')
 
         #config = deepc_config_speed()
         config = deepc_config_angle()
@@ -136,7 +137,7 @@ def main():
             planner = KineamticMPCPlanner(track=track, debug=False)
         else:
             #planner = DeePCPlannerSpeed(track=track, debug=False, data=deepcopy(data), config=config)
-            planner = DeePCPlannerAngle(track=track, debug=False, data=deepcopy(data), config=config)
+            planner = DeePCPlanner(track=track, debug=False, data=deepcopy(data), config=config)
         #planner.config.dlk = track.raceline.ss[1] - track.raceline.ss[0]  # Waypoint spacing
 
         env = None
