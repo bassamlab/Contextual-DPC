@@ -48,36 +48,14 @@ class deepc_config:
     TK: int = 5  # finite time horizon length kinematic
     Tini: int = 5 # number of past inputs and outputs used for implicit state estimation
     NUM_TRAJ = 200 # number of trajectories to sample from the data matrix
-    Rk: list = field(
-        default_factory=lambda: np.diag([0.1, 20.0])
-    )  # input cost matrix, penalty for inputs - [accel, steering_speed]
-    Rdk: list = field(
-        default_factory=lambda: np.diag([0.1, 10.0])
-    )  # input difference cost matrix, penalty for change of inputs - [accel, steering_speed]
-    Qk: list = field(
-        default_factory=lambda: np.diag([10, 10, 3.5, 0.1])
-    )  # state error cost matrix, for the the next (T) prediction time steps [x, y, v, yaw]
-    Qfk: list = field(
-        default_factory=lambda: np.diag([5, 5, 3.5, 0.1])
-    )  # final state error matrix, penalty  for the final state constraints: [x, y, v, yaw]
-    LAMBDA_g: float = 50 # Weight for regularization of g
-    LAMBDA_sigma: float = 100000 # Weight for slack variable sigma
-    N_IND_SEARCH: int = 20  # Search index number
-    DTK: float = 0.1  # time step [s] kinematic
-    dlk: float = 0.03  # dist step [m] kinematic
-    #dlk: float = 0.1
-    LENGTH: float = 0.58  # Length of the vehicle [m]
-    WIDTH: float = 0.31  # Width of the vehicle [m]
-    WB: float = 0.33  # Wheelbase [m]
-    MIN_STEER: float = -0.4189  # maximum steering angle [rad]
-    MAX_STEER: float = 0.4189  # maximum steering angle [rad]
-    MAX_DSTEER: float = np.deg2rad(180.0)  # maximum steering speed [rad/s]
-    MAX_SPEED: float = 6.0  # maximum speed [m/s]
-    MIN_SPEED: float = 0.0  # minimum backward speed [m/s]
-    MAX_ACCEL: float = 3.0  # maximum acceleration [m/ss]
-    FILEPATH = "data/inputs_outputs33.csv"
+    LAMBDA_g: float = 1 # Weight for regularization of g
+    LAMBDA_SIGMA: float = 100 # Weight for slack variable sigma
     DEBUG = False
 
+@dataclass
+class deepc_data:
+    input_matrix: np.ndarray
+    output_matrix: np.ndarray
 
 @dataclass
 class State:
@@ -142,22 +120,32 @@ class DeePCPredictor:
         # Define CVXPY Variables
         outputs = cvxpy.Variable((self.config.NXK, self.config.TK))
         g = cvxpy.Variable(self.data.input_matrix.shape[1])
+        sigma_y = cvxpy.Variable((self.config.NXK, self.config.Tini))  # DeePCslack variable
+        sigma_u = cvxpy.Variable((self.config.NU, self.config.Tini))  # DeePCslack variable
+        lambda_g = self.config.LAMBDA_g
+        lambda_sigma_y = self.config.LAMBDA_SIGMA
+        lambda_sigma_u = self.config.LAMBDA_SIGMA
 
         # Objective function (example: sum of squares of `g`)
-        objective = cvxpy.quad_form(g, np.diag(np.ones(g.shape[0])))
+        objective = lambda_g * cvxpy.quad_form(g, np.diag(np.ones(g.shape[0]))) * np.sqrt(self.config.NUM_TRAJ)
+        objective += lambda_sigma_y * cvxpy.quad_form(cvxpy.vec(sigma_y),
+                                                      np.diag(np.ones(self.config.NXK * self.config.Tini)))
+        objective += lambda_sigma_u * cvxpy.quad_form(cvxpy.vec(sigma_u),
+                                                      np.diag(np.ones(self.config.NU * self.config.Tini)))
         #objective = cvxpy.norm1(g)
 
         # Constraints based on DeePC's input/output matrices
         constraints = [
-            self.data.input_matrix[:self.config.Tini * self.config.NU, :] @ g == cvxpy.vec(initial_inputs),
-            self.data.output_matrix[:self.config.Tini * self.config.NXK, :] @ g == cvxpy.vec(normalized_outputs),
+            self.data.input_matrix[:self.config.Tini * self.config.NU, :] @ g == cvxpy.vec(initial_inputs)  + cvxpy.vec(sigma_u),
+            self.data.output_matrix[:self.config.Tini * self.config.NXK, :] @ g == cvxpy.vec(normalized_outputs) + cvxpy.vec(sigma_y),
             self.data.input_matrix[self.config.Tini * self.config.NU:] @ g == cvxpy.vec(future_inputs),
             self.data.output_matrix[self.config.Tini * self.config.NXK:] @ g == cvxpy.vec(outputs)
+            #sum(g) == 1
         ]
 
         # Solve the optimization problem
         self.prob = cvxpy.Problem(cvxpy.Minimize(objective), constraints)
-        self.prob.solve(solver=cvxpy.OSQP, verbose=False, warm_start=True)
+        self.prob.solve(solver=cvxpy.OSQP, verbose=False, warm_start=True, eps_abs=1e-3, eps_rel=1e-3)
 
         if (
                 self.prob.status == cvxpy.OPTIMAL
@@ -420,6 +408,7 @@ class DeePCPredictor:
 
         # Select the indices of the top columns by leverage score
         selected_indices = np.argsort(leverage_scores)[-num_columns_to_sample:]
+        selected_indices = np.sort(selected_indices)
 
         # Select the columns for both input_matrix and output_matrix
         reduced_input_matrix = input_matrix[:, selected_indices]

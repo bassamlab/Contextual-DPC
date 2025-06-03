@@ -1,0 +1,40 @@
+# Python
+__pycache__/
+*.py[cod]
+*.so
+*.egg
+*.egg-info/
+dist/
+build/
+.eggs/
+
+# Virtual environment
+.venv*/
+.env*/
+ENV/
+env/
+venv/
+
+# VS Code
+.vscode/
+
+# PyCharm
+.idea/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Logs and data
+*.log
+#*.csv
+*.npy
+*.npz
+data/
+!data/.gitkeep  # keep data folder structure, optional
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Submodule metadata (safe to ignore if not using them)
+*.swp

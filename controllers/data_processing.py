@@ -36,7 +36,7 @@ import matplotlib.pyplot as plt
 import cvxpy
 import numpy as np
 import copy
-from f1tenth_planning.utils.utils import nearest_point
+from utils.utils import nearest_point
 from scipy.linalg import block_diag
 from scipy.sparse import block_diag, csc_matrix, diags
 from collections import deque
@@ -67,7 +67,7 @@ def read_data(filename):
 def make_input_output_matrices(data_matrix, estimation_horizon, prediction_horizon):
     # parameters
     number_of_inputs = 2
-    number_of_outputs = 4
+    number_of_outputs = 5
 
     # split data into inputs and outputs
     input_matrix = data_matrix[:,:number_of_inputs]
@@ -159,34 +159,58 @@ def normalize_heading_angle(output_matrix):
     
     return output_matrix
 
-def calculate_state_space_distance(
-    current_trajectory: np.ndarray,
-    training_data_matrix: np.ndarray
-) -> Tuple[float, float, float]:
+def compute_state_space_distance(
+    trajectory: np.ndarray,
+    trajectory_matrix: np.ndarray,
+) -> np.ndarray:
     """
-    Calculates the average state-space distance between a current trajectory
-    and a matrix of training trajectories stored as columns.
+    Calculates the normalized Euclidean distance between a current trajectory
+    (initial inputs + initial outputs) and a matrix of training trajectories.
 
     Args:
-        current_trajectory (np.ndarray): The current trajectory of shape (T * d,).
-        training_data_matrix (np.ndarray): The training data matrix of shape (T * d, N),
-                                           where N is the number of training trajectories.
+        initial_inputs (np.ndarray): The initial input trajectory of shape (T * m,).
+        initial_outputs (np.ndarray): The initial output trajectory of shape (T * p,).
+        input_matrix_past (np.ndarray): The past input trajectories of shape (T * m, N),
+                                        where N is the number of past trajectories.
+        output_matrix_past (np.ndarray): The past output trajectories of shape (T * p, N).
 
     Returns:
-        float: The average state-space distance.
+        np.ndarray: The normalized Euclidean distances to each past trajectory (shape (N,)).
     """
-    # Ensure type safety for input arrays
-    if current_trajectory.ndim != 1:
-        raise ValueError("Current trajectory must be a 1D array of shape (T * d,).")
-    if training_data_matrix.ndim != 2:
-        raise ValueError("Training data matrix must be a 2D array of shape (T * d, N).")
-    if current_trajectory.shape[0] != training_data_matrix.shape[0]:
-        raise ValueError("Trajectory length (T * d) must match the first dimension of training data matrix.")
 
-    # Compute the Euclidean distance between the current trajectory and each training trajectory
-    distances = np.sum((training_data_matrix - current_trajectory[:, np.newaxis])**2, axis=0)
+    # Ensure shape consistency
+    if trajectory.ndim != 1:
+        raise ValueError("Trajectory be 1D arrays.")
+    if trajectory_matrix.ndim != 2:
+        raise ValueError("Trajectory matrix must be 2D array.")
+    if trajectory.shape[0] != trajectory_matrix.shape[0]:
+        raise ValueError("Trajectory must match the first dimension of the trajectory matrix.")
 
-    # Return the average distance across all training trajectories
+
+    #print(future_outputs)
+
+    # Compute standard deviation across all past trajectories for normalization
+    std_dev = np.std(trajectory_matrix, axis=1, ddof=1)
+    std_dev[std_dev == 0] = 1  # Prevent division by zero
+
+    # Compute the normalized Euclidean distance
+    #distances = np.sqrt(
+    #    np.sum(
+    #        ((input_matrix_past - initial_inputs[:, np.newaxis]) / std_dev_inputs_past[:, np.newaxis]) ** 2,
+    #        axis=0)
+    #)
+    distances = np.sqrt(
+        np.sum(
+            ((trajectory_matrix - trajectory[:, np.newaxis]) / std_dev[:, np.newaxis]) ** 2,
+        axis=0)
+    )
+    #distances += np.sqrt(
+    #    np.sum(
+    #        ((output_matrix_future - future_outputs[:, np.newaxis]) / std_dev_outputs_future[:, np.newaxis]) ** 2,
+    #        axis=0)
+    #)
+
+
     return distances
 
 def calculate_velocity_distance(
@@ -214,7 +238,7 @@ def calculate_velocity_distance(
         raise ValueError("Trajectory length (T * d) must match the first dimension of training data matrix.")
 
     # Compute the Euclidean distance between the current trajectory and each training trajectory
-    distances = np.linalg.norm(training_data_matrix[2::4,:] - current_trajectory[2::4, np.newaxis], axis=0)
+    distances = np.linalg.norm(training_data_matrix[2::5,:] - current_trajectory[2::5, np.newaxis], axis=0)
 
     # Return the average distance across all training trajectories
     return distances
@@ -406,8 +430,10 @@ def deterministic_leverage_score_sampling(
     if num_columns_to_sample > output_matrix.shape[1]:
         raise ValueError("num_columns_to_sample cannot be greater than the number of columns in the matrices.")
 
+    matrix = np.vstack([input_matrix, output_matrix])
+
     # Compute leverage scores using SVD on the output matrix
-    U, s, Vt = np.linalg.svd(output_matrix, full_matrices=False)
+    U, s, Vt = np.linalg.svd(matrix, full_matrices=False)
     leverage_scores = np.sum(Vt**2, axis=0)
 
     # Select the indices of the top columns by leverage score
@@ -461,9 +487,16 @@ def random_sampling(
 def plot_output_matrix(output_matrix):
     for idx in range(output_matrix.shape[1]):  # Loop through each trajectory
         plt.plot(
-            output_matrix[0::4, idx],  # X-coordinates for trajectory
-            output_matrix[1::4, idx],  # Y-coordinates for trajectory
-            color="gray",
+            output_matrix[0:5*4:4, idx],  # X-coordinates for trajectory
+            output_matrix[1:5*4+1:4, idx],  # Y-coordinates for trajectory
+            color="tab:green",
+            linewidth=0.8,
+            label="Training Trajectory" if idx == 0 else None  # Add legend only once
+        )
+        plt.plot(
+            output_matrix[5 * 4::4, idx],  # X-coordinates for trajectory
+            output_matrix[5 * 4+1::4, idx],  # Y-coordinates for trajectory
+            color="tab:purple",
             linewidth=0.8,
             label="Training Trajectory" if idx == 0 else None  # Add legend only once
         )
