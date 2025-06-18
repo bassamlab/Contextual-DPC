@@ -63,7 +63,7 @@ class deepc_config:
     N_IND_SEARCH: int = 20  # Search index number
     DTK: float = 0.1  # time step [s] kinematic
     # DLK: float = 0.03  # dist step [m] kinematic
-    DLK: float = 0.2 # dist step [m] kinematic
+    DLK: float = 0.2  # dist step [m] kinematic
     LENGTH: float = 0.58  # Length of the vehicle [m]
     WIDTH: float = 0.31  # Width of the vehicle [m]
     WB: float = 0.33  # Wheelbase [m]
@@ -209,7 +209,7 @@ class KineamticMPCPlanner:
                 mpc_oy,
             ) = self.MPC_Control_kinematic(vehicle_state, self.waypoints)
 
-        return svel, accl, mpc_ref_path_x, mpc_ref_path_y, mpc_ref_path_v, mpc_ref_path_yaw, mpc_pred_x, mpc_pred_y
+        return svel, accl, mpc_ref_path_x, mpc_ref_path_y, mpc_ref_path_v, mpc_ref_path_yaw  #, mpc_pred_x, mpc_pred_y
 
     def calc_ref_trajectory_kinematic(self, state, cx, cy, cyaw, sp):
         """
@@ -343,8 +343,6 @@ class KineamticMPCPlanner:
         dref: reference steer angle
         :return: optimal acceleration and steering strateg
         """
-
-
 
         # Initialize and create vectors for the optimization problem
         self.xk = cvxpy.Variable(
@@ -871,9 +869,9 @@ class KineamticMPCPlanner:
                 y_position = copy.copy(trajectory[j * 4 + 1])
                 # rotate around origin by heading angle
                 trajectory[j * 4] = (x_position - reference_x_position) * np.cos(-reference_heading_angle) - (
-                            y_position - reference_y_position) * np.sin(-reference_heading_angle) + reference_x_position
+                        y_position - reference_y_position) * np.sin(-reference_heading_angle) + reference_x_position
                 trajectory[j * 4 + 1] = (y_position - reference_y_position) * np.cos(-reference_heading_angle) + (
-                            x_position - reference_x_position) * np.sin(-reference_heading_angle) + reference_y_position
+                        x_position - reference_x_position) * np.sin(-reference_heading_angle) + reference_y_position
                 # normalize heading angle
                 new_heading = (trajectory[j * 4 + 3] - reference_heading_angle)
                 if new_heading > np.pi:

@@ -4,7 +4,6 @@ import gymnasium as gym
 import time
 import matplotlib.pyplot as plt
 import pandas as pd
-from math import floor
 from copy import deepcopy
 from f1tenth_gym.envs import F110Env
 
@@ -14,6 +13,8 @@ from controllers.deepc import DeePCPlanner
 from controllers.kinematic_mpc import KineamticMPCPlanner
 from controllers.data_processing import read_data, make_input_output_matrices
 from scenarios.sao_paolo import SaoPaolo
+from utils.visualize import render_waypoints, render_local_plan, render_mpc_sol
+
 
 def main():
     # Configuration
@@ -153,9 +154,9 @@ def main():
         )
 
         if RENDER_MODE in {"human_fast", "human"}:
-            env.unwrapped.add_render_callback(planner.render_waypoints)
-            env.unwrapped.add_render_callback(planner.render_local_plan)
-            env.unwrapped.add_render_callback(planner.render_mpc_sol)
+            env.unwrapped.add_render_callback(lambda scene, **kwargs: render_waypoints(planner, scene))
+            env.unwrapped.add_render_callback(lambda scene, **kwargs: render_local_plan(planner, scene))
+            env.unwrapped.add_render_callback(lambda scene, **kwargs: render_mpc_sol(planner, scene))
 
         obs, _ = env.reset(options={"poses": initial_poses})
         done = False
@@ -183,13 +184,7 @@ def main():
                     measurement[1].append(mpc_meas_y)
                     reference[0].append(mpc_ref_x)
                     reference[1].append(mpc_ref_y)
-                    #print("##########")
-                    #print()
-                    #print(mpc_meas_x)
-                    #print(mpc_ref_x)
-                    #print()
-                    #print(mpc_meas_yaw)
-                    #print(mpc_ref_yaw[1])
+
                     tracking_error.append(config.Q_K[0,0]*(mpc_ref_x[1] - mpc_meas_x) ** 2 +
                                           config.Q_K[1,1]*(mpc_ref_y[1] - mpc_meas_y) ** 2 +
                                           config.Q_K[2,2]*(mpc_ref_v[1] - mpc_meas_v) ** 2 +
@@ -198,12 +193,9 @@ def main():
                                           config.Q_K[1,1]*(mpc_ref_y[1] - mpc_meas_y) ** 2)
                     speed_error.append(config.Q_K[2,2]*(mpc_ref_v[1] - mpc_meas_v) ** 2)
                     yaw_error.append(config.Q_K[3,3]*(mpc_ref_yaw[1] - mpc_meas_yaw) ** 2)
-                    #tracking_error.append((mpc_ref_x - mpc_meas_x) ** 2 +
-                    #                      (mpc_ref_y - mpc_meas_y) ** 2)
-                    prediction_error.append((mpc_pred_x - mpc_meas_x) ** 2 + (mpc_pred_y - mpc_meas_y) ** 2)
 
                 start_time = time.time()
-                steerv, accl, mpc_ref_x, mpc_ref_y, mpc_ref_v, mpc_ref_yaw, mpc_pred_x, mpc_pred_y = planner.plan(obs["agent_0"])
+                steerv, accl, mpc_ref_x, mpc_ref_y, mpc_ref_v, mpc_ref_yaw = planner.plan(obs["agent_0"])
                 computation_time.append(time.time() - start_time)
 
             obs, timestep, terminated, truncated, _ = env.step(np.array([[steerv, accl]]))
