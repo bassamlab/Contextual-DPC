@@ -72,7 +72,7 @@ class State:
     beta: float = 0.0
 
 
-class DeePCPlanner:
+class DPC:
     """
     Represents a Deep Predictive Control (DeePC) based kinematic planner for vehicle
     trajectory optimization.
@@ -84,7 +84,7 @@ class DeePCPlanner:
 
     Attributes:
         config: Configuration object defining parameters for DeePC, such as prediction
-            horizon (TK), initialization intervals (T_INI), and time step (DTK).
+            horizon (PREDICTION_HORIZON), initialization intervals (INITIALIZATION_HORIZON), and time step (DPREDICTION_HORIZON).
         deepc_acceleration (list[float]): List representing the acceleration commands
             over the prediction horizon.
         deepc_steering_angle (list[float]): List representing the steering angle commands
@@ -104,6 +104,7 @@ class DeePCPlanner:
         drawn_waypoints: Cached list of waypoints for visualization or debugging
             purposes.
     """
+
     def __init__(
             self,
             track,
@@ -133,8 +134,8 @@ class DeePCPlanner:
         """
         self.config = config
 
-        self.deepc_acceleration = [.0] * self.config.TK
-        self.deepc_steering_angle = [.0] * self.config.TK
+        self.deepc_acceleration = [.0] * self.config.PREDICTION_HORIZON
+        self.deepc_steering_angle = [.0] * self.config.PREDICTION_HORIZON
 
         self.waypoints = [
             track.raceline.xs,
@@ -143,9 +144,9 @@ class DeePCPlanner:
             track.raceline.vxs,
         ]
         self.data = data
-        self.initial_inputs = [deque(maxlen=self.config.T_INI), deque(maxlen=self.config.T_INI)]
-        self.initial_outputs = [deque(maxlen=self.config.T_INI), deque(maxlen=self.config.T_INI),
-                                deque(maxlen=self.config.T_INI), deque(maxlen=self.config.T_INI)]
+        self.initial_inputs = [deque(maxlen=self.config.INITIALIZATION_HORIZON), deque(maxlen=self.config.INITIALIZATION_HORIZON)]
+        self.initial_outputs = [deque(maxlen=self.config.INITIALIZATION_HORIZON), deque(maxlen=self.config.INITIALIZATION_HORIZON),
+                                deque(maxlen=self.config.INITIALIZATION_HORIZON), deque(maxlen=self.config.INITIALIZATION_HORIZON)]
         self.last_acceleration = .0
         self.ref_path = None
         self.deepc_x = None
@@ -154,178 +155,6 @@ class DeePCPlanner:
         self.deepc_prob_init_kinematic()
 
         self.drawn_waypoints = []
-
-    def plan(self, states, waypoints=None):
-        """
-        Plans the motion of the vehicle based on its current state and optional waypoints.
-
-        The method computes the reference and predicted paths for the vehicle and provides the
-        next velocity and acceleration actions required for the controller. If waypoints are
-        provided, they are validated and used for planning. The process also involves handling
-        vehicle pose adjustments to normalize theta within the range [-π, π]. If insufficient
-        data is available or vehicle velocity is below a threshold, default values are used.
-
-        Args:
-            states (dict): Current state of the vehicle, including pose, velocity, and other
-                kinematic parameters. Expected keys in the dictionary are:
-                - "pose_x": Current x-coordinate of the vehicle.
-                - "pose_y": Current y-coordinate of the vehicle.
-                - "pose_theta": Current orientation (yaw) of the vehicle in radians.
-                - "linear_vel_x": Longitudinal velocity of the vehicle.
-                - "ang_vel_z": Angular velocity (yaw rate) of the vehicle.
-                - "delta": Steering angle of the vehicle.
-                - "beta": Slip angle of the vehicle.
-            waypoints (np.ndarray, optional): A numpy array of shape (N, m), where N is the
-                number of waypoints and m >= 3. Each waypoint should define a position (x, y, v).
-                Defaults to None.
-
-        Returns:
-            tuple: Contains the following elements:
-                - v_steering (float): Predicted steering velocity command.
-                - acceleration (float): Predicted acceleration command.
-                - deepc_ref_path_x (list or None): X-coordinates of the reference trajectory.
-                - deepc_ref_path_y (list or None): Y-coordinates of the reference trajectory.
-                - deepc_ref_path_v (list or None): Velocity profile of the reference trajectory.
-                - deepc_ref_path_yaw (list or None): Yaw profile of the reference trajectory.
-
-        Raises:
-            ValueError: If `waypoints` is provided but is not a (N, m) numpy array with m >= 3.
-            ValueError: If `waypoints` are not set during planner instantiation or when `plan()`
-                is called.
-        """
-        # Normalize yaw angle to always be in the range [-pi, pi]
-        states["pose_theta"] = normalize_angle(states["pose_theta"])
-
-        # Updating u_ini and y_ini arrays
-        self.initial_inputs[0].append(self.last_acceleration)
-        self.initial_inputs[1].append(states["delta"])
-
-        self.initial_outputs[0].append(states["pose_x"])
-        self.initial_outputs[1].append(states["pose_y"])
-        self.initial_outputs[2].append(states["linear_vel_x"])
-        self.initial_outputs[3].append(states["pose_theta"])
-
-        # Wait until we have u_ini and y_ini arrays of length T_INI, and we have an appropriate speed
-        if (states["linear_vel_x"] < .3 or
-                len(self.initial_inputs[0]) != self.config.T_INI or len(self.initial_outputs[0]) != self.config.T_INI):
-            self.last_acceleration = self.config.MAX_ACCEL if states["linear_vel_x"] < .3 else .0
-            return 0.0, self.last_acceleration, None, None, None, None
-
-        # Check for the correct waypoint initialization
-        if waypoints is not None:
-            if waypoints.shape[1] < 3 or len(waypoints.shape) != 2:
-                raise ValueError("Waypoints needs to be a (Nxm), m >= 3, numpy array!")
-            self.waypoints = waypoints
-        else:
-            if self.waypoints is None:
-                raise ValueError(
-                    "Please set waypoints to track during planner instantiation or when calling plan()"
-                )
-
-        # Initialize the vehicle state
-        vehicle_state = State(
-            x=states["pose_x"],
-            y=states["pose_y"],
-            delta=states["delta"],
-            v=states["linear_vel_x"],
-            yaw=states["pose_theta"],
-            yawrate=states["ang_vel_z"],
-            beta=states["beta"],
-        )
-
-        # Calculate the next reference trajectory for the next T steps: [x, y, v, yaw]
-        self.ref_path = self.calc_ref_trajectory_kinematic(
-            vehicle_state, self.waypoints
-        )
-
-        # Create state vector based on current vehicle state: x-position, y-position, velocity, heading
-        x0 = [vehicle_state.x, vehicle_state.y, vehicle_state.v, vehicle_state.yaw]
-
-        # Run DeePC
-        self.deepc_acceleration, self.deepc_steering_angle, self.deepc_x, self.deepc_y, deepc_yaw, deepc_vel = self.deepc_prob_solve_kinematic(
-            self.ref_path, x0, self.initial_inputs, self.initial_outputs
-        )
-
-        acceleration = self.deepc_acceleration[0]
-        self.last_acceleration = acceleration
-
-        # self.deepc_steering_angle[0] and vehicle_state.delta describe the current steering angle ([rad]).
-        # As control input we need steering velocity ([rad]/[s]).
-        # steering_vel == steering velocity to get from vehicle_state.delta to self.deepc_steering_angle[0] in one ts.
-        steering_vel = (self.deepc_steering_angle[0] - vehicle_state.delta) / self.config.DTK
-
-        return (steering_vel,
-                acceleration,
-                self.ref_path[0],  # Reference Trajectory for next T steps: x
-                self.ref_path[1],  # Reference Trajectory for next T steps: y
-                self.ref_path[2],  # Reference Trajectory for next T steps: v
-                self.ref_path[3]  # Reference Trajectory for next T steps: yaw
-                )
-
-    def calc_ref_trajectory_kinematic(self, state: State, ref_traj: list[np.ndarray]) -> np.ndarray:
-        """
-        Calculates the reference trajectory for a kinematic model using the provided state 
-        and reference course parameters. The function computes the nearest setpoint on
-        the reference trajectory and creates a path of pre-defined length based on the
-        current state, velocity, and reference trajectory properties.
-    
-        Args:
-            state: Current state of the vehicle, including position, velocity, and yaw.
-                The state object should have attributes x, y, v (velocity), and yaw 
-                (current orientation in radians).
-            ref_traj: List of numpy arrays defining the reference trajectory:
-                - ref_traj[0]: Array of x-coordinates denoting the reference course
-                - ref_traj[1]: Array of y-coordinates denoting the reference course
-                - ref_traj[2]: Array of yaw angles corresponding to the reference course points
-                            Must be wrapped to the range [-π, π]
-                - ref_traj[3]: Array of speed profile values for each coordinate
-    
-        Returns:
-            np.ndarray: Reference trajectory array, organized into rows representing 
-            state parameters (x, y, speed, yaw) and columns representing the trajectory
-            points over a sequence of prediction steps defined by `self.config.TK`
-            (time steps).
-        """
-
-        cx = ref_traj[0]  # Trajectory x-Position
-        cy = ref_traj[1]  # Trajectory y-Position 
-        cyaw = ref_traj[2]  # Trajectory Heading angle
-        sp = ref_traj[3]  # Trajectory Velocity
-
-        # Create placeholder Arrays for the reference trajectory for T steps
-        ref_traj = np.zeros((self.config.NXK, self.config.TK + 1))
-        ncourse = len(cx)
-
-        # Normalize yaw angles to the range [-pi, pi]
-        cyaw[cyaw > np.pi] -= 2 * np.pi
-        cyaw[cyaw < -np.pi] += 2 * np.pi
-
-        # Find nearest index/setpoint from where the trajectories are calculated
-        _, _, _, ind = nearest_point(np.array([state.x, state.y]), np.array([cx, cy]).T)
-
-        # Load the initial parameters from the setpoint into the trajectory  
-        ref_traj[0, 0] = cx[ind]
-        ref_traj[1, 0] = cy[ind]
-        ref_traj[2, 0] = sp[ind]
-        ref_traj[3, 0] = cyaw[ind]
-
-        # based on current velocity, distance traveled on the ref line between time steps
-        travel = abs(state.v) * self.config.DTK * 2.0
-        dind = travel / self.config.DLK
-        ind_list = int(ind) + np.insert(
-            np.cumsum(np.repeat(dind, self.config.TK)), 0, 0
-        ).astype(int)
-        ind_list[ind_list >= ncourse] -= ncourse
-        ref_traj[0, :] = cx[ind_list]
-        ref_traj[1, :] = cy[ind_list]
-        ref_traj[2, :] = sp[ind_list]
-        ref_traj[3, :] = cyaw[ind_list]
-
-        return ref_traj
-
-    """
-        DeePC solver
-    """
 
     def deepc_prob_init_kinematic(self):
         """
@@ -366,69 +195,69 @@ class DeePCPlanner:
         self.number_of_trajectories = self.config.NUM_TRAJ
 
         # DeePC Divide trajectory matrices into past and future
-        self.input_matrix_past = self.data.input_matrix[:self.config.T_INI * self.config.NU]
-        self.input_matrix_future = self.data.input_matrix[self.config.T_INI * self.config.NU:]
-        self.output_matrix_past = self.data.output_matrix[:self.config.T_INI * self.config.NXK]
-        self.output_matrix_future = self.data.output_matrix[self.config.T_INI * self.config.NXK:]
+        self.input_matrix_past = self.data.input_matrix[:self.config.INITIALIZATION_HORIZON * self.config.NUM_INPUTS]
+        self.input_matrix_future = self.data.input_matrix[self.config.INITIALIZATION_HORIZON * self.config.NUM_INPUTS:]
+        self.output_matrix_past = self.data.output_matrix[:self.config.INITIALIZATION_HORIZON * self.config.NUM_OUTPUTS]
+        self.output_matrix_future = self.data.output_matrix[self.config.INITIALIZATION_HORIZON * self.config.NUM_OUTPUTS:]
 
         self.SPC_predictor = self.output_matrix_future @ np.linalg.pinv(
             np.concat((self.input_matrix_past, self.output_matrix_past, self.input_matrix_future)))
 
         # Initialize and create vectors for the optimization problem
         self.xk = cvxpy.Variable(
-            (self.config.NXK, self.config.TK + 1)
+            (self.config.NUM_OUTPUTS, self.config.PREDICTION_HORIZON + 1)
         )  # Vehicle State Vector
 
         self.uk = cvxpy.Variable(
-            (self.config.NU, self.config.TK)
+            (self.config.NUM_INPUTS, self.config.PREDICTION_HORIZON)
         )  # Control Input vector
 
         self.g = cvxpy.Variable(self.number_of_trajectories, )  # DeePC g
 
-        self.sigma_y = cvxpy.Variable((self.config.NXK, self.config.T_INI))  # DeePC slack variable
-        self.sigma_u = cvxpy.Variable((self.config.NU, self.config.T_INI))  # DeePC slack variable
+        self.sigma_y = cvxpy.Variable((self.config.NUM_OUTPUTS, self.config.INITIALIZATION_HORIZON))  # DeePC slack variable
+        self.sigma_u = cvxpy.Variable((self.config.NUM_INPUTS, self.config.INITIALIZATION_HORIZON))  # DeePC slack variable
 
         objective = 0.0  # Objective value of the optimization problem, set to zero
         constraints = []  # Create constraints array
 
         # DeePC Initialize contextual matrices
-        self.contextual_input_matrix_past = cvxpy.Parameter((self.config.T_INI * self.config.NU, self.config.NUM_TRAJ))
-        self.contextual_input_matrix_past.value = np.zeros((self.config.T_INI * self.config.NU, self.config.NUM_TRAJ))
+        self.contextual_input_matrix_past = cvxpy.Parameter((self.config.INITIALIZATION_HORIZON * self.config.NUM_INPUTS, self.config.NUM_TRAJ))
+        self.contextual_input_matrix_past.value = np.zeros((self.config.INITIALIZATION_HORIZON * self.config.NUM_INPUTS, self.config.NUM_TRAJ))
 
-        self.contextual_input_matrix_future = cvxpy.Parameter((self.config.TK * self.config.NU, self.config.NUM_TRAJ))
-        self.contextual_input_matrix_future.value = np.zeros((self.config.TK * self.config.NU, self.config.NUM_TRAJ))
+        self.contextual_input_matrix_future = cvxpy.Parameter((self.config.PREDICTION_HORIZON * self.config.NUM_INPUTS, self.config.NUM_TRAJ))
+        self.contextual_input_matrix_future.value = np.zeros((self.config.PREDICTION_HORIZON * self.config.NUM_INPUTS, self.config.NUM_TRAJ))
 
         self.contextual_output_matrix_past = cvxpy.Parameter(
-            (self.config.T_INI * self.config.NXK, self.config.NUM_TRAJ))
-        self.contextual_output_matrix_past.value = np.zeros((self.config.T_INI * self.config.NXK, self.config.NUM_TRAJ))
+            (self.config.INITIALIZATION_HORIZON * self.config.NUM_OUTPUTS, self.config.NUM_TRAJ))
+        self.contextual_output_matrix_past.value = np.zeros((self.config.INITIALIZATION_HORIZON * self.config.NUM_OUTPUTS, self.config.NUM_TRAJ))
 
-        self.contextual_output_matrix_future = cvxpy.Parameter((self.config.TK * self.config.NXK, self.config.NUM_TRAJ))
-        self.contextual_output_matrix_future.value = np.zeros((self.config.TK * self.config.NXK, self.config.NUM_TRAJ))
+        self.contextual_output_matrix_future = cvxpy.Parameter((self.config.PREDICTION_HORIZON * self.config.NUM_OUTPUTS, self.config.NUM_TRAJ))
+        self.contextual_output_matrix_future.value = np.zeros((self.config.PREDICTION_HORIZON * self.config.NUM_OUTPUTS, self.config.NUM_TRAJ))
 
         # DeePC Initialize initial inputs
-        self.initial_inputs_k = cvxpy.Parameter((self.config.NU, self.config.T_INI))
-        self.initial_inputs_k.value = np.zeros((self.config.NU, self.config.T_INI))
+        self.initial_inputs_k = cvxpy.Parameter((self.config.NUM_INPUTS, self.config.INITIALIZATION_HORIZON))
+        self.initial_inputs_k.value = np.zeros((self.config.NUM_INPUTS, self.config.INITIALIZATION_HORIZON))
 
         # DeePC Initialize initial outputs
-        self.initial_outputs_k = cvxpy.Parameter((self.config.NXK, self.config.T_INI))
-        self.initial_outputs_k.value = np.zeros((self.config.NXK, self.config.T_INI))
+        self.initial_outputs_k = cvxpy.Parameter((self.config.NUM_OUTPUTS, self.config.INITIALIZATION_HORIZON))
+        self.initial_outputs_k.value = np.zeros((self.config.NUM_OUTPUTS, self.config.INITIALIZATION_HORIZON))
 
         # Initialize reference vectors
-        self.x0k = cvxpy.Parameter((self.config.NXK,))
-        self.x0k.value = np.zeros((self.config.NXK,))
+        self.x0k = cvxpy.Parameter((self.config.NUM_OUTPUTS,))
+        self.x0k.value = np.zeros((self.config.NUM_OUTPUTS,))
 
         # Initialize reference trajectory parameter
-        self.ref_traj_k = cvxpy.Parameter((self.config.NXK, self.config.TK + 1))
-        self.ref_traj_k.value = np.zeros((self.config.NXK, self.config.TK + 1))
+        self.ref_traj_k = cvxpy.Parameter((self.config.NUM_OUTPUTS, self.config.PREDICTION_HORIZON + 1))
+        self.ref_traj_k.value = np.zeros((self.config.NUM_OUTPUTS, self.config.PREDICTION_HORIZON + 1))
 
         # Initializes block diagonal form of R = [R, R, ..., R] (NU*T, NU*T)
-        R_block = block_diag(tuple([self.config.R_K] * self.config.TK))
+        R_block = block_diag(tuple([self.config.R_K] * self.config.PREDICTION_HORIZON))
 
         # Initializes block diagonal form of Rd = [Rd, ..., Rd] (NU*(T-1), NU*(T-1))
-        Rd_block = block_diag(tuple([self.config.R_DK] * (self.config.TK - 1)))
+        Rd_block = block_diag(tuple([self.config.R_DK] * (self.config.PREDICTION_HORIZON - 1)))
 
         # Initializes block diagonal form of Q = [Q, Q, ..., Qf] (NX*T, NX*T)
-        Q_block = [self.config.Q_K] * (self.config.TK)
+        Q_block = [self.config.Q_K] * (self.config.PREDICTION_HORIZON)
         Q_block.append(self.config.Q_FK)
         Q_block = block_diag(tuple(Q_block))
 
@@ -457,9 +286,9 @@ class DeePCPlanner:
 
         # Objective 5: Penalize slack
         objective += lambda_sigma_y * cvxpy.quad_form(cvxpy.vec(self.sigma_y),
-                                                      np.diag(np.ones(self.config.NXK * self.config.T_INI)))
+                                                      np.diag(np.ones(self.config.NUM_OUTPUTS * self.config.INITIALIZATION_HORIZON)))
         objective += lambda_sigma_u * cvxpy.quad_form(cvxpy.vec(self.sigma_u),
-                                                      np.diag(np.ones(self.config.NU * self.config.T_INI)))
+                                                      np.diag(np.ones(self.config.NUM_INPUTS * self.config.INITIALIZATION_HORIZON)))
 
         # Constraint 1: DeePC trajectory matrices
         constraints += [
@@ -569,13 +398,13 @@ class DeePCPlanner:
             # Prepare plotting/drawing
             og = get_nparray_from_matrix(self.g.value)
             ooutput_matrix_past = get_nparray_from_matrix(self.contextual_output_matrix_past.value)
-            ooutput_matrix_past = ooutput_matrix_past.reshape(self.config.T_INI * self.config.NXK, self.config.NUM_TRAJ)
+            ooutput_matrix_past = ooutput_matrix_past.reshape(self.config.INITIALIZATION_HORIZON * self.config.NUM_OUTPUTS, self.config.NUM_TRAJ)
             ooutput_matrix_future = get_nparray_from_matrix(self.contextual_output_matrix_future.value)
-            ooutput_matrix_future = ooutput_matrix_future.reshape(self.config.TK * self.config.NXK,
+            ooutput_matrix_future = ooutput_matrix_future.reshape(self.config.PREDICTION_HORIZON * self.config.NUM_OUTPUTS,
                                                                   self.config.NUM_TRAJ)
             ooutput_matrix = np.concatenate((ooutput_matrix_past, ooutput_matrix_future), axis=0)
             predicted_outputs = np.concatenate((ox_normalized, oy_normalized, ov_normalized, oyaw_normalized))
-            predicted_outputs = predicted_outputs.reshape(self.config.TK + 1, 4, order='F')
+            predicted_outputs = predicted_outputs.reshape(self.config.PREDICTION_HORIZON + 1, 4, order='F')
 
             self.initial_outputs_plot = initial_outputs_normalized
             self.reference_trajectory_plot = ref_traj_normalized

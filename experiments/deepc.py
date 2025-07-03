@@ -8,8 +8,9 @@ from copy import deepcopy
 from f1tenth_gym.envs import F110Env
 
 from controllers.deepc_speed import DeePCPlannerSpeed, deepc_config_speed, deepc_data
-from controllers.deepc_angle import DeePCPlannerAngle, deepc_config_angle, deepc_data
-from controllers.deepc import DeePCPlanner
+from controllers.configs import deepc_config_angle
+from controllers.vehicle_dpc import VehicleDPC
+from controllers.deepc_angle import DeePCPlanner
 from controllers.kinematic_mpc import KineamticMPCPlanner
 from controllers.data_processing import read_data, make_input_output_matrices
 from scenarios.sao_paolo import SaoPaolo
@@ -71,7 +72,7 @@ def main():
                 #'contextual', 'contextual', 'contextual', 'contextual', 'contextual',
     #            'leverage', 'leverage', 'leverage', 'leverage', 'leverage', 'leverage', 'leverage', 'mpc']
                 #'leverage', 'leverage', 'leverage', 'leverage', 'leverage' 'mpc']
-    NUMBERS_OF_TRAJECTORIES = [490, 100, 25, 100]
+    NUMBERS_OF_TRAJECTORIES = [50, 100, 25, 100]
     LAMBDA_G = [0.1, 0.1, 0.1, 0.1]
     #SAMPLING = ['leverage', 'leverage', 'leverage']
     SAMPLING = ['contextual', 'contextual', 'leverage', 'leverage']
@@ -109,8 +110,8 @@ def main():
         training_size = 500
 
         training_input_matrix, training_output_matrix = make_input_output_matrices(data_matrix[:training_size, :],
-                                                                                   config.T_INI,
-                                                                                   config.TK)
+                                                                                   config.INITIALIZATION_HORIZON,
+                                                                                   config.PREDICTION_HORIZON)
         print(training_input_matrix.shape)
 
         data = deepc_data(training_input_matrix, training_output_matrix)
@@ -137,8 +138,8 @@ def main():
         if sampling == "mpc":
             planner = KineamticMPCPlanner(track=track, debug=False)
         else:
-            #planner = DeePCPlannerSpeed(track=track, debug=False, data=deepcopy(data), config=config)
-            planner = DeePCPlanner(track=track, debug=False, data=deepcopy(data), config=config)
+            #planner = DeePCPlanner(track=track, debug=False, data=deepcopy(data), config=config)
+            planner = VehicleDPC(track=track, debug=False, data=deepcopy(data), config=config)
         #planner.config.dlk = track.raceline.ss[1] - track.raceline.ss[0]  # Waypoint spacing
 
         env = None

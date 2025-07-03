@@ -3,10 +3,10 @@ import numpy as np
 
 @dataclass
 class deepc_config_angle:
-    NXK: int = 4  # length of kinematic state vector: z = [x, y, v, yaw]
-    NU: int = 2  # length of input vector: u = = [steering speed, acceleration]
-    TK: int = 5  # finite time horizon length kinematic
-    T_INI: int = 5  # number of past inputs and outputs used for implicit state estimation
+    NUM_OUTPUTS: int = 4  # length of kinematic state vector: z = [x, y, v, yaw]
+    NUM_INPUTS: int = 2  # length of input vector: u = = [steering speed, acceleration]
+    PREDICTION_HORIZON: int = 5  # finite time horizon length kinematic
+    INITIALIZATION_HORIZON: int = 5  # number of past inputs and outputs used for implicit state estimation
     NUM_TRAJ = 70  # number of trajectories to sample from the data matrix
     R_K: list = field(
         default_factory=lambda: np.diag([0.1, 1])
@@ -21,7 +21,7 @@ class deepc_config_angle:
         default_factory=lambda: np.diag([10, 10, 1.0, 1.0])
     )  # final state error matrix, penalty  for the final state constraints: [x, y, v, yaw]
     LAMBDA_G: float = 10.0  # Weight for regularization of g
-    LAMBDA_SIGMA: float = 100  # Weight for slack variable sigma
+    LAMBDA_SIGMA: float = 10000  # Weight for slack variable sigma
     N_IND_SEARCH: int = 20  # Search index number
     DTK: float = 0.1  # time step [s] kinematic
     # DLK: float = 0.03  # dist step [m] kinematic
