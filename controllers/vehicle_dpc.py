@@ -245,7 +245,6 @@ class VehicleDPC:
 
         # Create state vector based on current vehicle state: x-position, y-position, velocity, heading
         x0 = [vehicle_state.x, vehicle_state.y, vehicle_state.v, vehicle_state.yaw]
-        x0_normalized = [np.float32(0.0), np.float32(0.0), x0[2], np.float32(0.0)]
 
         initial_outputs_normalized = normalize_trajectory(self.initial_outputs, x0)
 
@@ -253,7 +252,7 @@ class VehicleDPC:
 
         # Run DeePC
         inputs, outputs = self.dpc.solve_dpc_problem(
-            ref_traj_normalized, x0_normalized, self.initial_inputs, initial_outputs_normalized
+            ref_traj_normalized, self.initial_inputs, initial_outputs_normalized
         )
 
         # Get vehicle states

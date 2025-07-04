@@ -228,10 +228,6 @@ class DPC:
         self.initial_outputs_k = cvxpy.Parameter((self.config.NUM_OUTPUTS, self.config.INITIALIZATION_HORIZON))
         self.initial_outputs_k.value = np.zeros((self.config.NUM_OUTPUTS, self.config.INITIALIZATION_HORIZON))
 
-        # Initialize reference vectors
-        self.current_output = cvxpy.Parameter((self.config.NUM_OUTPUTS,))
-        self.current_output.value = np.zeros((self.config.NUM_OUTPUTS,))
-
         # Initialize reference trajectory parameter
         self.ref_traj_k = cvxpy.Parameter((self.config.NUM_OUTPUTS, self.config.PREDICTION_HORIZON + 1))
         self.ref_traj_k.value = np.zeros((self.config.NUM_OUTPUTS, self.config.PREDICTION_HORIZON + 1))
@@ -284,23 +280,6 @@ class DPC:
             self.contextual_output_matrix_future @ self.g == cvxpy.vec(self.outputs[:, 1:])
         ]
 
-        constraints += [self.outputs[:, 0] == self.current_output]  # initial condition
-
-        '''
-        # Constraint 2: Steering speed limit
-        constraints += [
-            cvxpy.abs(cvxpy.diff(self.inputs[1, :]))
-            <= self.config.MAX_DSTEER * self.config.DTK
-        ]
-
-        # Constraint 3: State and control input bounds
-        constraints += [self.outputs[:, 0] == self.current_output]  # initial condition
-        constraints += [self.outputs[2, :] <= self.config.MAX_SPEED]
-        constraints += [self.outputs[2, :] >= self.config.MIN_SPEED]
-        constraints += [cvxpy.abs(self.inputs[0, :]) <= self.config.MAX_ACCEL]
-        constraints += [cvxpy.abs(self.inputs[1, :]) <= self.config.MAX_STEER]
-        '''
-
         constraints += self.constraint_callback(self.inputs, self.outputs)
 
         # Constraint 4: Slack variable
@@ -309,7 +288,7 @@ class DPC:
         # Create the optimization problem in CVXPY and setup the woR_Kspace
         self.dpc_problem = cvxpy.Problem(cvxpy.Minimize(objective), constraints)
 
-    def solve_dpc_problem(self, ref_traj, x0, initial_inputs, initial_outputs):
+    def solve_dpc_problem(self, ref_traj, initial_inputs, initial_outputs):
         """
         Solves a data-enabled predictive control (DeePC) problem for a kinematic model by setting up
         the optimization problem, sampling trajectories, normalizing data, and obtaining the
@@ -330,9 +309,6 @@ class DPC:
             oyaw: The predicted yaw angles of the vehicle's trajectory post optimization.
             ov: The predicted velocities of the vehicle's trajectory post optimization.
         """
-
-
-        self.current_output.value = x0
 
         initial_inputs = np.array(initial_inputs)
         initial_outputs_normalized = np.array(initial_outputs)
