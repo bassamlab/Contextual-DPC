@@ -107,9 +107,9 @@ class DPC:
 
     def __init__(
             self,
-            track,
             data,
             config=deepc_config_angle(),
+            constraint_callback=None,
             debug=False,
     ):
         """
@@ -134,29 +134,19 @@ class DPC:
         """
         self.config = config
 
-        self.deepc_acceleration = [.0] * self.config.PREDICTION_HORIZON
-        self.deepc_steering_angle = [.0] * self.config.PREDICTION_HORIZON
-
-        self.waypoints = [
-            track.raceline.xs,
-            track.raceline.ys,
-            track.raceline.yaws,
-            track.raceline.vxs,
-        ]
         self.data = data
-        self.initial_inputs = [deque(maxlen=self.config.INITIALIZATION_HORIZON), deque(maxlen=self.config.INITIALIZATION_HORIZON)]
-        self.initial_outputs = [deque(maxlen=self.config.INITIALIZATION_HORIZON), deque(maxlen=self.config.INITIALIZATION_HORIZON),
-                                deque(maxlen=self.config.INITIALIZATION_HORIZON), deque(maxlen=self.config.INITIALIZATION_HORIZON)]
-        self.last_acceleration = .0
-        self.ref_path = None
-        self.deepc_x = None
-        self.deepc_y = None
         self.debug = debug
-        self.deepc_prob_init_kinematic()
+
+        if constraint_callback is not None:
+            self.constraint_callback = constraint_callback
+        else:
+            self.constraint_callback = self.default_constraint_callback
+
+        self.initialize_dpc_problem()
 
         self.drawn_waypoints = []
 
-    def deepc_prob_init_kinematic(self):
+    def initialize_dpc_problem(self):
         """
         Initializes the data-enabled predictive control (DeePC) problem with the necessary
         variables, parameters, matrices, and constraints for trajectory optimization.
@@ -179,10 +169,6 @@ class DPC:
                 is not supported.
 
         """
-        # DeePC Normalize initial positions to always be [0, 0]
-        self.data.output_matrix = normalize_positions(self.data.output_matrix)
-        # DeePC Normalize initial yaw to always be 0
-        self.data.output_matrix = normalize_heading_angle(self.data.output_matrix)
 
         # Sample trajectories based on the configured strategy
         if self.config.SAMPLING == "leverage":
@@ -204,11 +190,11 @@ class DPC:
             np.concat((self.input_matrix_past, self.output_matrix_past, self.input_matrix_future)))
 
         # Initialize and create vectors for the optimization problem
-        self.xk = cvxpy.Variable(
+        self.outputs = cvxpy.Variable(
             (self.config.NUM_OUTPUTS, self.config.PREDICTION_HORIZON + 1)
         )  # Vehicle State Vector
 
-        self.uk = cvxpy.Variable(
+        self.inputs = cvxpy.Variable(
             (self.config.NUM_INPUTS, self.config.PREDICTION_HORIZON)
         )  # Control Input vector
 
@@ -243,8 +229,8 @@ class DPC:
         self.initial_outputs_k.value = np.zeros((self.config.NUM_OUTPUTS, self.config.INITIALIZATION_HORIZON))
 
         # Initialize reference vectors
-        self.x0k = cvxpy.Parameter((self.config.NUM_OUTPUTS,))
-        self.x0k.value = np.zeros((self.config.NUM_OUTPUTS,))
+        self.current_output = cvxpy.Parameter((self.config.NUM_OUTPUTS,))
+        self.current_output.value = np.zeros((self.config.NUM_OUTPUTS,))
 
         # Initialize reference trajectory parameter
         self.ref_traj_k = cvxpy.Parameter((self.config.NUM_OUTPUTS, self.config.PREDICTION_HORIZON + 1))
@@ -272,13 +258,13 @@ class DPC:
         # The FTOCP has the horizon of T timesteps
 
         # Objective 1: Influence of the control inputs: Inputs u multiplied by the penalty R
-        objective += cvxpy.quad_form(cvxpy.vec(self.uk), R_block)
+        objective += cvxpy.quad_form(cvxpy.vec(self.inputs), R_block)
 
         # Objective 2: Deviation of the vehicle from the reference trajectory weighted by Q, including final Timestep T weighted by Qf
-        objective += cvxpy.quad_form(cvxpy.vec(self.xk - self.ref_traj_k), Q_block)
+        objective += cvxpy.quad_form(cvxpy.vec(self.outputs - self.ref_traj_k), Q_block)
 
         # Objective 3: Difference from one control input to the next control input weighted by Rd
-        objective += cvxpy.quad_form(cvxpy.vec(cvxpy.diff(self.uk, axis=1)), Rd_block)
+        objective += cvxpy.quad_form(cvxpy.vec(cvxpy.diff(self.inputs, axis=1)), Rd_block)
 
         # Objective 4: Regularize g
         objective += lambda_g * cvxpy.quad_form(self.g,
@@ -294,30 +280,36 @@ class DPC:
         constraints += [
             self.contextual_input_matrix_past @ self.g == cvxpy.vec(self.initial_inputs_k) + cvxpy.vec(self.sigma_u),
             self.contextual_output_matrix_past @ self.g == cvxpy.vec(self.initial_outputs_k) + cvxpy.vec(self.sigma_y),
-            self.contextual_input_matrix_future @ self.g == cvxpy.vec(self.uk),
-            self.contextual_output_matrix_future @ self.g == cvxpy.vec(self.xk[:, 1:])
+            self.contextual_input_matrix_future @ self.g == cvxpy.vec(self.inputs),
+            self.contextual_output_matrix_future @ self.g == cvxpy.vec(self.outputs[:, 1:])
         ]
 
+        constraints += [self.outputs[:, 0] == self.current_output]  # initial condition
+
+        '''
         # Constraint 2: Steering speed limit
         constraints += [
-            cvxpy.abs(cvxpy.diff(self.uk[1, :]))
+            cvxpy.abs(cvxpy.diff(self.inputs[1, :]))
             <= self.config.MAX_DSTEER * self.config.DTK
         ]
 
         # Constraint 3: State and control input bounds
-        constraints += [self.xk[:, 0] == self.x0k]  # initial condition
-        constraints += [self.xk[2, :] <= self.config.MAX_SPEED]
-        constraints += [self.xk[2, :] >= self.config.MIN_SPEED]
-        constraints += [cvxpy.abs(self.uk[0, :]) <= self.config.MAX_ACCEL]
-        constraints += [cvxpy.abs(self.uk[1, :]) <= self.config.MAX_STEER]
+        constraints += [self.outputs[:, 0] == self.current_output]  # initial condition
+        constraints += [self.outputs[2, :] <= self.config.MAX_SPEED]
+        constraints += [self.outputs[2, :] >= self.config.MIN_SPEED]
+        constraints += [cvxpy.abs(self.inputs[0, :]) <= self.config.MAX_ACCEL]
+        constraints += [cvxpy.abs(self.inputs[1, :]) <= self.config.MAX_STEER]
+        '''
+
+        constraints += self.constraint_callback(self.inputs, self.outputs)
 
         # Constraint 4: Slack variable
         # constraints += [cvxpy.vec(self.sigma_y) >= 0]
 
         # Create the optimization problem in CVXPY and setup the woR_Kspace
-        self.deepc_prob = cvxpy.Problem(cvxpy.Minimize(objective), constraints)
+        self.dpc_problem = cvxpy.Problem(cvxpy.Minimize(objective), constraints)
 
-    def deepc_prob_solve_kinematic(self, ref_traj, x0, initial_inputs, initial_outputs):
+    def solve_dpc_problem(self, ref_traj, x0, initial_inputs, initial_outputs):
         """
         Solves a data-enabled predictive control (DeePC) problem for a kinematic model by setting up
         the optimization problem, sampling trajectories, normalizing data, and obtaining the
@@ -338,15 +330,15 @@ class DPC:
             oyaw: The predicted yaw angles of the vehicle's trajectory post optimization.
             ov: The predicted velocities of the vehicle's trajectory post optimization.
         """
-        x0_normalized = [np.float32(0.0), np.float32(0.0), x0[2], np.float32(0.0)]
 
-        self.x0k.value = x0_normalized
+
+        self.current_output.value = x0
 
         initial_inputs = np.array(initial_inputs)
-        initial_outputs_normalized = normalize_trajectory(initial_outputs, x0)
+        initial_outputs_normalized = np.array(initial_outputs)
 
         # normalize trajectory
-        ref_traj_normalized = normalize_trajectory(ref_traj, x0)
+        ref_traj_normalized = ref_traj
         self.ref_traj_k.value = ref_traj_normalized
 
         self.initial_inputs_k.value = np.array(initial_inputs)
@@ -376,60 +368,34 @@ class DPC:
 
         # Solve the optimization problem in CVXPY
         # Solver selections: cvxpy.OSQP; cvxpy.GUROBI
-        self.deepc_prob.solve(solver=cvxpy.OSQP, verbose=self.config.VERBOSE, warm_start=True)
+        self.dpc_problem.solve(solver=cvxpy.OSQP, verbose=self.config.VERBOSE, warm_start=True)
 
         if (
-                self.deepc_prob.status == cvxpy.OPTIMAL
-                or self.deepc_prob.status == cvxpy.OPTIMAL_INACCURATE
+                self.dpc_problem.status == cvxpy.OPTIMAL
+                or self.dpc_problem.status == cvxpy.OPTIMAL_INACCURATE
         ):
-            # Get vehicle states
-            ox_normalized = get_nparray_from_matrix(self.xk.value[0, :])
-            oy_normalized = get_nparray_from_matrix(self.xk.value[1, :])
-            ov_normalized = get_nparray_from_matrix(self.xk.value[2, :])
-            oyaw_normalized = get_nparray_from_matrix(self.xk.value[3, :])
 
-            [ox, oy, ov, oyaw] = denormalize_trajectory(
-                [ox_normalized, oy_normalized, ov_normalized, oyaw_normalized], x0)
-
-            # Get control inputs
-            oa = get_nparray_from_matrix(self.uk.value[0, :])
-            odelta = get_nparray_from_matrix(self.uk.value[1, :])
-
-            # Prepare plotting/drawing
-            og = get_nparray_from_matrix(self.g.value)
-            ooutput_matrix_past = get_nparray_from_matrix(self.contextual_output_matrix_past.value)
-            ooutput_matrix_past = ooutput_matrix_past.reshape(self.config.INITIALIZATION_HORIZON * self.config.NUM_OUTPUTS, self.config.NUM_TRAJ)
-            ooutput_matrix_future = get_nparray_from_matrix(self.contextual_output_matrix_future.value)
-            ooutput_matrix_future = ooutput_matrix_future.reshape(self.config.PREDICTION_HORIZON * self.config.NUM_OUTPUTS,
-                                                                  self.config.NUM_TRAJ)
-            ooutput_matrix = np.concatenate((ooutput_matrix_past, ooutput_matrix_future), axis=0)
-            predicted_outputs = np.concatenate((ox_normalized, oy_normalized, ov_normalized, oyaw_normalized))
-            predicted_outputs = predicted_outputs.reshape(self.config.PREDICTION_HORIZON + 1, 4, order='F')
-
-            self.initial_outputs_plot = initial_outputs_normalized
-            self.reference_trajectory_plot = ref_traj_normalized
-            self.predicted_outputs_plot = predicted_outputs
-            self.g_plot = og
-            self.output_matrix_plot = ooutput_matrix
+            outputs = self.outputs.value
+            inputs = self.inputs.value
 
             if self.config.DEBUG:
-                self.plot_plan(np.array(initial_outputs_normalized), ref_traj_normalized, predicted_outputs, og,
-                               ooutput_matrix)
-                plt.show(block=False)
-                plt.pause(0.01)
-                plt.clf()
+                # TODO add debug plot
+                pass
 
         else:
             print("Error: Cannot solve optimization problem...")
-            self.deepc_prob.solve(solver=cvxpy.OSQP, verbose=True, warm_start=True)
-            oa, odelta, ox, oy, oyaw, ov = None, None, None, None, None, None
-            output_matrix = np.concatenate(
-                (self.contextual_output_matrix_past.value, self.contextual_output_matrix_future.value), axis=0)
-            print(output_matrix.shape)
-            self.plot_plan(np.array(initial_outputs_normalized), ref_traj_normalized, np.array(0),
-                           np.ones(self.config.NUM_TRAJ),
-                           output_matrix)
-            plt.show()
+            self.dpc_problem.solve(solver=cvxpy.OSQP, verbose=True, warm_start=True)
+            inputs, outputs = None, None
+            # TODO add debug plot
 
-        return oa, odelta, ox, oy, oyaw, ov
+        return inputs, outputs
+
+    def default_constraint_callback(self, inputs, outputs):
+        """
+        Default constraints if no system-specific constraints function is passed.
+        This can be as strict or relaxed as needed.
+        """
+        constraints = []
+
+        return constraints
 
