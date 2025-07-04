@@ -1,6 +1,6 @@
 # MIT License
 
-# Copyright (c) Hongrui Zheng, Johannes Betz
+# Copyright (c) Julius Beerwerth, Hongrui Zheng, Johannes Betz
 
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
@@ -244,11 +244,11 @@ class VehicleDPC:
         )
 
         # Create state vector based on current vehicle state: x-position, y-position, velocity, heading
-        x0 = [vehicle_state.x, vehicle_state.y, vehicle_state.v, vehicle_state.yaw]
+        current_output = [vehicle_state.x, vehicle_state.y, vehicle_state.v, vehicle_state.yaw]
 
-        initial_outputs_normalized = normalize_trajectory(self.initial_outputs, x0)
+        initial_outputs_normalized = normalize_trajectory(self.initial_outputs, current_output)
 
-        ref_traj_normalized = normalize_trajectory(deepcopy(self.ref_path), x0)
+        ref_traj_normalized = normalize_trajectory(deepcopy(self.ref_path), current_output)
 
         # Run DeePC
         inputs, outputs = self.dpc.solve_dpc_problem(
@@ -266,7 +266,7 @@ class VehicleDPC:
         self.deepc_steering_angle = get_nparray_from_matrix(inputs[1, :])
 
         [self.deepc_x, self.deepc_y, deepc_vel, deepc_yaw] = denormalize_trajectory(
-            [self.deepc_x, self.deepc_y, deepc_vel, deepc_yaw], x0)
+            [self.deepc_x, self.deepc_y, deepc_vel, deepc_yaw], current_output)
 
         acceleration = self.deepc_acceleration[0]
         self.last_acceleration = acceleration
