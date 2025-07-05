@@ -131,8 +131,8 @@ class DPC:
 
         self.trajectory_weights = cvxpy.Variable(self.number_of_trajectories, )  # DeePC g
 
-        self.slack_outputs = cvxpy.Variable((self.config.NUM_OUTPUTS, self.config.INITIALIZATION_HORIZON))  # DeePC slack variable
-        self.slack_inputs = cvxpy.Variable((self.config.NUM_INPUTS, self.config.INITIALIZATION_HORIZON))  # DeePC slack variable
+        self.output_slack = cvxpy.Variable((self.config.NUM_OUTPUTS, self.config.INITIALIZATION_HORIZON))  # DeePC slack variable
+        self.input_slack = cvxpy.Variable((self.config.NUM_INPUTS, self.config.INITIALIZATION_HORIZON))  # DeePC slack variable
 
         objective = 0.0  # Objective value of the optimization problem, set to zero
         constraints = []  # Create constraints array
@@ -175,11 +175,11 @@ class DPC:
         Q_block = block_diag(tuple(Q_block))
 
         # DeePC Initialize regularization weight
-        lambda_g = self.config.LAMBDA_G
+        trajecetory_weight_penalty = self.config.LAMBDA_G
 
         # DeeCP Initialize slack weight
-        lambda_sigma_y = self.config.LAMBDA_SIGMA
-        lambda_sigma_u = self.config.LAMBDA_SIGMA
+        output_slack_penalty = self.config.LAMBDA_SIGMA
+        input_slack_penalty = self.config.LAMBDA_SIGMA
 
         # Formulate and create the finite-horizon optimal control problem (objective function)
         # The FTOCP has the horizon of T timesteps
@@ -194,21 +194,21 @@ class DPC:
         objective += cvxpy.quad_form(cvxpy.vec(cvxpy.diff(self.future_inputs, axis=1)), Rd_block)
 
         # Objective 4: Regularize g
-        objective += lambda_g * cvxpy.quad_form(self.trajectory_weights,
+        objective += trajecetory_weight_penalty * cvxpy.quad_form(self.trajectory_weights,
                                                 np.diag(np.ones(self.number_of_trajectories))) * self.config.NUM_TRAJ
 
         # Objective 5: Penalize slack
-        objective += lambda_sigma_y * cvxpy.quad_form(cvxpy.vec(self.slack_outputs),
+        objective += output_slack_penalty * cvxpy.quad_form(cvxpy.vec(self.output_slack),
                                                       np.diag(np.ones(self.config.NUM_OUTPUTS * self.config.INITIALIZATION_HORIZON)))
-        objective += lambda_sigma_u * cvxpy.quad_form(cvxpy.vec(self.slack_inputs),
+        objective += input_slack_penalty * cvxpy.quad_form(cvxpy.vec(self.input_slack),
                                                       np.diag(np.ones(self.config.NUM_INPUTS * self.config.INITIALIZATION_HORIZON)))
 
         # Constraint 1: DeePC trajectory matrices
         constraints += [
-            self.input_matrix_past @ self.trajectory_weights == cvxpy.vec(self.initial_inputs) + cvxpy.vec(self.slack_inputs),
-            self.output_matrix_past @ self.trajectory_weights == cvxpy.vec(self.initial_outputs) + cvxpy.vec(self.slack_outputs),
-            self.input_matrix_future @ self.trajectory_weights == cvxpy.vec(self.future_inputs),
-            self.output_matrix_future @ self.trajectory_weights == cvxpy.vec(self.future_ouputs)
+            self.input_matrix_past @ self.trajectory_weights == cvxpy.vec(self.initial_inputs) + cvxpy.vec(self.input_slack),
+            self.output_matrix_past @ self.trajectory_weights == cvxpy.vec(self.initial_outputs) + cvxpy.vec(self.output_slack),
+            self.input_matrix_future @ self.trajectory_weights == cvxpy.vec(self.future_inputs) + cvxpy.vec(self.input_slack),
+            self.output_matrix_future @ self.trajectory_weights == cvxpy.vec(self.future_ouputs) + cvxpy.vec(self.output_slack)
         ]
 
         # callback to define application specific constraints
