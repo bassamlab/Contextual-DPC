@@ -44,9 +44,9 @@ def main():
     # Define the base filename and extension
 
     # Paths
-    script_dir = Path(__file__).resolve().parent
+    script_dir = Path(__file__).resolve().parent.parent
     repo_root = script_dir.parent
-    data_dir = repo_root / "data"
+    data_dir = repo_root / "data/vehicle"
     data_dir.mkdir(parents=True, exist_ok=True)
 
     # File generation logic

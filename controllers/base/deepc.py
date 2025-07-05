@@ -28,6 +28,7 @@ Last Modified: 2025-07-04
 """
 
 # Standard Library
+from dataclasses import dataclass
 
 # Third-party
 import cvxpy
@@ -36,9 +37,13 @@ from scipy.sparse import block_diag
 
 # Internal
 import controllers.data_processing as dp
-from controllers.configs import deepc_config_angle
+from controllers.vehicle.configs import deepc_config_angle
 from controllers.helpers import random_sampling, deterministic_leverage_score_sampling
 
+@dataclass
+class dpc_data:
+    input_matrix: np.ndarray
+    output_matrix: np.ndarray
 
 class DPC:
     """

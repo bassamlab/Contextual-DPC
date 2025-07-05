@@ -7,13 +7,12 @@ import pandas as pd
 from copy import deepcopy
 from f1tenth_gym.envs import F110Env
 
-from controllers.deepc_speed import DeePCPlannerSpeed, deepc_config_speed, deepc_data
-from controllers.configs import deepc_config_angle
-from controllers.vehicle_dpc import VehicleDPC
-from controllers.deepc_angle import DeePCPlanner
-from controllers.kinematic_mpc import KineamticMPCPlanner
+from controllers.base.deepc import dpc_data
+from controllers.vehicle.configs import deepc_config_angle
+from controllers.vehicle.vehicle_dpc import VehicleDPC
+from controllers.vehicle.kinematic_mpc import KineamticMPCPlanner
 from controllers.data_processing import read_data, make_input_output_matrices
-from scenarios.sao_paolo import SaoPaolo
+from scenarios.vehicle.sao_paolo import SaoPaolo
 from utils.visualize import render_waypoints, render_local_plan, render_mpc_sol
 
 
@@ -72,7 +71,7 @@ def main():
                 #'contextual', 'contextual', 'contextual', 'contextual', 'contextual',
     #            'leverage', 'leverage', 'leverage', 'leverage', 'leverage', 'leverage', 'leverage', 'mpc']
                 #'leverage', 'leverage', 'leverage', 'leverage', 'leverage' 'mpc']
-    NUMBERS_OF_TRAJECTORIES = [50, 100, 25, 100]
+    NUMBERS_OF_TRAJECTORIES = [41, 100, 25, 100]
     LAMBDA_G = [0.1, 0.1, 0.1, 0.1]
     #SAMPLING = ['leverage', 'leverage', 'leverage']
     SAMPLING = ['contextual', 'contextual', 'leverage', 'leverage']
@@ -95,9 +94,9 @@ def main():
     }
 
     for num_traj, lambda_g, sampling in zip(NUMBERS_OF_TRAJECTORIES, LAMBDA_G, SAMPLING):
-        numbers_filenames = [int(''.join(filter(str.isdigit, f))) for f in os.listdir('data/')
+        numbers_filenames = [int(''.join(filter(str.isdigit, f))) for f in os.listdir('data/vehicle')
                      if f.startswith('inputs_outputs') and f.endswith('.csv')]
-        data_matrix = read_data(f'data/inputs_outputs{max(numbers_filenames)}.csv')
+        data_matrix = read_data(f'data/vehicle/inputs_outputs{max(numbers_filenames)}.csv')
 
         #config = deepc_config_speed()
         config = deepc_config_angle()
@@ -114,7 +113,7 @@ def main():
                                                                                    config.PREDICTION_HORIZON)
         print(training_input_matrix.shape)
 
-        data = deepc_data(training_input_matrix, training_output_matrix)
+        data = dpc_data(training_input_matrix, training_output_matrix)
 
         # Track and environment setup
         track = SaoPaolo()

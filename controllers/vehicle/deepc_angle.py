@@ -30,7 +30,7 @@ Last Modified: 2025-06-18
 from dataclasses import dataclass
 from copy import deepcopy
 import matplotlib.pyplot as plt
-from controllers.configs import deepc_config_angle
+from controllers.vehicle.configs import deepc_config_angle
 import cvxpy
 import numpy as np
 import controllers.data_processing as dp
@@ -38,7 +38,7 @@ from controllers.helpers import random_sampling, deterministic_leverage_score_sa
     normalize_positions, denormalize_trajectory, normalize_trajectory, get_nparray_from_matrix, normalize_angle
 from utils.utils import nearest_point
 from scipy.linalg import block_diag
-from scipy.sparse import block_diag, csc_matrix
+from scipy.sparse import block_diag
 from collections import deque
 
 
