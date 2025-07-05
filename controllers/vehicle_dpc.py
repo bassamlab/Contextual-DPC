@@ -252,7 +252,7 @@ class VehicleDPC:
 
         # Run DeePC
         inputs, outputs = self.dpc.solve_dpc_problem(
-            ref_traj_normalized, self.initial_inputs, initial_outputs_normalized
+            ref_traj_normalized[:,1:], self.initial_inputs, initial_outputs_normalized
         )
 
         # Get vehicle states

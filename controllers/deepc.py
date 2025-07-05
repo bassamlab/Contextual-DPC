@@ -27,7 +27,6 @@ Author: Julius Beerwerth, Julius Tischbein
 Last Modified: 2025-07-04
 """
 
-from copy import deepcopy
 from controllers.configs import deepc_config_angle
 import cvxpy
 import numpy as np
@@ -122,18 +121,18 @@ class DPC:
         #    np.concat((self.input_matrix_past, self.output_matrix_past, self.input_matrix_future)))
 
         # Initialize and create vectors for the optimization problem
-        self.inputs = cvxpy.Variable(
+        self.future_inputs = cvxpy.Variable(
             (self.config.NUM_INPUTS, self.config.PREDICTION_HORIZON)
         )  # Control Input vector
 
-        self.outputs = cvxpy.Variable(
-            (self.config.NUM_OUTPUTS, self.config.PREDICTION_HORIZON + 1)
+        self.future_ouputs = cvxpy.Variable(
+            (self.config.NUM_OUTPUTS, self.config.PREDICTION_HORIZON)
         )  # Output Vector
 
         self.trajectory_weights = cvxpy.Variable(self.number_of_trajectories, )  # DeePC g
 
-        self.sigma_y = cvxpy.Variable((self.config.NUM_OUTPUTS, self.config.INITIALIZATION_HORIZON))  # DeePC slack variable
-        self.sigma_u = cvxpy.Variable((self.config.NUM_INPUTS, self.config.INITIALIZATION_HORIZON))  # DeePC slack variable
+        self.slack_outputs = cvxpy.Variable((self.config.NUM_OUTPUTS, self.config.INITIALIZATION_HORIZON))  # DeePC slack variable
+        self.slack_inputs = cvxpy.Variable((self.config.NUM_INPUTS, self.config.INITIALIZATION_HORIZON))  # DeePC slack variable
 
         objective = 0.0  # Objective value of the optimization problem, set to zero
         constraints = []  # Create constraints array
@@ -161,8 +160,8 @@ class DPC:
         self.initial_outputs.value = np.zeros((self.config.NUM_OUTPUTS, self.config.INITIALIZATION_HORIZON))
 
         # Initialize reference trajectory parameter
-        self.reference_trajectory = cvxpy.Parameter((self.config.NUM_OUTPUTS, self.config.PREDICTION_HORIZON + 1))
-        self.reference_trajectory.value = np.zeros((self.config.NUM_OUTPUTS, self.config.PREDICTION_HORIZON + 1))
+        self.reference_trajectory = cvxpy.Parameter((self.config.NUM_OUTPUTS, self.config.PREDICTION_HORIZON))
+        self.reference_trajectory.value = np.zeros((self.config.NUM_OUTPUTS, self.config.PREDICTION_HORIZON))
 
         # Initializes block diagonal form of R = [R, R, ..., R] (NU*T, NU*T)
         R_block = block_diag(tuple([self.config.R_K] * self.config.PREDICTION_HORIZON))
@@ -171,7 +170,7 @@ class DPC:
         Rd_block = block_diag(tuple([self.config.R_DK] * (self.config.PREDICTION_HORIZON - 1)))
 
         # Initializes block diagonal form of Q = [Q, Q, ..., Qf] (NX*T, NX*T)
-        Q_block = [self.config.Q_K] * (self.config.PREDICTION_HORIZON)
+        Q_block = [self.config.Q_K] * (self.config.PREDICTION_HORIZON-1)
         Q_block.append(self.config.Q_FK)
         Q_block = block_diag(tuple(Q_block))
 
@@ -186,34 +185,34 @@ class DPC:
         # The FTOCP has the horizon of T timesteps
 
         # Objective 1: Influence of the control inputs: Inputs u multiplied by the penalty R
-        objective += cvxpy.quad_form(cvxpy.vec(self.inputs), R_block)
+        objective += cvxpy.quad_form(cvxpy.vec(self.future_inputs), R_block)
 
         # Objective 2: Deviation of the vehicle from the reference trajectory weighted by Q, including final Timestep T weighted by Qf
-        objective += cvxpy.quad_form(cvxpy.vec(self.outputs - self.reference_trajectory), Q_block)
+        objective += cvxpy.quad_form(cvxpy.vec(self.future_ouputs - self.reference_trajectory), Q_block)
 
         # Objective 3: Difference from one control input to the next control input weighted by Rd
-        objective += cvxpy.quad_form(cvxpy.vec(cvxpy.diff(self.inputs, axis=1)), Rd_block)
+        objective += cvxpy.quad_form(cvxpy.vec(cvxpy.diff(self.future_inputs, axis=1)), Rd_block)
 
         # Objective 4: Regularize g
         objective += lambda_g * cvxpy.quad_form(self.trajectory_weights,
                                                 np.diag(np.ones(self.number_of_trajectories))) * self.config.NUM_TRAJ
 
         # Objective 5: Penalize slack
-        objective += lambda_sigma_y * cvxpy.quad_form(cvxpy.vec(self.sigma_y),
+        objective += lambda_sigma_y * cvxpy.quad_form(cvxpy.vec(self.slack_outputs),
                                                       np.diag(np.ones(self.config.NUM_OUTPUTS * self.config.INITIALIZATION_HORIZON)))
-        objective += lambda_sigma_u * cvxpy.quad_form(cvxpy.vec(self.sigma_u),
+        objective += lambda_sigma_u * cvxpy.quad_form(cvxpy.vec(self.slack_inputs),
                                                       np.diag(np.ones(self.config.NUM_INPUTS * self.config.INITIALIZATION_HORIZON)))
 
         # Constraint 1: DeePC trajectory matrices
         constraints += [
-            self.input_matrix_past @ self.trajectory_weights == cvxpy.vec(self.initial_inputs) + cvxpy.vec(self.sigma_u),
-            self.output_matrix_past @ self.trajectory_weights == cvxpy.vec(self.initial_outputs) + cvxpy.vec(self.sigma_y),
-            self.input_matrix_future @ self.trajectory_weights == cvxpy.vec(self.inputs),
-            self.output_matrix_future @ self.trajectory_weights == cvxpy.vec(self.outputs[:, 1:])
+            self.input_matrix_past @ self.trajectory_weights == cvxpy.vec(self.initial_inputs) + cvxpy.vec(self.slack_inputs),
+            self.output_matrix_past @ self.trajectory_weights == cvxpy.vec(self.initial_outputs) + cvxpy.vec(self.slack_outputs),
+            self.input_matrix_future @ self.trajectory_weights == cvxpy.vec(self.future_inputs),
+            self.output_matrix_future @ self.trajectory_weights == cvxpy.vec(self.future_ouputs)
         ]
 
         # callback to define application specific constraints
-        constraints += self.constraint_callback(self.inputs, self.outputs)
+        constraints += self.constraint_callback(self.future_inputs, self.future_ouputs)
 
         # Sample trajectories or dont
         if self.config.SAMPLING == None:
@@ -233,7 +232,7 @@ class DPC:
         # Create the optimization problem in CVXPY and setup the woR_Kspace
         self.dpc_problem = cvxpy.Problem(cvxpy.Minimize(objective), constraints)
 
-    def solve_dpc_problem(self, ref_traj, initial_inputs, initial_outputs):
+    def solve_dpc_problem(self, reference_trajectory, initial_inputs, initial_outputs):
         """
         Solves a data-enabled predictive control (DeePC) problem for a kinematic model by setting up
         the optimization problem, sampling trajectories, normalizing data, and obtaining the
@@ -259,7 +258,7 @@ class DPC:
         initial_outputs = np.array(initial_outputs)
 
         # normalize trajectory
-        self.reference_trajectory.value = ref_traj
+        self.reference_trajectory.value = reference_trajectory
 
         self.initial_inputs.value = initial_inputs
         self.initial_outputs.value = initial_outputs
@@ -290,8 +289,8 @@ class DPC:
                 or self.dpc_problem.status == cvxpy.OPTIMAL_INACCURATE
         ):
 
-            outputs = self.outputs.value
-            inputs = self.inputs.value
+            future_ouputs = self.future_ouputs.value
+            future_inputs = self.future_inputs.value
 
             if self.config.DEBUG:
                 # TODO add debug plot
@@ -300,12 +299,12 @@ class DPC:
         else:
             print("Error: Cannot solve optimization problem...")
             self.dpc_problem.solve(solver=cvxpy.OSQP, verbose=True, warm_start=True)
-            inputs, outputs = None, None
+            future_inputs, future_ouputs = None, None
             # TODO add debug plot
 
-        return inputs, outputs
+        return future_inputs, future_ouputs
 
-    def default_constraint_callback(self, inputs, outputs):
+    def default_constraint_callback(self, future_inputs, future_ouputs):
         """
         Default constraints if no system-specific constraints function is passed.
         This can be as strict or relaxed as needed.
