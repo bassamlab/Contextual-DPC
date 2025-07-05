@@ -274,5 +274,5 @@ def render_mpc_sol(planner, e):
             method to draw lines on the rendering surface.
 
     """
-    if planner.deepc_x is not None and planner.deepc_y is not None:
-        e.render_lines(np.array([planner.deepc_x, planner.deepc_y]).T, color=(0, 0, 128), size=2)
+    if planner.predicted_x is not None and planner.predicted_y is not None:
+        e.render_lines(np.array([planner.predicted_x, planner.predicted_y]).T, color=(0, 0, 128), size=2)

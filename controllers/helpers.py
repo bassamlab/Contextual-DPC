@@ -36,10 +36,12 @@ from numpy._typing import NDArray
 
 
 def random_sampling(
-        input_matrix: NDArray[np.float64],
-        output_matrix: NDArray[np.float64],
+        input_matrix_past: NDArray[np.float64],
+        output_matrix_past: NDArray[np.float64],
+        input_matrix_future: NDArray[np.float64],
+        output_matrix_future: NDArray[np.float64],
         num_columns_to_sample: int
-) -> Tuple[NDArray[np.float64], NDArray[np.float64]]:
+) -> (NDArray[np.float64], NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]):
     """
     Randomly selects a subset of columns from both the input and output matrices.
 
@@ -71,27 +73,33 @@ def random_sampling(
             columns in the matrices.
     """
     # Check if both matrices have the same number of columns
-    if input_matrix.shape[1] != output_matrix.shape[1]:
+    if input_matrix_past.shape[1] != output_matrix_past.shape[1]:
+        raise ValueError("Input and output matrices must have the same number of columns.")
+    if input_matrix_future.shape[1] != output_matrix_future.shape[1]:
         raise ValueError("Input and output matrices must have the same number of columns.")
 
-    if num_columns_to_sample > output_matrix.shape[1]:
+    if num_columns_to_sample > input_matrix_past.shape[1]:
         raise ValueError("num_columns_to_sample cannot be greater than the number of columns in the matrices.")
 
     # Randomly select indices without leverage scores
-    selected_indices = np.random.choice(output_matrix.shape[1], size=num_columns_to_sample, replace=False)
+    selected_indices = np.random.choice(input_matrix_past.shape[1], size=num_columns_to_sample, replace=False)
 
     # Select the same columns from both matrices
-    reduced_input_matrix = input_matrix[:, selected_indices]
-    reduced_output_matrix = output_matrix[:, selected_indices]
+    sampled_input_matrix_past = input_matrix_past[:, selected_indices]
+    sampled_output_matrix_past = output_matrix_past[:, selected_indices]
+    sampled_input_matrix_future = input_matrix_future[:, selected_indices]
+    sampled_output_matrix_future = output_matrix_future[:, selected_indices]
 
-    return reduced_input_matrix, reduced_output_matrix
+    return sampled_input_matrix_past, sampled_output_matrix_past, sampled_input_matrix_future, sampled_output_matrix_future
 
 
 def deterministic_leverage_score_sampling(
-        input_matrix: NDArray[np.float64],
-        output_matrix: NDArray[np.float64],
+        input_matrix_past: NDArray[np.float64],
+        output_matrix_past: NDArray[np.float64],
+        input_matrix_future: NDArray[np.float64],
+        output_matrix_future: NDArray[np.float64],
         num_columns_to_sample: int
-) -> Tuple[NDArray[np.float64], NDArray[np.float64]]:
+) -> (NDArray[np.float64], NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]):
     """
     Performs deterministic leverage score sampling on the input and output matrices, reducing their dimensions
     by selecting columns with the largest leverage scores. Leverage scores are computed using Singular Value
@@ -114,13 +122,15 @@ def deterministic_leverage_score_sampling(
         ValueError: If num_columns_to_sample exceeds the number of columns in the matrices.
     """
     # Check if both matrices have the same number of columns
-    if input_matrix.shape[1] != output_matrix.shape[1]:
+    if input_matrix_past.shape[1] != output_matrix_past.shape[1]:
+        raise ValueError("Input and output matrices must have the same number of columns.")
+    if input_matrix_future.shape[1] != output_matrix_future.shape[1]:
         raise ValueError("Input and output matrices must have the same number of columns.")
 
-    if num_columns_to_sample > output_matrix.shape[1]:
+    if num_columns_to_sample > input_matrix_past.shape[1]:
         raise ValueError("num_columns_to_sample cannot be greater than the number of columns in the matrices.")
 
-    matrix = np.vstack([input_matrix, output_matrix])
+    matrix = np.vstack([input_matrix_past, output_matrix_past, input_matrix_future, output_matrix_future])
 
     # Compute leverage scores using SVD on the output matrix
     U, s, Vt = np.linalg.svd(matrix, full_matrices=False)
@@ -130,11 +140,13 @@ def deterministic_leverage_score_sampling(
     selected_indices = np.argsort(leverage_scores)[-num_columns_to_sample:]
     selected_indices = np.sort(selected_indices)
 
-    # Select the columns for both input_matrix and output_matrix
-    reduced_input_matrix = input_matrix[:, selected_indices]
-    reduced_output_matrix = output_matrix[:, selected_indices]
+    # Select the same columns from both matrices
+    sampled_input_matrix_past = input_matrix_past[:, selected_indices]
+    sampled_output_matrix_past = output_matrix_past[:, selected_indices]
+    sampled_input_matrix_future = input_matrix_future[:, selected_indices]
+    sampled_output_matrix_future = output_matrix_future[:, selected_indices]
 
-    return reduced_input_matrix, reduced_output_matrix
+    return sampled_input_matrix_past, sampled_output_matrix_past, sampled_input_matrix_future, sampled_output_matrix_future
 
 
 def leverage_score_sampling(
