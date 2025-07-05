@@ -27,12 +27,17 @@ Author: Julius Beerwerth, Julius Tischbein
 Last Modified: 2025-07-04
 """
 
-from controllers.configs import deepc_config_angle
+# Standard Library
+
+# Third-party
 import cvxpy
 import numpy as np
-import controllers.data_processing as dp
-from controllers.helpers import random_sampling, deterministic_leverage_score_sampling
 from scipy.sparse import block_diag
+
+# Internal
+import controllers.data_processing as dp
+from controllers.configs import deepc_config_angle
+from controllers.helpers import random_sampling, deterministic_leverage_score_sampling
 
 
 class DPC:
