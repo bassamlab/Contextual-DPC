@@ -302,7 +302,7 @@ def make_hankel_matrix(trajectory, subtrajectory_length):
     return hankel_matrix
 
 
-def make_input_output_matrices(data_matrix, estimation_horizon, prediction_horizon):
+def make_input_output_matrices(data_matrix, estimation_horizon, prediction_horizon, number_of_inputs=2):
     """
     Generates input-output matrices suitable for trajectory-based modeling by converting
     a given data matrix into Hankel matrices. This is achieved by splitting the data
@@ -324,8 +324,6 @@ def make_input_output_matrices(data_matrix, estimation_horizon, prediction_horiz
           trajectories of specified length.
 
     """
-    # parameters
-    number_of_inputs = 2
 
     # split data into inputs and outputs
     input_matrix = data_matrix[:, :number_of_inputs]
