@@ -45,9 +45,10 @@ DEFAULT_RECORD_VISION = False
 DEFAULT_PLOT = True
 DEFAULT_USER_DEBUG_GUI = False
 DEFAULT_OBSTACLES = False
-DEFAULT_SIMULATION_FREQ_HZ = 240
-DEFAULT_CONTROL_FREQ_HZ = 48
-DEFAULT_DURATION_SEC = 12
+DEFAULT_SIMULATION_FREQ_HZ = 250
+DEFAULT_CONTROL_FREQ_HZ = 250
+DEFAULT_PLANNER_FREQ_HZ = 25
+DEFAULT_DURATION_SEC = 60
 DEFAULT_OUTPUT_FOLDER = 'data/drone'
 DEFAULT_COLAB = False
 
@@ -90,18 +91,42 @@ def run(
     save_path = data_dir / filename
 
     #### Initialize the simulation #############################
-    H = .1
+    H = .6
     H_STEP = .05
-    R = .3
+    R = 0.3
     INIT_XYZS = np.array([[R*np.cos((i/6)*2*np.pi+np.pi/2), R*np.sin((i/6)*2*np.pi+np.pi/2)-R, H+i*H_STEP] for i in range(num_drones)])
     INIT_RPYS = np.array([[0, 0,  i * (np.pi/2)/num_drones] for i in range(num_drones)])
 
     #### Initialize a circular trajectory ######################
     PERIOD = 10
     NUM_WP = control_freq_hz*PERIOD
-    TARGET_POS = np.zeros((NUM_WP,3))
-    for i in range(NUM_WP):
-        TARGET_POS[i, :] = R*np.cos((i/NUM_WP)*(2*np.pi)+np.pi/2)+INIT_XYZS[0, 0], R*np.sin((i/NUM_WP)*(2*np.pi)+np.pi/2)-R+INIT_XYZS[0, 1], 0
+
+    # Create a list of per-drone waypoint trajectories
+    # ---- ADD PRBS NOISE ----
+    def generate_prbs(length, switch_interval=25, amplitude=0.1):
+        prbs = np.repeat(np.random.choice([-1, 1], size=(length // switch_interval + 1)), switch_interval)
+        prbs = prbs[:length]  # Trim to length
+        return prbs * amplitude
+
+    TARGET_POS = []
+
+    for j in range(num_drones):
+        drone_target_pos = np.zeros((NUM_WP, 3))
+        for i in range(NUM_WP):
+            angle = (i / NUM_WP) * 2 * np.pi + np.pi / 2
+            drone_target_pos[i, 0] = R * np.cos(angle) + INIT_XYZS[j, 0]  # X
+            drone_target_pos[i, 1] = R * np.sin(angle) - R + INIT_XYZS[j, 1]  # Y
+            drone_target_pos[i, 2] = INIT_XYZS[j, 2]  # Z (fixed per drone)
+
+
+        # Optionally: add PRBS noise per drone
+        #drone_target_pos[:, 0] += generate_prbs(NUM_WP, switch_interval=25, amplitude=0.1)
+        #drone_target_pos[:, 1] += generate_prbs(NUM_WP, switch_interval=25, amplitude=0.1)
+        #drone_target_pos[:, 2] += generate_prbs(NUM_WP, switch_interval=25, amplitude=0.1)
+        # Z PRBS is not added because Z is fixed to INIT_XYZS[j, 2]
+
+        TARGET_POS.append(drone_target_pos)
+
     wp_counters = np.array([int((i*NUM_WP/6)%NUM_WP) for i in range(num_drones)])
 
     #### Debug trajectory ######################################
@@ -169,19 +194,23 @@ def run(
         #### Make it rain rubber ducks #############################
         # if i/env.SIM_FREQ>5 and i%10==0 and i/env.SIM_FREQ<10: p.loadURDF("duck_vhacd.urdf", [0+random.gauss(0, 0.3),-0.5+random.gauss(0, 0.3),3], p.getQuaternionFromEuler([random.randint(0,360),random.randint(0,360),random.randint(0,360)]), physicsClientId=PYB_CLIENT)
 
-        #### Compute control for the current way point #############
-        target_rpy = np.zeros((num_drones,3))
-        target_thrust = np.zeros((num_drones,))
+
         for j in range(num_drones):
             #'''
-            target_rpy[j], target_thrust[j] = position_ctrl[j].computeRPYandThrust(control_timestep=env.CTRL_TIMESTEP,
-                                                                    cur_pos=obs[j][0:3],
-                                                                    cur_quat=obs[j][3:7],
-                                                                    cur_vel=obs[j][10:13],
-                                                                    target_pos=np.hstack([TARGET_POS[wp_counters[j], 0:2], INIT_XYZS[j, 2]]),
-                                                                    # target_pos=INIT_XYZS[j, :] + TARGET_POS[wp_counters[j], :],
-                                                                    target_rpy=INIT_RPYS[j, :]
-                                                                    )
+            if i%(DEFAULT_CONTROL_FREQ_HZ/DEFAULT_PLANNER_FREQ_HZ) == 0:
+                #### Compute control for the current way point #############
+                target_rpy = np.zeros((num_drones, 3))
+                target_thrust = np.zeros((num_drones,))
+                target_rpy[j], target_thrust[j] = position_ctrl[j].computeRPYandThrust(control_timestep=env.CTRL_TIMESTEP,
+                                                                        cur_pos=obs[j][0:3],
+                                                                        cur_quat=obs[j][3:7],
+                                                                        cur_vel=obs[j][10:13],
+                                                                        target_pos=TARGET_POS[j][wp_counters[j], :],
+                                                                        # target_pos=INIT_XYZS[j, :] + TARGET_POS[wp_counters[j], :],
+                                                                        target_rpy=INIT_RPYS[j, :]
+                                                                        )
+            target_rpy += np.random.normal(0, 0.05, size=(3,))
+            target_thrust += np.random.normal(0, 1000, size=(1,))
 
             action[j, :] = attitude_ctrl[j].computeRPM(control_timestep=env.CTRL_TIMESTEP,
                                                                     cur_quat=obs[j][3:7],
@@ -199,8 +228,9 @@ def run(
         #### Step the simulation ###################################
         obs, reward, terminated, truncated, info = env.step(action)
 
-        inputs.append(list(target_rpy[0]) + [target_thrust[0]])
-        outputs.append(obs[0][0:3])
+        if i % (DEFAULT_CONTROL_FREQ_HZ / DEFAULT_PLANNER_FREQ_HZ) == 0:
+            inputs.append(list(target_rpy[0]) + [target_thrust[0]])
+            outputs.append(obs[0][0:3])
 
         #### Go to the next way point and loop #####################
         for j in range(num_drones):
@@ -211,7 +241,7 @@ def run(
             logger.log(drone=j,
                        timestamp=i/env.CTRL_FREQ,
                        state=obs[j],
-                       control=np.hstack([TARGET_POS[wp_counters[j], 0:2], INIT_XYZS[j, 2], INIT_RPYS[j, :], np.zeros(6)])
+                       control=np.hstack([TARGET_POS[j][wp_counters[j], 0:2], INIT_XYZS[j, 2], INIT_RPYS[j, :], np.zeros(6)])
                        # control=np.hstack([INIT_XYZS[j, :]+TARGET_POS[wp_counters[j], :], INIT_RPYS[j, :], np.zeros(6)])
                        )
 
