@@ -10,14 +10,16 @@ from controllers.base. deepc_predictor import DeePCPredictor
 from controllers.data_processing import contextual_sampling, random_sampling
 from controllers.drone.configs import drone_ddpc_config
 from controllers.helpers import read_data, make_input_output_matrices
-from controllers.drone.drone_data_processing import normalize_drone_data, normalize_drone_trajectory, denormalize_drone_trajectory
+from controllers.drone.drone_data_processing import normalize_drone_data, normalize_drone_inputs, \
+    normalize_drone_outputs, denormalize_drone_outputs, align_drone_output_matrix, align_drone_outputs, \
+    unalign_drone_outputs
 
 
 def main():
     numbers_filenames = [int(''.join(filter(str.isdigit, f))) for f in os.listdir('data/drone')
                      if f.startswith('inputs_outputs') and f.endswith('.csv')]
     # data_matrix = read_data(f'data/drone/inputs_outputs{max(numbers_filenames)}.csv')
-    data_matrix = read_data(f'data/drone/inputs_outputs8.csv')
+    data_matrix = read_data(f'data/drone/inputs_outputs12.csv')
 
     config = drone_ddpc_config()
 
@@ -29,7 +31,11 @@ def main():
                                                                                config.INITIALIZATION_HORIZON,
                                                                                config.PREDICTION_HORIZON, number_of_inputs=config.NUM_INPUTS)
     # DeePC Normalize initial positions to always be [0, 0]
-    #training_output_matrix = normalize_drone_data(training_output_matrix, config.INITIALIZATION_HORIZON, config.NUM_OUTPUTS)
+    if config.ALIGNMENT:
+        training_output_matrix = align_drone_output_matrix(training_output_matrix, config.INITIALIZATION_HORIZON, config.NUM_OUTPUTS)
+    if config.NORMALIZATION:
+        training_input_matrix, training_output_matrix, input_mean, input_std, output_mean, output_std = normalize_drone_data(training_input_matrix, training_output_matrix, config.INITIALIZATION_HORIZON, config.NUM_INPUTS, config.NUM_OUTPUTS)
+
     test_input_matrix, test_output_matrix = make_input_output_matrices(data_matrix[training_size:, :],
                                                                                config.INITIALIZATION_HORIZON,
                                                                                config.PREDICTION_HORIZON, number_of_inputs=config.NUM_INPUTS)
@@ -38,7 +44,9 @@ def main():
 
     predictor = DeePCPredictor(data, config)
 
-    shuffled_indices = np.random.permutation(test_output_matrix.shape[1])
+    # shuffled_indices = np.random.permutation(test_output_matrix.shape[1])
+    # shuffled_indices = np.arange(test_output_matrix.shape[1])
+    shuffled_indices = np.arange(100)
 
     for i in shuffled_indices:
         initial_inputs = test_input_matrix[:config.NUM_INPUTS*config.INITIALIZATION_HORIZON, i]
@@ -46,11 +54,21 @@ def main():
         future_inputs = test_input_matrix[config.NUM_INPUTS*config.INITIALIZATION_HORIZON:, i]
         measured_outputs = test_output_matrix[config.NUM_OUTPUTS * config.INITIALIZATION_HORIZON:, i]
 
+        normalized_initial_inputs = deepcopy(initial_inputs)
         normalized_initial_outputs = deepcopy(initial_outputs)
-        normalized_initial_outputs = normalized_initial_outputs.reshape(config.NUM_OUTPUTS, config.INITIALIZATION_HORIZON, order='F')
+        normalized_initial_outputs = normalized_initial_outputs.reshape(config.NUM_OUTPUTS,
+                                                                        config.INITIALIZATION_HORIZON, order='F')
+        normalized_future_inputs = deepcopy(future_inputs)
 
-        #x0 = initial_outputs[-3:]
-        #normalized_initial_outputs = normalize_drone_trajectory(normalized_initial_outputs, x0)
+        if config.ALIGNMENT:
+            x0 = initial_outputs[-3:]
+            normalized_initial_outputs = align_drone_outputs(normalized_initial_outputs, x0)
+        if config.NORMALIZATION:
+            normalized_initial_inputs = normalize_drone_inputs(normalized_initial_inputs, input_mean, input_std)
+            normalized_initial_outputs = normalize_drone_outputs(normalized_initial_outputs, output_mean, output_std)
+
+            normalized_future_inputs = normalize_drone_inputs(normalized_future_inputs, input_mean, input_std)
+
 
         if config.SAMPLING == "contextual":
             selected_indices = contextual_sampling(training_output_matrix[:config.INITIALIZATION_HORIZON*config.NUM_OUTPUTS], normalized_initial_outputs.T.ravel(), 100)
@@ -64,10 +82,18 @@ def main():
 
         predictor = DeePCPredictor(data, config)
 
-        predicted_outputs, g = predictor.predict_outputs(initial_inputs, normalized_initial_outputs, future_inputs)
-        #predicted_outputs = denormalize_drone_trajectory(predicted_outputs, x0)
+        predicted_outputs, g = predictor.predict_outputs(normalized_initial_inputs, normalized_initial_outputs, normalized_future_inputs)
+
+        if config.NORMALIZATION:
+            predicted_outputs = denormalize_drone_outputs(predicted_outputs, output_mean, output_std)
+        if config.ALIGNMENT:
+            predicted_outputs = unalign_drone_outputs(predicted_outputs, x0)
+
+        error = np.linalg.norm(measured_outputs.reshape(config.NUM_OUTPUTS, config.PREDICTION_HORIZON, order='F') - predicted_outputs)
 
         plot_trajectories(initial_outputs, measured_outputs, predicted_outputs, config.PREDICTION_HORIZON, label_suffix=f" (Iteration {i})")
+
+    print(error)
 
 
 def plot_trajectories(initial_outputs, measured_outputs, predicted_outputs, horizon, label_suffix=""):

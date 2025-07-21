@@ -1,6 +1,7 @@
 import argparse
 import os
 import time
+from collections import deque
 
 import numpy as np
 from gym_pybullet_drones.utils.enums import DroneModel, Physics
@@ -78,8 +79,14 @@ def run(drone=DEFAULT_DRONES,
     data = read_data(f'data/drone/inputs_outputs{max(numbers_filenames)}.csv')
 
     config = drone_ddpc_config()
-
     planner = DroneDDPC(TARGET_POS[0], data, config)
+
+    initial_inputs = []
+    initial_outputs = []
+    for i in range(config.NUM_INPUTS):
+        initial_inputs.append(deque(maxlen=config.INITIALIZATION_HORIZON))
+    for i in range(config.NUM_OUTPUTS):
+        initial_outputs.append(deque(maxlen=config.INITIALIZATION_HORIZON))
 
     #### Create the environment ################################
     env = CtrlAviary(drone_model=drone,
@@ -126,20 +133,23 @@ def run(drone=DEFAULT_DRONES,
             # '''
             if i % (DEFAULT_CONTROL_FREQ_HZ / DEFAULT_PLANNER_FREQ_HZ) == 0:
                 #### Compute control for the current way point #############
-                target_rpy = np.zeros((num_drones, 3))
-                target_thrust = np.zeros((num_drones,))
-                target_rpy[j][0], target_rpy[j][1], target_rpy[j][2], target_thrust[j] = planner.plan(obs[j][0:3])
-                '''
-                target_rpy[j], target_thrust[j] = position_ctrl[j].computeRPYandThrust(
-                    control_timestep=env.CTRL_TIMESTEP,
-                    cur_pos=obs[j][0:3],
-                    cur_quat=obs[j][3:7],
-                    cur_vel=obs[j][10:13],
-                    target_pos=TARGET_POS[j][wp_counters[j], :],
-                    # target_pos=INIT_XYZS[j, :] + TARGET_POS[wp_counters[j], :],
-                    target_rpy=INIT_RPYS[j, :]
+                target_rpy = np.zeros((DEFAULT_NUM_DRONES, 3))
+                target_thrust = np.zeros((DEFAULT_NUM_DRONES,))
+
+                if len(initial_inputs[0]) < config.INITIALIZATION_HORIZON:
+                    target_rpy[j], target_thrust[j] = position_ctrl[j].computeRPYandThrust(
+                        control_timestep=env.CTRL_TIMESTEP,
+                        cur_pos=obs[j][0:3],
+                        cur_quat=obs[j][3:7],
+                        cur_vel=obs[j][10:13],
+                        target_pos=TARGET_POS[j][wp_counters[j], :],
+                        # target_pos=INIT_XYZS[j, :] + TARGET_POS[wp_counters[j], :],
+                        target_rpy=INIT_RPYS[j, :]
                     )
-                '''
+                else:
+                    roll, pitch, yaw, thrust, pred_x, pred_y, pred_z = planner.plan(initial_inputs, initial_outputs)
+                    target_rpy[j] = [roll[0], pitch[0], yaw[0]]
+                    target_thrust[j] = thrust[0]
 
             action[j, :] = attitude_ctrl[j].computeRPM(control_timestep=env.CTRL_TIMESTEP,
                                                        cur_quat=obs[j][3:7],
@@ -156,6 +166,15 @@ def run(drone=DEFAULT_DRONES,
 
         #### Step the simulation ###################################
         obs, reward, terminated, truncated, info = env.step(action)
+
+        if i % (DEFAULT_CONTROL_FREQ_HZ / DEFAULT_PLANNER_FREQ_HZ) == 0:
+            initial_inputs[0].append(target_rpy[j][0])
+            initial_inputs[1].append(target_rpy[j][1])
+            initial_inputs[2].append(target_rpy[j][2])
+            initial_inputs[3].append(target_thrust[j])
+            initial_outputs[0].append(obs[j][0])
+            initial_outputs[1].append(obs[j][1])
+            initial_outputs[2].append(obs[j][2])
 
         #### Go to the next way point and loop #####################
         for j in range(num_drones):
