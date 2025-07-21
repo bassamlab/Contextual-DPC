@@ -37,6 +37,7 @@ from scipy.sparse import block_diag
 
 # Internal
 import controllers.data_processing as dp
+from controllers.data_processing import contextual_sampling
 from controllers.vehicle.configs import deepc_config_angle
 from controllers.helpers import random_sampling, deterministic_leverage_score_sampling
 
@@ -141,8 +142,12 @@ class DPC:
 
         self.trajectory_weights = cvxpy.Variable(self.number_of_trajectories, )  # DeePC g
 
-        self.output_slack = cvxpy.Variable((self.config.NUM_OUTPUTS, self.config.INITIALIZATION_HORIZON))  # DeePC slack variable
-        self.input_slack = cvxpy.Variable((self.config.NUM_INPUTS, self.config.INITIALIZATION_HORIZON))  # DeePC slack variable
+        self.output_slack_past = cvxpy.Variable((self.config.NUM_OUTPUTS, self.config.INITIALIZATION_HORIZON))  # DeePC slack variable
+        self.input_slack_past = cvxpy.Variable((self.config.NUM_INPUTS, self.config.INITIALIZATION_HORIZON))  # DeePC slack variable
+        self.output_slack_future = cvxpy.Variable(
+            (self.config.NUM_OUTPUTS, self.config.PREDICTION_HORIZON))  # DeePC slack variable
+        self.input_slack_future = cvxpy.Variable(
+            (self.config.NUM_INPUTS, self.config.PREDICTION_HORIZON))  # DeePC slack variable
 
         objective = 0.0  # Objective value of the optimization problem, set to zero
         constraints = []  # Create constraints array
@@ -198,7 +203,7 @@ class DPC:
         objective += cvxpy.quad_form(cvxpy.vec(self.future_inputs), R_block)
 
         # Objective 2: Deviation of the vehicle from the reference trajectory weighted by Q, including final Timestep T weighted by Qf
-        objective += cvxpy.quad_form(cvxpy.vec(self.future_ouputs - self.reference_trajectory), Q_block)
+        objective += cvxpy.quad_form(cvxpy.vec(self.future_ouputs) - cvxpy.vec(self.reference_trajectory), Q_block)
 
         # Objective 3: Difference from one control input to the next control input weighted by Rd
         objective += cvxpy.quad_form(cvxpy.vec(cvxpy.diff(self.future_inputs, axis=1)), Rd_block)
@@ -208,18 +213,30 @@ class DPC:
                                                 np.diag(np.ones(self.number_of_trajectories))) * self.config.NUM_TRAJ
 
         # Objective 5: Penalize slack
-        objective += output_slack_penalty * cvxpy.quad_form(cvxpy.vec(self.output_slack),
+        objective += output_slack_penalty * cvxpy.quad_form(cvxpy.vec(self.output_slack_past),
                                                       np.diag(np.ones(self.config.NUM_OUTPUTS * self.config.INITIALIZATION_HORIZON)))
-        objective += input_slack_penalty * cvxpy.quad_form(cvxpy.vec(self.input_slack),
+        objective += input_slack_penalty * cvxpy.quad_form(cvxpy.vec(self.input_slack_past),
                                                       np.diag(np.ones(self.config.NUM_INPUTS * self.config.INITIALIZATION_HORIZON)))
+        objective += output_slack_penalty * cvxpy.quad_form(cvxpy.vec(self.output_slack_future),
+                                                            np.diag(np.ones(
+                                                                self.config.NUM_OUTPUTS * self.config.PREDICTION_HORIZON)))
+        objective += input_slack_penalty * cvxpy.quad_form(cvxpy.vec(self.input_slack_future),
+                                                           np.diag(np.ones(
+                                                               self.config.NUM_INPUTS * self.config.PREDICTION_HORIZON)))
 
         # Constraint 1: DeePC trajectory matrices
         constraints += [
-            self.input_matrix_past @ self.trajectory_weights == cvxpy.vec(self.initial_inputs) + cvxpy.vec(self.input_slack),
-            self.output_matrix_past @ self.trajectory_weights == cvxpy.vec(self.initial_outputs) + cvxpy.vec(self.output_slack),
-            self.input_matrix_future @ self.trajectory_weights == cvxpy.vec(self.future_inputs) + cvxpy.vec(self.input_slack),
-            self.output_matrix_future @ self.trajectory_weights == cvxpy.vec(self.future_ouputs) + cvxpy.vec(self.output_slack)
+            self.input_matrix_past @ self.trajectory_weights == cvxpy.vec(self.initial_inputs) + cvxpy.vec(self.input_slack_past),
+            self.output_matrix_past @ self.trajectory_weights == cvxpy.vec(self.initial_outputs) + cvxpy.vec(self.output_slack_past),
+            self.input_matrix_future @ self.trajectory_weights == cvxpy.vec(self.future_inputs) + cvxpy.vec(self.input_slack_future),
+            self.output_matrix_future @ self.trajectory_weights == cvxpy.vec(self.future_ouputs) + cvxpy.vec(self.output_slack_future)
         ]
+
+        #constraints += [
+        #    cvxpy.sum(self.trajectory_weights) >= 1 - 0.01,
+        #    cvxpy.sum(self.trajectory_weights) <= 1 + 0.01,
+        #    self.trajectory_weights >= 0
+        #]
 
         # callback to define application specific constraints
         constraints += self.constraint_callback(self.future_inputs, self.future_ouputs)
@@ -263,7 +280,6 @@ class DPC:
             oyaw: The predicted yaw angles of the vehicle's trajectory post optimization.
             ov: The predicted velocities of the vehicle's trajectory post optimization.
         """
-
         initial_inputs = np.array(initial_inputs)
         initial_outputs = np.array(initial_outputs)
 
@@ -275,15 +291,27 @@ class DPC:
 
         # Apply contextual sampling or use initially sampled trajectories
         if self.config.SAMPLING == "contextual":
+            '''
             distances = dp.compute_state_space_distance(np.concatenate((np.matrix.flatten(self.initial_inputs.value,
                                                                                           order='F'),
                                                                         np.matrix.flatten(self.initial_outputs.value,
+                                                                                          order='F'),
+                                                                        np.matrix.flatten(self.reference_trajectory.value,
                                                                                           order='F'))),
-                                                        np.vstack((self.full_input_matrix_past, self.full_output_matrix_past)))
+                                                        np.vstack((self.full_input_matrix_past, self.full_output_matrix_past, self.full_output_matrix_future)))
 
             # select the trajectories most "similar" to the test trajectory
             selected_indices = np.argsort(distances)[:self.config.NUM_TRAJ]  # Indices of the N closest trajectories
             selected_indices = np.sort(selected_indices)
+            '''
+            #selected_indices = contextual_sampling(np.vstack((self.full_output_matrix_past, self.full_output_matrix_future)),
+            #                                       np.concatenate((np.matrix.flatten(self.initial_outputs.value,
+            #                                                                              order='F'),
+            #                                                       np.matrix.flatten(self.reference_trajectory.value,
+            #                                                                              order='F'))), self.config.NUM_TRAJ)
+            selected_indices = contextual_sampling(
+                self.full_output_matrix_past,
+                np.matrix.flatten(self.initial_outputs.value, order='F'), self.config.NUM_TRAJ)
 
             self.input_matrix_past.value = self.full_input_matrix_past[:, selected_indices]
             self.input_matrix_future.value = self.full_input_matrix_future[:, selected_indices]
@@ -301,6 +329,9 @@ class DPC:
 
             future_ouputs = self.future_ouputs.value
             future_inputs = self.future_inputs.value
+            trajectory_weights = self.trajectory_weights.value
+            output_matrix_past = self.output_matrix_past.value
+            output_matrix_future = self.output_matrix_future.value
 
             if self.config.DEBUG:
                 # TODO add debug plot
@@ -312,7 +343,7 @@ class DPC:
             future_inputs, future_ouputs = None, None
             # TODO add debug plot
 
-        return future_inputs, future_ouputs
+        return future_inputs, future_ouputs, trajectory_weights, output_matrix_past, output_matrix_future
 
     def default_constraint_callback(self, future_inputs, future_ouputs):
         """
