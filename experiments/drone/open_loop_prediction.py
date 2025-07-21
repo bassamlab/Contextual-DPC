@@ -16,7 +16,8 @@ from controllers.drone.drone_data_processing import normalize_drone_data, normal
 def main():
     numbers_filenames = [int(''.join(filter(str.isdigit, f))) for f in os.listdir('data/drone')
                      if f.startswith('inputs_outputs') and f.endswith('.csv')]
-    data_matrix = read_data(f'data/drone/inputs_outputs{max(numbers_filenames)}.csv')
+    # data_matrix = read_data(f'data/drone/inputs_outputs{max(numbers_filenames)}.csv')
+    data_matrix = read_data(f'data/drone/inputs_outputs8.csv')
 
     config = drone_ddpc_config()
 
@@ -28,7 +29,7 @@ def main():
                                                                                config.INITIALIZATION_HORIZON,
                                                                                config.PREDICTION_HORIZON, number_of_inputs=config.NUM_INPUTS)
     # DeePC Normalize initial positions to always be [0, 0]
-    training_output_matrix = normalize_drone_data(training_output_matrix, config.INITIALIZATION_HORIZON, config.NUM_OUTPUTS)
+    #training_output_matrix = normalize_drone_data(training_output_matrix, config.INITIALIZATION_HORIZON, config.NUM_OUTPUTS)
     test_input_matrix, test_output_matrix = make_input_output_matrices(data_matrix[training_size:, :],
                                                                                config.INITIALIZATION_HORIZON,
                                                                                config.PREDICTION_HORIZON, number_of_inputs=config.NUM_INPUTS)
@@ -48,19 +49,23 @@ def main():
         normalized_initial_outputs = deepcopy(initial_outputs)
         normalized_initial_outputs = normalized_initial_outputs.reshape(config.NUM_OUTPUTS, config.INITIALIZATION_HORIZON, order='F')
 
-        x0 = initial_outputs[-3:]
-        normalized_initial_outputs = normalize_drone_trajectory(normalized_initial_outputs, x0)
+        #x0 = initial_outputs[-3:]
+        #normalized_initial_outputs = normalize_drone_trajectory(normalized_initial_outputs, x0)
 
-        selected_indices = contextual_sampling(training_output_matrix[:config.INITIALIZATION_HORIZON*config.NUM_OUTPUTS], normalized_initial_outputs.T.ravel(), 100)
-        data.input_matrix = training_input_matrix[:, selected_indices]
-        data.output_matrix = training_output_matrix[:, selected_indices]
+        if config.SAMPLING == "contextual":
+            selected_indices = contextual_sampling(training_output_matrix[:config.INITIALIZATION_HORIZON*config.NUM_OUTPUTS], normalized_initial_outputs.T.ravel(), 100)
+            data.input_matrix = training_input_matrix[:, selected_indices]
+            data.output_matrix = training_output_matrix[:, selected_indices]
+        else:
+            data.input_matrix = training_input_matrix
+            data.output_matrix = training_output_matrix
 
         #data.input_matrix, data.output_matrix = random_sampling(data.input_matrix, data.output_matrix, 100)
 
         predictor = DeePCPredictor(data, config)
 
         predicted_outputs, g = predictor.predict_outputs(initial_inputs, normalized_initial_outputs, future_inputs)
-        predicted_outputs = denormalize_drone_trajectory(predicted_outputs, x0)
+        #predicted_outputs = denormalize_drone_trajectory(predicted_outputs, x0)
 
         plot_trajectories(initial_outputs, measured_outputs, predicted_outputs, config.PREDICTION_HORIZON, label_suffix=f" (Iteration {i})")
 

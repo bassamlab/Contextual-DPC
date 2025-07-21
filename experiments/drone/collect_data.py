@@ -114,9 +114,12 @@ def run(
         drone_target_pos = np.zeros((NUM_WP, 3))
         for i in range(NUM_WP):
             angle = (i / NUM_WP) * 2 * np.pi + np.pi / 2
-            drone_target_pos[i, 0] = R * np.cos(angle) + INIT_XYZS[j, 0]  # X
-            drone_target_pos[i, 1] = R * np.sin(angle) - R + INIT_XYZS[j, 1]  # Y
-            drone_target_pos[i, 2] = INIT_XYZS[j, 2]  # Z (fixed per drone)
+            #drone_target_pos[i, 0] = R * np.cos(angle) + INIT_XYZS[j, 0]  # X
+            #drone_target_pos[i, 1] = R * np.sin(angle) - R + INIT_XYZS[j, 1]  # Y
+            #drone_target_pos[i, 2] = INIT_XYZS[j, 2] + np.sin(angle*2)  # Y  # Z (fixed per drone)
+            drone_target_pos[i, 0] = 0
+            drone_target_pos[i, 1] = 0
+            drone_target_pos[i, 2] = 1
 
 
         # Optionally: add PRBS noise per drone
@@ -209,8 +212,8 @@ def run(
                                                                         # target_pos=INIT_XYZS[j, :] + TARGET_POS[wp_counters[j], :],
                                                                         target_rpy=INIT_RPYS[j, :]
                                                                         )
-            target_rpy += np.random.normal(0, 0.05, size=(3,))
-            target_thrust += np.random.normal(0, 1000, size=(1,))
+                target_rpy += np.random.normal(0, 0.1, size=(3,))
+                target_thrust += np.random.normal(0, 10000, size=(1,))
 
             action[j, :] = attitude_ctrl[j].computeRPM(control_timestep=env.CTRL_TIMESTEP,
                                                                     cur_quat=obs[j][3:7],

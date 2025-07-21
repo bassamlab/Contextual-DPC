@@ -28,7 +28,7 @@ DEFAULT_OBSTACLES = False
 DEFAULT_SIMULATION_FREQ_HZ = 250
 DEFAULT_CONTROL_FREQ_HZ = 250
 DEFAULT_PLANNER_FREQ_HZ = 25
-DEFAULT_DURATION_SEC = 10
+DEFAULT_DURATION_SEC = 60
 DEFAULT_OUTPUT_FOLDER = 'results/drone'
 DEFAULT_COLAB = False
 
@@ -63,8 +63,10 @@ def run(drone=DEFAULT_DRONES,
         drone_target_pos = np.zeros((NUM_WP, 3))
         for i in range(NUM_WP):
             angle = (i / NUM_WP) * 2 * np.pi + np.pi / 2
-            drone_target_pos[i, 0] = R * np.cos(angle) + INIT_XYZS[j, 0]  # X
-            drone_target_pos[i, 1] = R * np.sin(angle) - R + INIT_XYZS[j, 1]  # Y
+            #drone_target_pos[i, 0] = R * np.cos(angle) + INIT_XYZS[j, 0]  # X
+            #drone_target_pos[i, 1] = R * np.sin(angle) - R + INIT_XYZS[j, 1]  # Y
+            drone_target_pos[i, 0] = 0
+            drone_target_pos[i, 1] = 0
             drone_target_pos[i, 2] = INIT_XYZS[j, 2]  # Z (fixed per drone)
 
         TARGET_POS.append(drone_target_pos)
