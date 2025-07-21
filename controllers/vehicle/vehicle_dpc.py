@@ -255,7 +255,7 @@ class VehicleDPC:
         reference_trajectory_normalized = normalize_trajectory(self.ref_path, current_output)
 
         # Run DeePC
-        inputs, outputs = self.dpc.solve_dpc_problem(
+        inputs, outputs, _, _, _ = self.dpc.solve_dpc_problem(
             reference_trajectory_normalized[:,1:], self.initial_inputs, initial_outputs_normalized
         )
 
