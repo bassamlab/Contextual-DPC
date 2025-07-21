@@ -5,8 +5,9 @@ from matplotlib import pyplot as plt, cm
 
 from controllers.base.deepc import DPC, dpc_data
 from controllers.helpers import make_hankel_matrix, make_input_output_matrices, get_nparray_from_matrix
-from controllers.drone.drone_data_processing import normalize_drone_data, normalize_drone_trajectory
-
+from controllers.drone.drone_data_processing import normalize_drone_data, normalize_drone_outputs, \
+    align_drone_output_matrix, align_drone_outputs, normalize_drone_inputs, denormalize_drone_outputs, \
+    unalign_drone_outputs, denormalize_drone_inputs
 
 
 class DroneDDPC:
@@ -18,68 +19,73 @@ class DroneDDPC:
         self.config = config
         self.waypoints = waypoints
         self.waypoint_counter = 0
-        self.last_roll = 0.0
-        self.last_pitch = 0.0
-        self.last_yaw = 0.0
-        self.last_thrust = 40000
-        self.initial_inputs = [deque(maxlen=self.config.INITIALIZATION_HORIZON),
-                               deque(maxlen=self.config.INITIALIZATION_HORIZON),
-                               deque(maxlen=self.config.INITIALIZATION_HORIZON),
-                               deque(maxlen=self.config.INITIALIZATION_HORIZON)]
-        self.initial_outputs = [deque(maxlen=self.config.INITIALIZATION_HORIZON),
-                                deque(maxlen=self.config.INITIALIZATION_HORIZON),
-                                deque(maxlen=self.config.INITIALIZATION_HORIZON)]
 
-        full_input_matrix, full_output_matrix = make_input_output_matrices(data, self.config.INITIALIZATION_HORIZON,self.config.PREDICTION_HORIZON, self.config.NUM_INPUTS)
-        full_output_matrix = normalize_drone_data(full_output_matrix, self.config.INITIALIZATION_HORIZON, self.config.NUM_OUTPUTS)
+        self.full_input_matrix, self.full_output_matrix = make_input_output_matrices(data, self.config.INITIALIZATION_HORIZON,self.config.PREDICTION_HORIZON, self.config.NUM_INPUTS)
 
-        data_matrix = dpc_data(full_input_matrix, full_output_matrix)
+        # DeePC Normalize initial positions to always be [0, 0]
+        if config.ALIGNMENT:
+            self.full_output_matrix = align_drone_output_matrix(self.full_output_matrix, config.INITIALIZATION_HORIZON,
+                                                               config.NUM_OUTPUTS)
+        if config.NORMALIZATION:
+            self.full_input_matrix, self.full_output_matrix, self.input_mean, self.input_std, self.output_mean, self.output_std = normalize_drone_data(
+                self.full_input_matrix, self.full_output_matrix, config.INITIALIZATION_HORIZON, config.NUM_INPUTS,
+                config.NUM_OUTPUTS)
+
+        data_matrix = dpc_data(self.full_input_matrix, self.full_output_matrix)
 
         self.dpc = DPC(debug=False, data=data_matrix, config=config, constraint_callback=self.drone_constraints)
 
 
-    def plan(self, states, reference_trajectory=None):
-        self.initial_inputs[0].append(self.last_roll)
-        self.initial_inputs[1].append(self.last_pitch)
-        self.initial_inputs[2].append(self.last_yaw)
-        self.initial_inputs[3].append(self.last_thrust)
-
-        self.initial_outputs[0].append(states[0])
-        self.initial_outputs[1].append(states[1])
-        self.initial_outputs[2].append(states[2])
-
-        if (len(self.initial_inputs[0]) < self.config.INITIALIZATION_HORIZON):
-            self.last_roll, self.last_pitch, self.last_yaw =0.0, 0.0, 0.0
-            return self.last_roll, self.last_pitch, self.last_yaw, self.last_thrust
-
+    def plan(self, initial_inputs, initial_outputs, reference_trajectory=None):
         if reference_trajectory is not None:
-            self.reference_trajectory = reference_trajectory
+            reference_trajectory = reference_trajectory
         else:
-            self.reference_trajectory = self.calc_ref_traj()
+            reference_trajectory = self.calc_ref_traj()
 
-        last_output = states
-        initial_outputs_normalized = normalize_drone_trajectory(np.array(self.initial_outputs), last_output)
-        reference_trajectory_normalized = normalize_drone_trajectory(np.reshape(self.reference_trajectory, [self.config.NUM_OUTPUTS, self.config.PREDICTION_HORIZON], order='F'), last_output)
+        initial_inputs = np.array(initial_inputs)
+        initial_outputs = np.array(initial_outputs)
+        #initial_outputs = normalize_drone_trajectory(np.array(self.initial_outputs), last_output)
+        #reference_trajectory = normalize_drone_trajectory(np.reshape(self.reference_trajectory, [self.config.NUM_OUTPUTS, self.config.PREDICTION_HORIZON], order='F'), last_output)
+        if self.config.ALIGNMENT:
+            x0 = initial_outputs[:,-1]
+            initial_outputs = align_drone_outputs(initial_outputs, x0)
+            reference_trajectory = align_drone_outputs(reference_trajectory, x0)
+        if self.config.NORMALIZATION:
+            initial_inputs = normalize_drone_inputs(initial_inputs, self.input_mean, self.input_std)
+            initial_outputs = normalize_drone_outputs(initial_outputs, self.output_mean, self.output_std)
+            reference_trajectory = normalize_drone_outputs(reference_trajectory, self.output_mean, self.output_std)
 
-        inputs, outputs, trajectory_weights, output_matrix_past, output_matrix_future = self.dpc.solve_dpc_problem(reference_trajectory_normalized, self.initial_inputs, initial_outputs_normalized)
+
+        inputs, outputs, trajectory_weights, output_matrix_past, output_matrix_future = self.dpc.solve_dpc_problem(reference_trajectory, initial_inputs, initial_outputs)
+
+        if self.config.NORMALIZATION:
+            inputs = denormalize_drone_inputs(inputs, self.input_mean, self.input_std)
+            outputs = denormalize_drone_outputs(outputs, self.output_mean, self.output_std)
+        if self.config.ALIGNMENT:
+            outputs = unalign_drone_outputs(outputs, x0)
 
         if (self.config.DEBUG):
-            self.debug_plot(reference_trajectory_normalized, self.initial_inputs, initial_outputs_normalized, inputs, outputs, output_matrix_past, output_matrix_future)
+            self.debug_plot(reference_trajectory, initial_inputs, initial_outputs, inputs, outputs, output_matrix_past, output_matrix_future)
 
         roll = get_nparray_from_matrix(inputs[0,:])
         pitch = get_nparray_from_matrix(inputs[1, :])
         yaw = get_nparray_from_matrix(inputs[2, :])
         thrust = get_nparray_from_matrix(inputs[3, :])
 
-        self.last_roll, self.last_pitch, self.last_yaw, self.last_thrust = roll[0], pitch[0], yaw[0], thrust[0]
+        x = get_nparray_from_matrix(outputs[0,:])
+        y = get_nparray_from_matrix(outputs[1,:])
+        z = get_nparray_from_matrix(outputs[2,:])
 
-        return roll[0], pitch[0], yaw[0], thrust[0]
+        return roll, pitch, yaw, thrust, x, y, z
 
     def calc_ref_traj(self):
         self.waypoint_counter = self.waypoint_counter + 1 if self.waypoint_counter < (len(self.waypoints) - 1) else 0
         target_position = self.waypoints[self.waypoint_counter]
 
-        reference_trajectory = np.tile(target_position, self.config.PREDICTION_HORIZON)
+        reference_trajectory = np.zeros([self.config.NUM_OUTPUTS, self.config.PREDICTION_HORIZON])
+        reference_trajectory[0,:] = target_position[0]
+        reference_trajectory[1,:] = target_position[1]
+        reference_trajectory[2,:] = target_position[2]
 
         return reference_trajectory
 
@@ -90,6 +96,10 @@ class DroneDDPC:
         This can be as strict or relaxed as needed.
         """
         constraints = []
+        for i in range(self.config.NUM_INPUTS):
+            constraints += [inputs[i,:] <= np.max(self.full_input_matrix[i::self.config.NUM_INPUTS, :])]
+            constraints += [inputs[i,:] >= np.min(self.full_input_matrix[i::self.config.NUM_INPUTS, :])]
+
 
         return constraints
 
