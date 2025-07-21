@@ -366,6 +366,33 @@ def compute_curvature_distance(current_trajectory: np.ndarray,
     # Return mean, variance, and standard deviation
     return distances
 
+def contextual_sampling(output_matrix, output_trajectory, num_samples, debug=False):
+    """
+    Perform contextual sampling to select a subset of columns from output_matrix and output_trajectory.
+    Select the subset of columns, such that they are closest to the current output trajectory in terms
+    of the Euclidean distance.
+
+    Args:
+        output_matrix (ndarray): 2D array of shape (D, N), where each column is a flattened trajectory.
+        output_trajectory (ndarray): 1D array of shape (D,), the current trajectory to compare against.
+        num_samples (int): Number of columns to sample.
+
+    Returns:
+        sampled_output_matrix (ndarray): 2D array of shape (D, num_samples) with the closest trajectories.
+    """
+    # Compute Euclidean distances from the current trajectory to all columns
+    diffs = output_matrix - output_trajectory[:, np.newaxis]  # shape (D, N)
+    dists = np.linalg.norm(diffs, axis=0)  # shape (N,)
+
+    # Get indices of the closest trajectories
+    closest_indices = np.argsort(dists)[:num_samples]
+
+    if debug:
+        plot_contextual_sampling(output_matrix, output_trajectory, output_matrix[:,closest_indices], 5)
+
+    # Return the sampled columns
+    return closest_indices
+
 def leverage_score_sampling(
     input_matrix: NDArray[np.float64],
     output_matrix: NDArray[np.float64],
@@ -500,3 +527,42 @@ def plot_output_matrix(output_matrix):
             linewidth=0.8,
             label="Training Trajectory" if idx == 0 else None  # Add legend only once
         )
+
+def plot_contextual_sampling(output_matrix, output_trajectory, sampled_output_matrix, horizon=1):
+    """
+    Plot the output trajectory vs selected (sampled) and not selected trajectories in 3D (x, y, z).
+
+    Args:
+        output_matrix (ndarray): Full matrix of shape (3*horizon, N), where each column is a trajectory.
+        output_trajectory (ndarray): Array of shape (3*horizon,) representing the current trajectory.
+        sampled_output_matrix (ndarray): Subset of output_matrix, closest trajectories.
+        horizon (int): Number of timesteps in each trajectory.
+    """
+    from mpl_toolkits.mplot3d import Axes3D
+
+    fig = plt.figure(figsize=(10, 7))
+    ax = fig.add_subplot(111, projection='3d')
+
+    # Plot all trajectories in gray
+    for i in range(output_matrix.shape[1]):
+        traj = output_matrix[:, i].reshape(horizon, 3)
+        ax.plot(traj[:, 0], traj[:, 1], traj[:, 2], color='lightgray', linewidth=0.5, alpha=0.5)
+
+    # Plot selected trajectories in red
+    for i in range(sampled_output_matrix.shape[1]):
+        traj = sampled_output_matrix[:, i].reshape(horizon, 3)
+        ax.plot(traj[:, 0], traj[:, 1], traj[:, 2], color='red', linewidth=1.0, label='Sampled' if i == 0 else "",
+                alpha=0.8)
+
+    # Plot current trajectory in blue
+    ax.plot(output_trajectory[0::3], output_trajectory[1::3], output_trajectory[2::3], color='blue', linewidth=2.0,
+            label='Current')
+
+    ax.set_xlabel("X")
+    ax.set_ylabel("Y")
+    ax.set_zlabel("Z")
+    ax.set_title("Contextual Sampling Debug Plot")
+    ax.legend()
+    ax.grid(True)
+    plt.tight_layout()
+    plt.show()
