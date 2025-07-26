@@ -9,6 +9,7 @@ from gym_pybullet_drones.envs.CtrlAviary import CtrlAviary
 #from gym_pybullet_drones.control.DSLPIDControl import DSLPIDControl
 from gym_pybullet_drones.utils.Logger import Logger
 from gym_pybullet_drones.utils.utils import sync, str2bool
+from pybullet import addUserDebugText, addUserDebugLine
 
 
 from controllers.data_processing import read_data
@@ -55,7 +56,7 @@ def run(drone=DEFAULT_DRONES,
     INIT_RPYS = np.array([[0, 0,  i * (np.pi/2)/num_drones] for i in range(num_drones)])
 
     #### Initialize a circular trajectory ######################
-    PERIOD = 10
+    PERIOD = 1
     NUM_WP = control_freq_hz * PERIOD
     # Create a list of per-drone waypoint trajectories
     TARGET_POS = []
@@ -63,12 +64,13 @@ def run(drone=DEFAULT_DRONES,
     for j in range(num_drones):
         drone_target_pos = np.zeros((NUM_WP, 3))
         for i in range(NUM_WP):
-            angle = (i / NUM_WP) * 2 * np.pi + np.pi / 2
-            #drone_target_pos[i, 0] = R * np.cos(angle) + INIT_XYZS[j, 0]  # X
-            #drone_target_pos[i, 1] = R * np.sin(angle) - R + INIT_XYZS[j, 1]  # Y
-            drone_target_pos[i, 0] = 0
-            drone_target_pos[i, 1] = 0
-            drone_target_pos[i, 2] = INIT_XYZS[j, 2]  # Z (fixed per drone)
+            t = (i / NUM_WP) * 2 * np.pi  # time parameter
+            phase_shift = 2 * np.pi * j / num_drones
+
+            # 3D figure-8
+            drone_target_pos[i, 0] = R * np.sin(t + phase_shift) + INIT_XYZS[j, 0]  # X
+            drone_target_pos[i, 1] = R * np.sin(t + phase_shift) * np.cos(t + phase_shift) + INIT_XYZS[j, 1]  # Y
+            drone_target_pos[i, 2] = INIT_XYZS[j, 2] + 0.2 * np.sin(2 * (t + phase_shift))  # Z wiggle
 
         TARGET_POS.append(drone_target_pos)
 
@@ -136,7 +138,7 @@ def run(drone=DEFAULT_DRONES,
                 target_rpy = np.zeros((DEFAULT_NUM_DRONES, 3))
                 target_thrust = np.zeros((DEFAULT_NUM_DRONES,))
 
-                if len(initial_inputs[0]) < config.INITIALIZATION_HORIZON:
+                if True: #len(initial_inputs[0]) < config.INITIALIZATION_HORIZON:
                     target_rpy[j], target_thrust[j] = position_ctrl[j].computeRPYandThrust(
                         control_timestep=env.CTRL_TIMESTEP,
                         cur_pos=obs[j][0:3],
@@ -150,6 +152,15 @@ def run(drone=DEFAULT_DRONES,
                     roll, pitch, yaw, thrust, pred_x, pred_y, pred_z = planner.plan(initial_inputs, initial_outputs)
                     target_rpy[j] = [roll[0], pitch[0], yaw[0]]
                     target_thrust[j] = thrust[0]
+                    for t in range(len(pred_x) - 1):
+                        addUserDebugLine(
+                            lineFromXYZ=[pred_x[t], pred_y[t], pred_z[t]],
+                            lineToXYZ=[pred_x[t + 1], pred_y[t + 1], pred_z[t + 1]],
+                            lineColorRGB=[0, 0, 1],  # blue
+                            lineWidth=2,
+                            lifeTime=1,
+                            physicsClientId=PYB_CLIENT
+                        )
 
             action[j, :] = attitude_ctrl[j].computeRPM(control_timestep=env.CTRL_TIMESTEP,
                                                        cur_quat=obs[j][3:7],
@@ -177,8 +188,16 @@ def run(drone=DEFAULT_DRONES,
             initial_outputs[2].append(obs[j][2])
 
         #### Go to the next way point and loop #####################
-        for j in range(num_drones):
-            wp_counters[j] = wp_counters[j] + 1 if wp_counters[j] < (NUM_WP - 1) else 0
+            for j in range(num_drones):
+                wp_counters[j] = wp_counters[j] + 1 if wp_counters[j] < (NUM_WP - 1) else 0
+                addUserDebugText(
+                    text="X",
+                    textPosition=TARGET_POS[j][wp_counters[j], :],
+                    textColorRGB=[1, 0, 0],
+                    textSize=1.5,
+                    lifeTime=1,
+                    physicsClientId=PYB_CLIENT
+                )
 
         #### Log the simulation ####################################
         for j in range(num_drones):
