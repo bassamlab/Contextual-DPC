@@ -217,33 +217,26 @@ class DPC:
                                                       np.diag(np.ones(self.config.NUM_OUTPUTS * self.config.INITIALIZATION_HORIZON)))
         objective += input_slack_penalty * cvxpy.quad_form(cvxpy.vec(self.input_slack_past),
                                                       np.diag(np.ones(self.config.NUM_INPUTS * self.config.INITIALIZATION_HORIZON)))
-        objective += output_slack_penalty * cvxpy.quad_form(cvxpy.vec(self.output_slack_future),
-                                                            np.diag(np.ones(
-                                                                self.config.NUM_OUTPUTS * self.config.PREDICTION_HORIZON)))
-        objective += input_slack_penalty * cvxpy.quad_form(cvxpy.vec(self.input_slack_future),
-                                                           np.diag(np.ones(
-                                                               self.config.NUM_INPUTS * self.config.PREDICTION_HORIZON)))
+
 
         # Constraint 1: DeePC trajectory matrices
         constraints += [
             self.input_matrix_past @ self.trajectory_weights == cvxpy.vec(self.initial_inputs) + cvxpy.vec(self.input_slack_past),
             self.output_matrix_past @ self.trajectory_weights == cvxpy.vec(self.initial_outputs) + cvxpy.vec(self.output_slack_past),
-            self.input_matrix_future @ self.trajectory_weights == cvxpy.vec(self.future_inputs) + cvxpy.vec(self.input_slack_future),
-            self.output_matrix_future @ self.trajectory_weights == cvxpy.vec(self.future_ouputs) + cvxpy.vec(self.output_slack_future)
+            self.input_matrix_future @ self.trajectory_weights == cvxpy.vec(self.future_inputs),
+            self.output_matrix_future @ self.trajectory_weights == cvxpy.vec(self.future_ouputs)
         ]
 
-        #constraints += [
-        #    cvxpy.sum(self.trajectory_weights) >= 1 - 0.01,
-        #    cvxpy.sum(self.trajectory_weights) <= 1 + 0.01,
+        constraints += [
+            cvxpy.sum(self.trajectory_weights) == 1
         #    self.trajectory_weights >= 0
-        #]
+        ]
 
         # callback to define application specific constraints
         constraints += self.constraint_callback(self.future_inputs, self.future_ouputs)
 
         # Sample trajectories or dont
         if self.config.SAMPLING == None:
-            # TODO should this use the full matrix and ignore self.config.NUM_TRAJ?
             self.input_matrix_past.value = self.full_input_matrix_past[:, :self.config.NUM_TRAJ]
             self.input_matrix_future.value = self.full_input_matrix_future[:, :self.config.NUM_TRAJ]
             self.output_matrix_past.value = self.full_output_matrix_past[:, :self.config.NUM_TRAJ]
