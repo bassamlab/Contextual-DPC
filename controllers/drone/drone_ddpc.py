@@ -49,7 +49,7 @@ class DroneDDPC:
         if self.config.ALIGNMENT:
             x0 = initial_outputs[:,-1]
             initial_outputs = align_drone_outputs(initial_outputs, x0)
-            reference_trajectory = align_drone_outputs(reference_trajectory, x0)
+            reference_trajectory = align_drone_outputs(reference_trajectory.reshape(self.config.NUM_OUTPUTS, self.config.PREDICTION_HORIZON, order='F'), x0)
         if self.config.NORMALIZATION:
             initial_inputs = normalize_drone_inputs(initial_inputs, self.input_mean, self.input_std)
             initial_outputs = normalize_drone_outputs(initial_outputs, self.output_mean, self.output_std)
