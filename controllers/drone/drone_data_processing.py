@@ -18,11 +18,8 @@ def align_drone_output_matrix(output_matrix, init_horizon, num_outputs):
 def align_drone_outputs(trajectory, y0):
     # Extract origin and angle for normalization
     origin = np.array([y0[0], y0[1], y0[2]-1])
-    print(trajectory)
     # Normalize position data (x, y) with translation and rotation
     positions = np.array([trajectory[0], trajectory[1], trajectory[2]])  # shape: (2, n)
-    print(positions)
-    print(origin[:, None])
     positions -= origin[:, None]  # Translate positions to origin
 
     return np.array([positions[0], positions[1], positions[2]])
