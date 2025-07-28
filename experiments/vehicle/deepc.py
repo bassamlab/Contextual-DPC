@@ -7,7 +7,7 @@ import pandas as pd
 from copy import deepcopy
 from f1tenth_gym.envs import F110Env
 
-from controllers.base.deepc import dpc_data
+from controllers.base.dpc import dpc_data
 from controllers.vehicle.configs import deepc_config_angle
 from controllers.vehicle.vehicle_dpc import VehicleDPC
 from controllers.vehicle.kinematic_mpc import KineamticMPCPlanner

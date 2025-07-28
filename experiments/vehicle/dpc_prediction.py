@@ -5,8 +5,8 @@ from math import floor
 import numpy as np
 from matplotlib import pyplot as plt
 
-from controllers.base.deepc import dpc_data
-from controllers.base. deepc_predictor import DeePCPredictor
+from controllers.base.dpc import dpc_data
+from controllers.base. dpc_predictor import DPCPredictor
 from controllers.vehicle.configs import deepc_config_angle
 from controllers.helpers import read_data, make_input_output_matrices, normalize_positions, normalize_heading_angle, \
     normalize_trajectory, denormalize_trajectory
@@ -38,7 +38,7 @@ def main():
 
     data = dpc_data(training_input_matrix, training_output_matrix)
 
-    predictor = DeePCPredictor(data, config)
+    predictor = DPCPredictor(data, config)
 
     for i in range(5):
         initial_inputs = test_input_matrix[:config.NUM_INPUTS*config.INITIALIZATION_HORIZON, i]

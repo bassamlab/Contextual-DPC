@@ -29,11 +29,10 @@ from pathlib import Path
 
 from gym_pybullet_drones.utils.enums import DroneModel, Physics
 from gym_pybullet_drones.envs.CtrlAviary import CtrlAviary
-#from gym_pybullet_drones.control.DSLPIDControl import DSLPIDControl
+from gym_pybullet_drones.control.DSLPIDControl import DSLPIDControl
 from gym_pybullet_drones.utils.Logger import Logger
 from gym_pybullet_drones.utils.utils import sync, str2bool
 
-from controllers.drone.DSLPIDControl import DSLPIDControl
 from controllers.drone.drone_position_controller import DronePositionController
 from controllers.drone.drone_attitude_controller import DroneAttitudeController
 
@@ -48,7 +47,7 @@ DEFAULT_OBSTACLES = False
 DEFAULT_SIMULATION_FREQ_HZ = 250
 DEFAULT_CONTROL_FREQ_HZ = 250
 DEFAULT_PLANNER_FREQ_HZ = 25
-DEFAULT_DURATION_SEC = 60
+DEFAULT_DURATION_SEC = 300
 DEFAULT_OUTPUT_FOLDER = 'data/drone'
 DEFAULT_COLAB = False
 
@@ -116,7 +115,7 @@ def run(
             angle = (i / NUM_WP) * 2 * np.pi + np.pi / 2
             drone_target_pos[i, 0] = R * np.cos(angle) + INIT_XYZS[j, 0]  # X
             drone_target_pos[i, 1] = R * np.sin(angle) - R + INIT_XYZS[j, 1]  # Y
-            drone_target_pos[i, 2] = INIT_XYZS[j, 2] + 0.5 * np.sin(angle*2)  # Y  # Z (fixed per drone)
+            drone_target_pos[i, 2] = INIT_XYZS[j, 2] + angle * 0.05 * np.sin(angle*2)  # Y  # Z (fixed per drone)
             #drone_target_pos[i, 0] = 0
             #drone_target_pos[i, 1] = 0
             #drone_target_pos[i, 2] = 1
@@ -200,6 +199,7 @@ def run(
 
         for j in range(num_drones):
             #'''
+
             if i%(DEFAULT_CONTROL_FREQ_HZ/DEFAULT_PLANNER_FREQ_HZ) == 0:
                 #### Compute control for the current way point #############
                 target_rpy = np.zeros((num_drones, 3))
@@ -209,11 +209,11 @@ def run(
                                                                         cur_quat=obs[j][3:7],
                                                                         cur_vel=obs[j][10:13],
                                                                         target_pos=TARGET_POS[j][wp_counters[j], :],
-                                                                        # target_pos=INIT_XYZS[j, :] + TARGET_POS[wp_counters[j], :],
+                                                                        # target_pos=target_pos,
                                                                         target_rpy=INIT_RPYS[j, :]
                                                                         )
-                target_rpy += np.random.normal(0, 0.1, size=(3,))
-                target_thrust += np.random.normal(0, 10000, size=(1,))
+                target_rpy += np.random.normal(0, 0.05, size=(3,))
+                target_thrust += np.random.normal(0, 5000, size=(1,))
 
             action[j, :] = attitude_ctrl[j].computeRPM(control_timestep=env.CTRL_TIMESTEP,
                                                                     cur_quat=obs[j][3:7],

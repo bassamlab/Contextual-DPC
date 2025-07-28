@@ -57,7 +57,7 @@ class State:
     beta: float = 0.0
 
 
-class DeePCPredictor:
+class DPCPredictor:
     """
     Dynamic Single Track MPC Controller, uses the ST model from Common Road
 

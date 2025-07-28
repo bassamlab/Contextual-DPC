@@ -3,14 +3,14 @@ from collections import deque
 import numpy as np
 from matplotlib import pyplot as plt, cm
 
-from controllers.base.deepc import DPC, dpc_data
+from controllers.base.dpc import DPC, dpc_data
 from controllers.helpers import make_hankel_matrix, make_input_output_matrices, get_nparray_from_matrix
 from controllers.drone.drone_data_processing import normalize_drone_data, normalize_drone_outputs, \
     align_drone_output_matrix, align_drone_outputs, normalize_drone_inputs, denormalize_drone_outputs, \
     unalign_drone_outputs, denormalize_drone_inputs
 
 
-class DroneDDPC:
+class DroneDPC:
     def __init__(self,
                  waypoints,
                  data,

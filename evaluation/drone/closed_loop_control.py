@@ -5,23 +5,22 @@ from collections import deque
 
 import numpy as np
 from gym_pybullet_drones.envs.CtrlAviary import CtrlAviary
-# from gym_pybullet_drones.control.DSLPIDControl import DSLPIDControl
+from gym_pybullet_drones.control.DSLPIDControl import DSLPIDControl
 from gym_pybullet_drones.utils.Logger import Logger
 from gym_pybullet_drones.utils.enums import DroneModel, Physics
 from gym_pybullet_drones.utils.utils import sync, str2bool
 from pybullet import addUserDebugText, addUserDebugLine
 
 from controllers.data_processing import read_data
-from controllers.drone.DSLPIDControl import DSLPIDControl
 from controllers.drone.configs import drone_ddpc_config
 from controllers.drone.drone_attitude_controller import DroneAttitudeController
-from controllers.drone.drone_ddpc import DroneDDPC
+from controllers.drone.drone_dpc import DroneDPC
 from controllers.drone.drone_position_controller import DronePositionController
 
 DEFAULT_DRONES = DroneModel("cf2x")
 DEFAULT_NUM_DRONES = 1
 DEFAULT_PHYSICS = Physics("pyb")
-DEFAULT_GUI = True
+DEFAULT_GUI = False
 DEFAULT_RECORD_VISION = False
 DEFAULT_PLOT = True
 DEFAULT_USER_DEBUG_GUI = False
@@ -33,7 +32,7 @@ DEFAULT_DURATION_SEC = 10
 DEFAULT_OUTPUT_FOLDER = 'results/drone'
 DEFAULT_COLAB = False
 
-CONTROLLER = "pid"
+CONTROLLER = "dpc"
 
 
 def run(drone=DEFAULT_DRONES,
@@ -85,7 +84,7 @@ def run(drone=DEFAULT_DRONES,
     data = read_data(f'data/drone/inputs_outputs{max(numbers_filenames)}.csv')
 
     config = drone_ddpc_config()
-    planner = DroneDDPC(TARGET_POS[0], data, config)
+    planner = DroneDPC(TARGET_POS[0], data, config)
 
     initial_inputs = []
     initial_outputs = []
@@ -130,7 +129,7 @@ def run(drone=DEFAULT_DRONES,
     START = time.time()
     obs, reward, terminated, truncated, info = env.step(action)
 
-    reference = [[], [], []]
+    references = [[], [], []]
     measurements = [[], [], []]
     start_measurement = False
 
@@ -158,9 +157,9 @@ def run(drone=DEFAULT_DRONES,
                     )
                 else:
                     start_measurement = True
-                    reference[0].append(TARGET_POS[j][wp_counters[j], 0])
-                    reference[1].append(TARGET_POS[j][wp_counters[j], 1])
-                    reference[2].append(TARGET_POS[j][wp_counters[j], 2])
+                    references[0].append(TARGET_POS[j][wp_counters[j], 0])
+                    references[1].append(TARGET_POS[j][wp_counters[j], 1])
+                    references[2].append(TARGET_POS[j][wp_counters[j], 2])
                     match CONTROLLER:
                         case "dpc":
                             roll, pitch, yaw, thrust, pred_x, pred_y, pred_z = planner.plan(initial_inputs,
@@ -248,12 +247,17 @@ def run(drone=DEFAULT_DRONES,
     #### Close the environment #################################
     env.close()
 
-    print(len(reference))
-    print(len(measurements))
+    ref = np.array(references).T
+    meas = np.array(measurements).T
+    err = meas - ref
+    norm_e = np.linalg.norm(err, axis=1)
+    rmse = np.sqrt(np.mean(norm_e**2))
+    print(rmse)
+
 
     #### Save the simulation results ###########################
     # logger.save()
-    logger.save_as_csv("dpc")  # Optional CSV save
+    # logger.save_as_csv("dpc")  # Optional CSV save
 
     #### Plot the simulation results ###########################
     if plot:

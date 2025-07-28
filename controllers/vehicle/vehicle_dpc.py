@@ -36,7 +36,7 @@ import cvxpy
 import numpy as np
 
 # Internal
-from controllers.base.deepc import DPC
+from controllers.base.dpc import DPC
 from controllers.vehicle.configs import deepc_config_angle
 from controllers.helpers import normalize_heading_angle, normalize_positions, denormalize_trajectory, \
     normalize_trajectory, get_nparray_from_matrix, normalize_angle

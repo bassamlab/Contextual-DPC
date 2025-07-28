@@ -14,7 +14,7 @@ from pybullet import addUserDebugText, addUserDebugLine
 
 from controllers.data_processing import read_data
 from controllers.drone.configs import drone_ddpc_config
-from controllers.drone.drone_ddpc import DroneDDPC
+from controllers.drone.drone_dpc import DroneDPC
 from controllers.drone.DSLPIDControl import DSLPIDControl
 from controllers.drone.drone_position_controller import DronePositionController
 from controllers.drone.drone_attitude_controller import DroneAttitudeController
@@ -81,7 +81,7 @@ def run(drone=DEFAULT_DRONES,
     data = read_data(f'data/drone/inputs_outputs{max(numbers_filenames)}.csv')
 
     config = drone_ddpc_config()
-    planner = DroneDDPC(TARGET_POS[0], data, config)
+    planner = DroneDPC(TARGET_POS[0], data, config)
 
     initial_inputs = []
     initial_outputs = []

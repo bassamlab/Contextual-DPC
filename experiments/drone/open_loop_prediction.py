@@ -5,8 +5,8 @@ from math import floor
 import numpy as np
 from matplotlib import pyplot as plt
 
-from controllers.base.deepc import dpc_data
-from controllers.base. deepc_predictor import DeePCPredictor
+from controllers.base.dpc import dpc_data
+from controllers.base. dpc_predictor import DPCPredictor
 from controllers.data_processing import contextual_sampling, random_sampling
 from controllers.drone.configs import drone_ddpc_config
 from controllers.helpers import read_data, make_input_output_matrices
@@ -42,7 +42,7 @@ def main():
 
     data = dpc_data(training_input_matrix, training_output_matrix)
 
-    predictor = DeePCPredictor(data, config)
+    predictor = DPCPredictor(data, config)
 
     # shuffled_indices = np.random.permutation(test_output_matrix.shape[1])
     # shuffled_indices = np.arange(test_output_matrix.shape[1])
@@ -80,7 +80,7 @@ def main():
 
         #data.input_matrix, data.output_matrix = random_sampling(data.input_matrix, data.output_matrix, 100)
 
-        predictor = DeePCPredictor(data, config)
+        predictor = DPCPredictor(data, config)
 
         predicted_outputs, g = predictor.predict_outputs(normalized_initial_inputs, normalized_initial_outputs, normalized_future_inputs)
 

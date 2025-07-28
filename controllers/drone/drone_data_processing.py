@@ -12,7 +12,7 @@ def align_drone_output_matrix(output_matrix, init_horizon, num_outputs):
         trajectory[1::3] -= init_pos[1]
         trajectory[2::3] -= init_pos[2]-1
 
-    plot_drone_trajectories(output_matrix)
+    # plot_drone_trajectories(output_matrix)
     return output_matrix
 
 def align_drone_outputs(trajectory, y0):
