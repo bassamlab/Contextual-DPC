@@ -8,7 +8,7 @@ from copy import deepcopy
 from f1tenth_gym.envs import F110Env
 
 from controllers.base.dpc import dpc_data
-from controllers.vehicle.configs import deepc_config_angle
+from controllers.vehicle.configs import vehicle_dpc_config
 from controllers.vehicle.vehicle_dpc import VehicleDPC
 from controllers.vehicle.kinematic_mpc import KineamticMPCPlanner
 from controllers.data_processing import read_data, make_input_output_matrices
@@ -18,35 +18,10 @@ from utils.visualize import render_waypoints, render_local_plan, render_mpc_sol
 
 def main():
     # Configuration
-    # Optimal values of lambda_g for different trajectory counts:
-    # contextual
-    # 25 -> 1
-    # 30 -> 10
-    # 35 -> 10
-    # 40 -> 10
-    # 45 -> 10
-    # 50 -> 10
-    # 55 -> 100
-    # 60 -> 100
-    # 65 -> 100
-    # 70 -> 100
-    # 80 -> 100
-    # 90 -> 100
-    # 100 -> 10
-    # 200 -> 10
-    # 300 -> 10
-    # 400 -> 10
-    # 500 -> 10
-    # 600 -> 100
-    # 700 -> 100
-    # 800 -> 100
-    # 900 -> 100
-    # 1000 -> 100
-    # 1100 -> 100
-    # 1200 -> 100
-    # 1300 -> 1000
-    # 1400 -> 1000
-    # 1491 -> 1000
+    MEASUREMENT_NOISE = True
+    position_std = 0.05
+    velocity_std = 0.05
+    heading_std = 0.01
 
     # leverage
     # 50 ->
@@ -71,8 +46,8 @@ def main():
                 #'contextual', 'contextual', 'contextual', 'contextual', 'contextual',
     #            'leverage', 'leverage', 'leverage', 'leverage', 'leverage', 'leverage', 'leverage', 'mpc']
                 #'leverage', 'leverage', 'leverage', 'leverage', 'leverage' 'mpc']
-    NUMBERS_OF_TRAJECTORIES = [41, 100, 25, 100]
-    LAMBDA_G = [0.1, 0.1, 0.1, 0.1]
+    NUMBERS_OF_TRAJECTORIES = [100, 50, 400, 500]
+    LAMBDA_G = [1.1, 1.1, 1.1, 1.1]
     #SAMPLING = ['leverage', 'leverage', 'leverage']
     SAMPLING = ['contextual', 'contextual', 'leverage', 'leverage']
     #NUMBERS_OF_TRAJECTORIES = [0]
@@ -96,24 +71,27 @@ def main():
     for num_traj, lambda_g, sampling in zip(NUMBERS_OF_TRAJECTORIES, LAMBDA_G, SAMPLING):
         numbers_filenames = [int(''.join(filter(str.isdigit, f))) for f in os.listdir('data/vehicle')
                      if f.startswith('inputs_outputs') and f.endswith('.csv')]
-        data_matrix = read_data(f'data/vehicle/inputs_outputs{max(numbers_filenames)}.csv')
+        data = read_data(f'data/vehicle/inputs_outputs{max(numbers_filenames)}.csv')
+
+        plt.plot(data[:,2], data[:, 3])
+        plt.show()
 
         #config = deepc_config_speed()
-        config = deepc_config_angle()
+        config = vehicle_dpc_config()
 
         # filename = 'inputs_outputs31.csv'
         # data_matrix = dp.read_data('data/' + filename)
 
         #training_size = floor(0.5 * len(data_matrix))
         #training_size = len(data_matrix)
-        training_size = 500
+        #training_size = 500
 
-        training_input_matrix, training_output_matrix = make_input_output_matrices(data_matrix[:training_size, :],
-                                                                                   config.INITIALIZATION_HORIZON,
-                                                                                   config.PREDICTION_HORIZON)
-        print(training_input_matrix.shape)
+        #training_input_matrix, training_output_matrix = make_input_output_matrices(data_matrix[:training_size, :],
+        #                                                                           config.INITIALIZATION_HORIZON,
+        #                                                                           config.PREDICTION_HORIZON)
+        #print(training_input_matrix.shape)
 
-        data = dpc_data(training_input_matrix, training_output_matrix)
+        #data = dpc_data(training_input_matrix, training_output_matrix)
 
         # Track and environment setup
         track = SaoPaolo()
@@ -198,7 +176,14 @@ def main():
                 steerv, accl, mpc_ref_x, mpc_ref_y, mpc_ref_v, mpc_ref_yaw = planner.plan(obs["agent_0"])
                 computation_time.append(time.time() - start_time)
 
-            obs, timestep, terminated, truncated, _ = env.step(np.array([[steerv, accl]]))
+            true_obs, timestep, terminated, truncated, _ = env.step(np.array([[steerv, accl]]))
+            obs = deepcopy(true_obs)
+            if MEASUREMENT_NOISE:
+                obs["agent_0"]["pose_x"] += np.random.normal(0.0, position_std)
+                obs["agent_0"]["pose_y"] += np.random.normal(0.0, position_std)
+                obs["agent_0"]["linear_vel_x"] += np.random.normal(0.0, velocity_std)
+                obs["agent_0"]["pose_theta"] += np.random.normal(0.0, heading_std)
+
             trajectory.append((obs["agent_0"]["pose_x"], obs["agent_0"]["pose_y"]))
             done = terminated or truncated
             laptime += timestep
