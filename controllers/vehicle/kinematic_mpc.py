@@ -103,13 +103,13 @@ class KineamticMPCPlanner:
     """
 
     def __init__(
-            self,
-            track,
-            config=deepc_config(),
-            params=np.array(
-                [3.74, 0.15875, 0.17145, 0.074, 4.718, 5.4562, 0.04712, 1.0489]
-            ),
-            debug=False,
+        self,
+        track,
+        config=deepc_config(),
+        params=np.array(
+            [3.74, 0.15875, 0.17145, 0.074, 4.718, 5.4562, 0.04712, 1.0489]
+        ),
+        debug=False,
     ):
         self.waypoints = [
             track.raceline.xs,
@@ -175,11 +175,15 @@ class KineamticMPCPlanner:
 
         if states["linear_vel_x"] < 0.3:
             svel, accl = 0.0, self.config.MAX_ACCEL
-            mpc_ref_path_x = mpc_ref_path_y = mpc_ref_path_v = mpc_ref_path_yaw = mpc_pred_x = mpc_pred_y = None
+            mpc_ref_path_x = mpc_ref_path_y = mpc_ref_path_v = mpc_ref_path_yaw = (
+                mpc_pred_x
+            ) = mpc_pred_y = None
         else:
             if waypoints is not None:
                 if waypoints.shape[1] < 3 or len(waypoints.shape) != 2:
-                    raise ValueError("Waypoints needs to be a (Nxm), m >= 3, numpy array!")
+                    raise ValueError(
+                        "Waypoints needs to be a (Nxm), m >= 3, numpy array!"
+                    )
                 self.waypoints = waypoints
             else:
                 if self.waypoints is None:
@@ -209,7 +213,14 @@ class KineamticMPCPlanner:
                 mpc_oy,
             ) = self.MPC_Control_kinematic(vehicle_state, self.waypoints)
 
-        return svel, accl, mpc_ref_path_x, mpc_ref_path_y, mpc_ref_path_v, mpc_ref_path_yaw  #, mpc_pred_x, mpc_pred_y
+        return (
+            svel,
+            accl,
+            mpc_ref_path_x,
+            mpc_ref_path_y,
+            mpc_ref_path_v,
+            mpc_ref_path_yaw,
+        )  # , mpc_pred_x, mpc_pred_y
 
     def calc_ref_trajectory_kinematic(self, state, cx, cy, cyaw, sp):
         """
@@ -282,7 +293,7 @@ class KineamticMPCPlanner:
         state.x = state.x + state.v * math.cos(state.yaw) * self.config.DTK
         state.y = state.y + state.v * math.sin(state.yaw) * self.config.DTK
         state.yaw = (
-                state.yaw + (state.v / self.config.WB) * math.tan(delta) * self.config.DTK
+            state.yaw + (state.v / self.config.WB) * math.tan(delta) * self.config.DTK
         )
         state.v = state.v + a * self.config.DTK
 
@@ -440,11 +451,11 @@ class KineamticMPCPlanner:
             + self.Bk_ @ cvxpy.vec(self.uk)
             + (self.Ck_)
         ]
-        '''
+        """
         # Subspace Predictive Control
         constraints += [cvxpy.vec(self.xk[:, 1:]).reshape((-1, 1)) == self.SPC_predictor @ cvxpy.vstack((cvxpy.vec(self.initial_inputs_k).reshape((-1, 1)), cvxpy.vec(self.initial_outputs_k).reshape((-1, 1)), cvxpy.vec(self.uk).reshape((-1, 1))))]
-        '''
-        '''
+        """
+        """
         # Data-enabled Predictive Control
         constraints += [
             self.contextual_input_matrix_past @ self.g == cvxpy.vec(self.initial_inputs_k),
@@ -452,7 +463,7 @@ class KineamticMPCPlanner:
             self.contextual_input_matrix_future @ self.g == cvxpy.vec(self.uk),
             self.contextual_output_matrix_future @ self.g == cvxpy.vec(self.xk[:, 1:])
         ]
-        '''
+        """
 
         # Slack variable
         # constraints += [cvxpy.vec(self.sigma_y) >= 0]
@@ -507,11 +518,13 @@ class KineamticMPCPlanner:
 
         # Solve the optimization problem in CVXPY
         # Solver selections: cvxpy.OSQP; cvxpy.GUROBI
-        self.MPC_prob.solve(solver=cvxpy.OSQP, verbose=self.config.VERBOSE, warm_start=True)
+        self.MPC_prob.solve(
+            solver=cvxpy.OSQP, verbose=self.config.VERBOSE, warm_start=True
+        )
 
         if (
-                self.MPC_prob.status == cvxpy.OPTIMAL
-                or self.MPC_prob.status == cvxpy.OPTIMAL_INACCURATE
+            self.MPC_prob.status == cvxpy.OPTIMAL
+            or self.MPC_prob.status == cvxpy.OPTIMAL_INACCURATE
         ):
             # ox = self.get_nparray_from_matrix(self.xk.value[0, :])
             # oy = self.get_nparray_from_matrix(self.xk.value[1, :])
@@ -527,19 +540,22 @@ class KineamticMPCPlanner:
             oa = self.get_nparray_from_matrix(self.uk.value[0, :])
             odelta = self.get_nparray_from_matrix(self.uk.value[1, :])
             predicted_outputs = np.concatenate((ox_normalized, oy_normalized))
-            predicted_outputs = predicted_outputs.reshape(self.config.TK + 1, 2, order='F')
+            predicted_outputs = predicted_outputs.reshape(
+                self.config.TK + 1, 2, order="F"
+            )
 
             [ox, oy, ov, oyaw] = self.denormalize_trajectory(
-                [ox_normalized, oy_normalized, ov_normalized, oyaw_normalized], x0)
+                [ox_normalized, oy_normalized, ov_normalized, oyaw_normalized], x0
+            )
 
             if self.config.DEBUG:
                 # dp.plot_output_matrix(ooutput_matrix)
-                #self.plot_plan(np.array(initial_outputs_normalized), ref_traj_normalized[0:2, :], predicted_outputs, og,
+                # self.plot_plan(np.array(initial_outputs_normalized), ref_traj_normalized[0:2, :], predicted_outputs, og,
                 #               ooutput_matrix)
                 plt.show(block=False)
                 plt.pause(0.01)
                 plt.clf()
-                '''
+                """
                 # Calculate a dynamic scaling factor based on the plot range
                 arrow_scale_original = max(max(initial_outputs[0]) - min(initial_outputs[0]),
                                            max(initial_outputs[1]) - min(initial_outputs[1])) / 50
@@ -600,9 +616,7 @@ class KineamticMPCPlanner:
                 # Adjust layout and display the plots
                 plt.tight_layout()
                 plt.show()
-                '''
-
-
+                """
 
         else:
             print("Error: Cannot solve mpc..")
@@ -784,8 +798,8 @@ class KineamticMPCPlanner:
         data_matrix = []
 
         # Open the CSV file
-        with open(filename, 'r') as csvfile:
-            csvreader = csv.reader(csvfile, delimiter=' ')
+        with open(filename, "r") as csvfile:
+            csvreader = csv.reader(csvfile, delimiter=" ")
 
             # Read the first row to get the parameter value
             # sample_time = next(csvreader)[0]
@@ -798,7 +812,9 @@ class KineamticMPCPlanner:
 
         return data_matrix
 
-    def make_input_output_matrices(self, data_matrix, estimation_horizon, prediction_horizon):
+    def make_input_output_matrices(
+        self, data_matrix, estimation_horizon, prediction_horizon
+    ):
         # parameters
         number_of_inputs = 2
         number_of_outputs = 4
@@ -809,8 +825,12 @@ class KineamticMPCPlanner:
 
         subtrajectory_length = estimation_horizon + prediction_horizon
 
-        input_hankel_matrix = self.make_hankel_matrix(input_matrix, subtrajectory_length)
-        output_hankel_matrix = self.make_hankel_matrix(output_matrix, subtrajectory_length)
+        input_hankel_matrix = self.make_hankel_matrix(
+            input_matrix, subtrajectory_length
+        )
+        output_hankel_matrix = self.make_hankel_matrix(
+            output_matrix, subtrajectory_length
+        )
 
         return input_hankel_matrix, output_hankel_matrix
 
@@ -818,14 +838,22 @@ class KineamticMPCPlanner:
         # Define parameters
         trajectory_length = trajectory.shape[0]  # Length of long trajectory
         number_of_values_per_timestep = trajectory.shape[
-            1]  # number of values per timestep, e.g. number of inputs and outputs
+            1
+        ]  # number of values per timestep, e.g. number of inputs and outputs
         number_of_subtrajectories = trajectory_length - subtrajectory_length + 1
 
         # Create an empty matrix to hold subtrajectories
-        hankel_matrix = np.zeros((subtrajectory_length * number_of_values_per_timestep, number_of_subtrajectories))
+        hankel_matrix = np.zeros(
+            (
+                subtrajectory_length * number_of_values_per_timestep,
+                number_of_subtrajectories,
+            )
+        )
 
         for i in range(number_of_subtrajectories):
-            hankel_matrix[:, i] = trajectory[i:i + subtrajectory_length, :].flatten('C')
+            hankel_matrix[:, i] = trajectory[i : i + subtrajectory_length, :].flatten(
+                "C"
+            )
 
         return hankel_matrix
 
@@ -868,12 +896,22 @@ class KineamticMPCPlanner:
                 x_position = copy.copy(trajectory[j * 4])
                 y_position = copy.copy(trajectory[j * 4 + 1])
                 # rotate around origin by heading angle
-                trajectory[j * 4] = (x_position - reference_x_position) * np.cos(-reference_heading_angle) - (
-                        y_position - reference_y_position) * np.sin(-reference_heading_angle) + reference_x_position
-                trajectory[j * 4 + 1] = (y_position - reference_y_position) * np.cos(-reference_heading_angle) + (
-                        x_position - reference_x_position) * np.sin(-reference_heading_angle) + reference_y_position
+                trajectory[j * 4] = (
+                    (x_position - reference_x_position)
+                    * np.cos(-reference_heading_angle)
+                    - (y_position - reference_y_position)
+                    * np.sin(-reference_heading_angle)
+                    + reference_x_position
+                )
+                trajectory[j * 4 + 1] = (
+                    (y_position - reference_y_position)
+                    * np.cos(-reference_heading_angle)
+                    + (x_position - reference_x_position)
+                    * np.sin(-reference_heading_angle)
+                    + reference_y_position
+                )
                 # normalize heading angle
-                new_heading = (trajectory[j * 4 + 3] - reference_heading_angle)
+                new_heading = trajectory[j * 4 + 3] - reference_heading_angle
                 if new_heading > np.pi:
                     trajectory[j * 4 + 3] = -2 * np.pi + new_heading
                     # trajectory[j*4+3] = -(new_heading%np.pi)
@@ -896,10 +934,10 @@ class KineamticMPCPlanner:
         return output_matrix
 
     def leverage_score_sampling(
-            self,
-            input_matrix: NDArray[np.float64],
-            output_matrix: NDArray[np.float64],
-            num_columns_to_sample: int
+        self,
+        input_matrix: NDArray[np.float64],
+        output_matrix: NDArray[np.float64],
+        num_columns_to_sample: int,
     ) -> Tuple[NDArray[np.float64], NDArray[np.float64]]:
         """
         Perform leverage score sampling to select a subset of columns from input_matrix and output_matrix
@@ -915,22 +953,32 @@ class KineamticMPCPlanner:
         """
         # Check if both matrices have the same number of columns
         if input_matrix.shape[1] != output_matrix.shape[1]:
-            raise ValueError("Input and output matrices must have the same number of columns.")
+            raise ValueError(
+                "Input and output matrices must have the same number of columns."
+            )
 
         # Check if num_columns_to_sample is valid
         if num_columns_to_sample > output_matrix.shape[1]:
-            raise ValueError("num_columns_to_sample cannot be greater than the number of columns in the matrices.")
+            raise ValueError(
+                "num_columns_to_sample cannot be greater than the number of columns in the matrices."
+            )
 
         # Step 1: Compute leverage scores using SVD on the output_matrix
         U, s, Vt = np.linalg.svd(output_matrix, full_matrices=False)
-        leverage_scores = np.sum(Vt ** 2, axis=0)  # Sum of squared rows of Vt for leverage scores
+        leverage_scores = np.sum(
+            Vt**2, axis=0
+        )  # Sum of squared rows of Vt for leverage scores
 
         # Step 2: Normalize leverage scores to form a probability distribution
         probabilities = leverage_scores / np.sum(leverage_scores)
 
         # Step 3: Sample indices based on leverage scores
-        selected_indices = np.random.choice(output_matrix.shape[1], size=num_columns_to_sample, replace=False,
-                                            p=probabilities)
+        selected_indices = np.random.choice(
+            output_matrix.shape[1],
+            size=num_columns_to_sample,
+            replace=False,
+            p=probabilities,
+        )
 
         # Step 4: Select the same columns from both matrices based on sampled indices
         reduced_input_matrix = input_matrix[:, selected_indices]
@@ -939,10 +987,10 @@ class KineamticMPCPlanner:
         return reduced_input_matrix, reduced_output_matrix
 
     def deterministic_leverage_score_sampling(
-            self,
-            input_matrix: NDArray[np.float64],
-            output_matrix: NDArray[np.float64],
-            num_columns_to_sample: int
+        self,
+        input_matrix: NDArray[np.float64],
+        output_matrix: NDArray[np.float64],
+        num_columns_to_sample: int,
     ) -> Tuple[NDArray[np.float64], NDArray[np.float64]]:
         """
         Perform deterministic leverage score sampling by selecting the top columns based on leverage scores.
@@ -957,14 +1005,18 @@ class KineamticMPCPlanner:
         """
         # Check if both matrices have the same number of columns
         if input_matrix.shape[1] != output_matrix.shape[1]:
-            raise ValueError("Input and output matrices must have the same number of columns.")
+            raise ValueError(
+                "Input and output matrices must have the same number of columns."
+            )
 
         if num_columns_to_sample > output_matrix.shape[1]:
-            raise ValueError("num_columns_to_sample cannot be greater than the number of columns in the matrices.")
+            raise ValueError(
+                "num_columns_to_sample cannot be greater than the number of columns in the matrices."
+            )
 
         # Compute leverage scores using SVD on the output matrix
         U, s, Vt = np.linalg.svd(output_matrix, full_matrices=False)
-        leverage_scores = np.sum(Vt ** 2, axis=0)
+        leverage_scores = np.sum(Vt**2, axis=0)
 
         # Select the indices of the top columns by leverage score
         selected_indices = np.argsort(leverage_scores)[-num_columns_to_sample:]
@@ -976,10 +1028,10 @@ class KineamticMPCPlanner:
         return reduced_input_matrix, reduced_output_matrix
 
     def random_sampling(
-            self,
-            input_matrix: NDArray[np.float64],
-            output_matrix: NDArray[np.float64],
-            num_columns_to_sample: int
+        self,
+        input_matrix: NDArray[np.float64],
+        output_matrix: NDArray[np.float64],
+        num_columns_to_sample: int,
     ) -> Tuple[NDArray[np.float64], NDArray[np.float64]]:
         """
         Perform random sampling to select a subset of columns from input_matrix and output_matrix.
@@ -994,13 +1046,19 @@ class KineamticMPCPlanner:
         """
         # Check if both matrices have the same number of columns
         if input_matrix.shape[1] != output_matrix.shape[1]:
-            raise ValueError("Input and output matrices must have the same number of columns.")
+            raise ValueError(
+                "Input and output matrices must have the same number of columns."
+            )
 
         if num_columns_to_sample > output_matrix.shape[1]:
-            raise ValueError("num_columns_to_sample cannot be greater than the number of columns in the matrices.")
+            raise ValueError(
+                "num_columns_to_sample cannot be greater than the number of columns in the matrices."
+            )
 
         # Randomly select indices without leverage scores
-        selected_indices = np.random.choice(output_matrix.shape[1], size=num_columns_to_sample, replace=False)
+        selected_indices = np.random.choice(
+            output_matrix.shape[1], size=num_columns_to_sample, replace=False
+        )
 
         # Select the same columns from both matrices
         reduced_input_matrix = input_matrix[:, selected_indices]
@@ -1008,7 +1066,9 @@ class KineamticMPCPlanner:
 
         return reduced_input_matrix, reduced_output_matrix
 
-    def plot_plan(self, initial_outputs, reference_outputs, predicted_outputs, g, output_matrix):
+    def plot_plan(
+        self, initial_outputs, reference_outputs, predicted_outputs, g, output_matrix
+    ):
         # subplot(1, 3, 1)
 
         # for i in range(estimation_horizon):
@@ -1022,21 +1082,27 @@ class KineamticMPCPlanner:
         g_plot = g_plot / np.max(g_plot)
         # Plot each training trajectory individually with its corresponding alpha value
         for idx in range(output_matrix.shape[1]):  # Loop through each trajectory
-            #if g_plot[idx] > 0.0:
+            # if g_plot[idx] > 0.0:
             plt.plot(
                 output_matrix[0::4, idx],  # X-coordinates for trajectory
                 output_matrix[1::4, idx],  # Y-coordinates for trajectory
                 color="gray",
-                #alpha=g_plot[idx],  # Use the normalized g value as the alpha for this trajectory
+                # alpha=g_plot[idx],  # Use the normalized g value as the alpha for this trajectory
                 alpha=0.5,
                 linewidth=0.8,
-                label="Training Trajectory" if idx == 0 else None  # Add legend only once
+                label=(
+                    "Training Trajectory" if idx == 0 else None
+                ),  # Add legend only once
             )
 
         plt.plot(initial_outputs[0, :], initial_outputs[1, :], label="y_ini")
         plt.plot(reference_outputs[0, :], reference_outputs[1, :], label="y_ref")
-        plt.plot(predicted_outputs[:, 0], predicted_outputs[:, 1], label="y_predicted",
-                 linestyle="dashed")
+        plt.plot(
+            predicted_outputs[:, 0],
+            predicted_outputs[:, 1],
+            label="y_predicted",
+            linestyle="dashed",
+        )
 
         # plt.xlim(initial_outputs_augmented[-4]-1, initial_outputs_augmented[-4]+1)
         # plt.ylim(initial_outputs_augmented[-3]-1, initial_outputs_augmented[-3]+1)

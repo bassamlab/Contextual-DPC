@@ -18,11 +18,7 @@ class PID:
         self.integral += error * self.dt
         derivative = (error - self.prev_error) / self.dt
 
-        output = (
-            self.kp * error +
-            self.ki * self.integral +
-            self.kd * derivative
-        )
+        output = self.kp * error + self.ki * self.integral + self.kd * derivative
 
         # Clamp output
         min_out, max_out = self.output_limits

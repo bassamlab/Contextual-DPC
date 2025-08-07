@@ -17,10 +17,7 @@ class DronePositionController(BaseControl):
 
     ################################################################################
 
-    def __init__(self,
-                 drone_model: DroneModel,
-                 g: float = 9.8
-                 ):
+    def __init__(self, drone_model: DroneModel, g: float = 9.8):
         """Common control classes __init__ method.
 
         Parameters
@@ -33,32 +30,28 @@ class DronePositionController(BaseControl):
         """
         super().__init__(drone_model=drone_model, g=g)
         if self.DRONE_MODEL != DroneModel.CF2X and self.DRONE_MODEL != DroneModel.CF2P:
-            print("[ERROR] in DSLPIDControl.__init__(), DSLPIDControl requires DroneModel.CF2X or DroneModel.CF2P")
+            print(
+                "[ERROR] in DSLPIDControl.__init__(), DSLPIDControl requires DroneModel.CF2X or DroneModel.CF2P"
+            )
             exit()
-        self.P_COEFF_FOR = np.array([.4, .4, 1.25])
-        self.I_COEFF_FOR = np.array([.05, .05, .05])
-        self.D_COEFF_FOR = np.array([.2, .2, .5])
-        self.P_COEFF_TOR = np.array([70000., 70000., 60000.])
-        self.I_COEFF_TOR = np.array([.0, .0, 500.])
-        self.D_COEFF_TOR = np.array([20000., 20000., 12000.])
+        self.P_COEFF_FOR = np.array([0.4, 0.4, 1.25])
+        self.I_COEFF_FOR = np.array([0.05, 0.05, 0.05])
+        self.D_COEFF_FOR = np.array([0.2, 0.2, 0.5])
+        self.P_COEFF_TOR = np.array([70000.0, 70000.0, 60000.0])
+        self.I_COEFF_TOR = np.array([0.0, 0.0, 500.0])
+        self.D_COEFF_TOR = np.array([20000.0, 20000.0, 12000.0])
         self.PWM2RPM_SCALE = 0.2685
         self.PWM2RPM_CONST = 4070.3
         self.MIN_PWM = 20000
         self.MAX_PWM = 65535
         if self.DRONE_MODEL == DroneModel.CF2X:
-            self.MIXER_MATRIX = np.array([
-                [-.5, -.5, -1],
-                [-.5, .5, 1],
-                [.5, .5, -1],
-                [.5, -.5, 1]
-            ])
+            self.MIXER_MATRIX = np.array(
+                [[-0.5, -0.5, -1], [-0.5, 0.5, 1], [0.5, 0.5, -1], [0.5, -0.5, 1]]
+            )
         elif self.DRONE_MODEL == DroneModel.CF2P:
-            self.MIXER_MATRIX = np.array([
-                [0, -1, -1],
-                [+1, 0, 1],
-                [0, 1, -1],
-                [-1, 0, 1]
-            ])
+            self.MIXER_MATRIX = np.array(
+                [[0, -1, -1], [+1, 0, 1], [0, 1, -1], [-1, 0, 1]]
+            )
         self.reset()
 
     ################################################################################
@@ -80,15 +73,16 @@ class DronePositionController(BaseControl):
 
     ################################################################################
 
-    def computeRPYandThrust(self,
-                       control_timestep,
-                       cur_pos,
-                       cur_quat,
-                       cur_vel,
-                       target_pos,
-                       target_rpy=np.zeros(3),
-                       target_vel=np.zeros(3),
-                       ):
+    def computeRPYandThrust(
+        self,
+        control_timestep,
+        cur_pos,
+        cur_quat,
+        cur_vel,
+        target_pos,
+        target_rpy=np.zeros(3),
+        target_vel=np.zeros(3),
+    ):
         """Computes the PID control action (as RPMs) for a single drone.
 
         This methods sequentially calls `_dslPIDPositionControl()` and `_dslPIDAttitudeControl()`.
@@ -126,27 +120,29 @@ class DronePositionController(BaseControl):
 
         """
         self.control_counter += 1
-        thrust, computed_target_rpy, pos_e = self._dslPIDPositionControl(control_timestep,
-                                                                         cur_pos,
-                                                                         cur_quat,
-                                                                         cur_vel,
-                                                                         target_pos,
-                                                                         target_rpy,
-                                                                         target_vel
-                                                                         )
+        thrust, computed_target_rpy, pos_e = self._dslPIDPositionControl(
+            control_timestep,
+            cur_pos,
+            cur_quat,
+            cur_vel,
+            target_pos,
+            target_rpy,
+            target_vel,
+        )
         return computed_target_rpy, thrust
 
     ################################################################################
 
-    def _dslPIDPositionControl(self,
-                               control_timestep,
-                               cur_pos,
-                               cur_quat,
-                               cur_vel,
-                               target_pos,
-                               target_rpy,
-                               target_vel
-                               ):
+    def _dslPIDPositionControl(
+        self,
+        control_timestep,
+        cur_pos,
+        cur_quat,
+        cur_vel,
+        target_pos,
+        target_rpy,
+        target_vel,
+    ):
         """DSL's CF2.x PID position control.
 
         Parameters
@@ -180,31 +176,43 @@ class DronePositionController(BaseControl):
         pos_e = target_pos - cur_pos
         vel_e = target_vel - cur_vel
         self.integral_pos_e = self.integral_pos_e + pos_e * control_timestep
-        self.integral_pos_e = np.clip(self.integral_pos_e, -2., 2.)
-        self.integral_pos_e[2] = np.clip(self.integral_pos_e[2], -0.15, .15)
+        self.integral_pos_e = np.clip(self.integral_pos_e, -2.0, 2.0)
+        self.integral_pos_e[2] = np.clip(self.integral_pos_e[2], -0.15, 0.15)
         #### PID target thrust #####################################
-        target_thrust = np.multiply(self.P_COEFF_FOR, pos_e) \
-                        + np.multiply(self.I_COEFF_FOR, self.integral_pos_e) \
-                        + np.multiply(self.D_COEFF_FOR, vel_e) + np.array([0, 0, self.GRAVITY])
-        scalar_thrust = max(0., np.dot(target_thrust, cur_rotation[:, 2]))
-        thrust = (math.sqrt(scalar_thrust / (4 * self.KF)) - self.PWM2RPM_CONST) / self.PWM2RPM_SCALE
+        target_thrust = (
+            np.multiply(self.P_COEFF_FOR, pos_e)
+            + np.multiply(self.I_COEFF_FOR, self.integral_pos_e)
+            + np.multiply(self.D_COEFF_FOR, vel_e)
+            + np.array([0, 0, self.GRAVITY])
+        )
+        scalar_thrust = max(0.0, np.dot(target_thrust, cur_rotation[:, 2]))
+        thrust = (
+            math.sqrt(scalar_thrust / (4 * self.KF)) - self.PWM2RPM_CONST
+        ) / self.PWM2RPM_SCALE
         target_z_ax = target_thrust / np.linalg.norm(target_thrust)
         target_x_c = np.array([math.cos(target_rpy[2]), math.sin(target_rpy[2]), 0])
-        target_y_ax = np.cross(target_z_ax, target_x_c) / np.linalg.norm(np.cross(target_z_ax, target_x_c))
+        target_y_ax = np.cross(target_z_ax, target_x_c) / np.linalg.norm(
+            np.cross(target_z_ax, target_x_c)
+        )
         target_x_ax = np.cross(target_y_ax, target_z_ax)
-        target_rotation = (np.vstack([target_x_ax, target_y_ax, target_z_ax])).transpose()
+        target_rotation = (
+            np.vstack([target_x_ax, target_y_ax, target_z_ax])
+        ).transpose()
         #### Target rotation #######################################
-        target_euler = (Rotation.from_matrix(target_rotation)).as_euler('XYZ', degrees=False)
+        target_euler = (Rotation.from_matrix(target_rotation)).as_euler(
+            "XYZ", degrees=False
+        )
         if np.any(np.abs(target_euler) > math.pi):
-            print("\n[ERROR] ctrl it", self.control_counter,
-                  "in Control._dslPIDPositionControl(), values outside range [-pi,pi]")
+            print(
+                "\n[ERROR] ctrl it",
+                self.control_counter,
+                "in Control._dslPIDPositionControl(), values outside range [-pi,pi]",
+            )
         return thrust, target_euler, pos_e
 
     ################################################################################
 
-    def _one23DInterface(self,
-                         thrust
-                         ):
+    def _one23DInterface(self, thrust):
         """Utility function interfacing 1, 2, or 3D thrust input use cases.
 
         Parameters
@@ -219,8 +227,12 @@ class DronePositionController(BaseControl):
 
         """
         DIM = len(np.array(thrust))
-        pwm = np.clip((np.sqrt(np.array(thrust) / (self.KF * (4 / DIM))) - self.PWM2RPM_CONST) / self.PWM2RPM_SCALE,
-                      self.MIN_PWM, self.MAX_PWM)
+        pwm = np.clip(
+            (np.sqrt(np.array(thrust) / (self.KF * (4 / DIM))) - self.PWM2RPM_CONST)
+            / self.PWM2RPM_SCALE,
+            self.MIN_PWM,
+            self.MAX_PWM,
+        )
         if DIM in [1, 4]:
             return np.repeat(pwm, 4 / DIM)
         elif DIM == 2:

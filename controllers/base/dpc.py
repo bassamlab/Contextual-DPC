@@ -9,8 +9,8 @@
 # copies of the Software, and to permit persons to whom the Software is
 # furnished to do so, subject to the following conditions:
 
-# The above copyright notice and this permission notice shall be included in all
-# copies or substantial portions of the Software.
+# The above copyright notice and this permission notice shall be included
+# in all copies or substantial portions of the Software.
 
 # THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 # IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
@@ -36,15 +36,19 @@ import numpy as np
 from scipy.sparse import block_diag
 
 # Internal
-import controllers.data_processing as dp
-from controllers.data_processing import contextual_sampling
-from controllers.vehicle.configs import deepc_config_angle
-from controllers.helpers import random_sampling, deterministic_leverage_score_sampling
+from controllers.data_processing import (
+    contextual_sampling,
+    random_sampling,
+    deterministic_leverage_score_sampling,
+)
+from controllers.vehicle.configs import vehicle_dpc_config
+
 
 @dataclass
 class dpc_data:
     input_matrix: np.ndarray
     output_matrix: np.ndarray
+
 
 class DPC:
     """
@@ -62,11 +66,11 @@ class DPC:
     """
 
     def __init__(
-            self,
-            data,
-            config=deepc_config_angle(),
-            constraint_callback=None,
-            debug=False,
+        self,
+        data,
+        config=vehicle_dpc_config(),
+        constraint_callback=None,
+        debug=False,
     ):
         """
         Initializes an object with parameters, configuration, and data for managing
@@ -88,10 +92,18 @@ class DPC:
         self.number_of_trajectories = self.config.NUM_TRAJ
 
         # DeePC Divide trajectory matrices into past and future
-        self.full_input_matrix_past = self.data.input_matrix[:self.config.INITIALIZATION_HORIZON * self.config.NUM_INPUTS]
-        self.full_input_matrix_future = self.data.input_matrix[self.config.INITIALIZATION_HORIZON * self.config.NUM_INPUTS:]
-        self.full_output_matrix_past = self.data.output_matrix[:self.config.INITIALIZATION_HORIZON * self.config.NUM_OUTPUTS]
-        self.full_output_matrix_future = self.data.output_matrix[self.config.INITIALIZATION_HORIZON * self.config.NUM_OUTPUTS:]
+        self.full_input_matrix_past = self.data.input_matrix[
+            : self.config.INITIALIZATION_HORIZON * self.config.NUM_INPUTS
+        ]
+        self.full_input_matrix_future = self.data.input_matrix[
+            self.config.INITIALIZATION_HORIZON * self.config.NUM_INPUTS :
+        ]
+        self.full_output_matrix_past = self.data.output_matrix[
+            : self.config.INITIALIZATION_HORIZON * self.config.NUM_OUTPUTS
+        ]
+        self.full_output_matrix_future = self.data.output_matrix[
+            self.config.INITIALIZATION_HORIZON * self.config.NUM_OUTPUTS :
+        ]
 
         self.debug = debug
 
@@ -128,7 +140,7 @@ class DPC:
 
         """
 
-        #self.SPC_predictor = self.output_matrix_future @ np.linalg.pinv(
+        # self.SPC_predictor = self.output_matrix_future @ np.linalg.pinv(
         #    np.concat((self.input_matrix_past, self.output_matrix_past, self.input_matrix_future)))
 
         # Initialize and create vectors for the optimization problem
@@ -140,52 +152,113 @@ class DPC:
             (self.config.NUM_OUTPUTS, self.config.PREDICTION_HORIZON)
         )  # Output Vector
 
-        self.trajectory_weights = cvxpy.Variable(self.number_of_trajectories, )  # DeePC g
+        self.trajectory_weights = cvxpy.Variable(
+            self.number_of_trajectories,
+        )  # DeePC g
 
-        self.output_slack_past = cvxpy.Variable((self.config.NUM_OUTPUTS, self.config.INITIALIZATION_HORIZON))  # DeePC slack variable
-        self.input_slack_past = cvxpy.Variable((self.config.NUM_INPUTS, self.config.INITIALIZATION_HORIZON))  # DeePC slack variable
+        self.output_slack_past = cvxpy.Variable(
+            (self.config.NUM_OUTPUTS, self.config.INITIALIZATION_HORIZON)
+        )  # DeePC slack variable
+        self.input_slack_past = cvxpy.Variable(
+            (self.config.NUM_INPUTS, self.config.INITIALIZATION_HORIZON)
+        )  # DeePC slack variable
         self.output_slack_future = cvxpy.Variable(
-            (self.config.NUM_OUTPUTS, self.config.PREDICTION_HORIZON))  # DeePC slack variable
+            (self.config.NUM_OUTPUTS, self.config.PREDICTION_HORIZON)
+        )  # DeePC slack variable
         self.input_slack_future = cvxpy.Variable(
-            (self.config.NUM_INPUTS, self.config.PREDICTION_HORIZON))  # DeePC slack variable
+            (self.config.NUM_INPUTS, self.config.PREDICTION_HORIZON)
+        )  # DeePC slack variable
 
         objective = 0.0  # Objective value of the optimization problem, set to zero
         constraints = []  # Create constraints array
 
         # DeePC Initialize contextual matrices
-        self.input_matrix_past = cvxpy.Parameter((self.config.INITIALIZATION_HORIZON * self.config.NUM_INPUTS, self.config.NUM_TRAJ))
-        self.input_matrix_past.value = np.zeros((self.config.INITIALIZATION_HORIZON * self.config.NUM_INPUTS, self.config.NUM_TRAJ))
+        self.input_matrix_past = cvxpy.Parameter(
+            (
+                self.config.INITIALIZATION_HORIZON * self.config.NUM_INPUTS,
+                self.config.NUM_TRAJ,
+            )
+        )
+        self.input_matrix_past.value = np.zeros(
+            (
+                self.config.INITIALIZATION_HORIZON * self.config.NUM_INPUTS,
+                self.config.NUM_TRAJ,
+            )
+        )
 
-        self.input_matrix_future = cvxpy.Parameter((self.config.PREDICTION_HORIZON * self.config.NUM_INPUTS, self.config.NUM_TRAJ))
-        self.input_matrix_future.value = np.zeros((self.config.PREDICTION_HORIZON * self.config.NUM_INPUTS, self.config.NUM_TRAJ))
+        self.input_matrix_future = cvxpy.Parameter(
+            (
+                self.config.PREDICTION_HORIZON * self.config.NUM_INPUTS,
+                self.config.NUM_TRAJ,
+            )
+        )
+        self.input_matrix_future.value = np.zeros(
+            (
+                self.config.PREDICTION_HORIZON * self.config.NUM_INPUTS,
+                self.config.NUM_TRAJ,
+            )
+        )
 
         self.output_matrix_past = cvxpy.Parameter(
-            (self.config.INITIALIZATION_HORIZON * self.config.NUM_OUTPUTS, self.config.NUM_TRAJ))
-        self.output_matrix_past.value = np.zeros((self.config.INITIALIZATION_HORIZON * self.config.NUM_OUTPUTS, self.config.NUM_TRAJ))
+            (
+                self.config.INITIALIZATION_HORIZON * self.config.NUM_OUTPUTS,
+                self.config.NUM_TRAJ,
+            )
+        )
+        self.output_matrix_past.value = np.zeros(
+            (
+                self.config.INITIALIZATION_HORIZON * self.config.NUM_OUTPUTS,
+                self.config.NUM_TRAJ,
+            )
+        )
 
-        self.output_matrix_future = cvxpy.Parameter((self.config.PREDICTION_HORIZON * self.config.NUM_OUTPUTS, self.config.NUM_TRAJ))
-        self.output_matrix_future.value = np.zeros((self.config.PREDICTION_HORIZON * self.config.NUM_OUTPUTS, self.config.NUM_TRAJ))
+        self.output_matrix_future = cvxpy.Parameter(
+            (
+                self.config.PREDICTION_HORIZON * self.config.NUM_OUTPUTS,
+                self.config.NUM_TRAJ,
+            )
+        )
+        self.output_matrix_future.value = np.zeros(
+            (
+                self.config.PREDICTION_HORIZON * self.config.NUM_OUTPUTS,
+                self.config.NUM_TRAJ,
+            )
+        )
 
         # DeePC Initialize initial inputs
-        self.initial_inputs = cvxpy.Parameter((self.config.NUM_INPUTS, self.config.INITIALIZATION_HORIZON))
-        self.initial_inputs.value = np.zeros((self.config.NUM_INPUTS, self.config.INITIALIZATION_HORIZON))
+        self.initial_inputs = cvxpy.Parameter(
+            (self.config.NUM_INPUTS, self.config.INITIALIZATION_HORIZON)
+        )
+        self.initial_inputs.value = np.zeros(
+            (self.config.NUM_INPUTS, self.config.INITIALIZATION_HORIZON)
+        )
 
         # DeePC Initialize initial outputs
-        self.initial_outputs = cvxpy.Parameter((self.config.NUM_OUTPUTS, self.config.INITIALIZATION_HORIZON))
-        self.initial_outputs.value = np.zeros((self.config.NUM_OUTPUTS, self.config.INITIALIZATION_HORIZON))
+        self.initial_outputs = cvxpy.Parameter(
+            (self.config.NUM_OUTPUTS, self.config.INITIALIZATION_HORIZON)
+        )
+        self.initial_outputs.value = np.zeros(
+            (self.config.NUM_OUTPUTS, self.config.INITIALIZATION_HORIZON)
+        )
 
         # Initialize reference trajectory parameter
-        self.reference_trajectory = cvxpy.Parameter((self.config.NUM_OUTPUTS, self.config.PREDICTION_HORIZON))
-        self.reference_trajectory.value = np.zeros((self.config.NUM_OUTPUTS, self.config.PREDICTION_HORIZON))
+        self.reference_trajectory = cvxpy.Parameter(
+            (self.config.NUM_OUTPUTS, self.config.PREDICTION_HORIZON)
+        )
+        self.reference_trajectory.value = np.zeros(
+            (self.config.NUM_OUTPUTS, self.config.PREDICTION_HORIZON)
+        )
 
         # Initializes block diagonal form of R = [R, R, ..., R] (NU*T, NU*T)
         R_block = block_diag(tuple([self.config.R_K] * self.config.PREDICTION_HORIZON))
 
         # Initializes block diagonal form of Rd = [Rd, ..., Rd] (NU*(T-1), NU*(T-1))
-        Rd_block = block_diag(tuple([self.config.R_DK] * (self.config.PREDICTION_HORIZON - 1)))
+        Rd_block = block_diag(
+            tuple([self.config.R_DK] * (self.config.PREDICTION_HORIZON - 1))
+        )
 
         # Initializes block diagonal form of Q = [Q, Q, ..., Qf] (NX*T, NX*T)
-        Q_block = [self.config.Q_K] * (self.config.PREDICTION_HORIZON-1)
+        Q_block = [self.config.Q_K] * (self.config.PREDICTION_HORIZON - 1)
         Q_block.append(self.config.Q_FK)
         Q_block = block_diag(tuple(Q_block))
 
@@ -203,51 +276,104 @@ class DPC:
         objective += cvxpy.quad_form(cvxpy.vec(self.future_inputs), R_block)
 
         # Objective 2: Deviation of the vehicle from the reference trajectory weighted by Q, including final Timestep T weighted by Qf
-        objective += cvxpy.quad_form(cvxpy.vec(self.future_ouputs) - cvxpy.vec(self.reference_trajectory), Q_block)
+        objective += cvxpy.quad_form(
+            cvxpy.vec(self.future_ouputs) - cvxpy.vec(self.reference_trajectory),
+            Q_block,
+        )
 
         # Objective 3: Difference from one control input to the next control input weighted by Rd
-        objective += cvxpy.quad_form(cvxpy.vec(cvxpy.diff(self.future_inputs, axis=1)), Rd_block)
+        objective += cvxpy.quad_form(
+            cvxpy.vec(cvxpy.diff(self.future_inputs, axis=1)), Rd_block
+        )
 
         # Objective 4: Regularize g
-        objective += trajecetory_weight_penalty * cvxpy.quad_form(self.trajectory_weights,
-                                                np.diag(np.ones(self.number_of_trajectories))) * self.config.NUM_TRAJ
+        objective += (
+            trajecetory_weight_penalty
+            * cvxpy.quad_form(
+                self.trajectory_weights, np.diag(np.ones(self.number_of_trajectories))
+            )
+            * self.config.NUM_TRAJ
+        )
 
         # Objective 5: Penalize slack
-        objective += output_slack_penalty * cvxpy.quad_form(cvxpy.vec(self.output_slack_past),
-                                                      np.diag(np.ones(self.config.NUM_OUTPUTS * self.config.INITIALIZATION_HORIZON)))
-        objective += input_slack_penalty * cvxpy.quad_form(cvxpy.vec(self.input_slack_past),
-                                                      np.diag(np.ones(self.config.NUM_INPUTS * self.config.INITIALIZATION_HORIZON)))
-
+        objective += output_slack_penalty * cvxpy.quad_form(
+            cvxpy.vec(self.output_slack_past),
+            np.diag(
+                np.ones(self.config.NUM_OUTPUTS * self.config.INITIALIZATION_HORIZON)
+            ),
+        )
+        objective += input_slack_penalty * cvxpy.quad_form(
+            cvxpy.vec(self.input_slack_past),
+            np.diag(
+                np.ones(self.config.NUM_INPUTS * self.config.INITIALIZATION_HORIZON)
+            ),
+        )
 
         # Constraint 1: DeePC trajectory matrices
         constraints += [
-            self.input_matrix_past @ self.trajectory_weights == cvxpy.vec(self.initial_inputs) + cvxpy.vec(self.input_slack_past),
-            self.output_matrix_past @ self.trajectory_weights == cvxpy.vec(self.initial_outputs) + cvxpy.vec(self.output_slack_past),
-            self.input_matrix_future @ self.trajectory_weights == cvxpy.vec(self.future_inputs),
-            self.output_matrix_future @ self.trajectory_weights == cvxpy.vec(self.future_ouputs)
+            self.input_matrix_past @ self.trajectory_weights
+            == cvxpy.vec(self.initial_inputs),  # + cvxpy.vec(self.input_slack_past),
+            self.output_matrix_past @ self.trajectory_weights
+            == cvxpy.vec(self.initial_outputs) + cvxpy.vec(self.output_slack_past),
+            self.input_matrix_future @ self.trajectory_weights
+            == cvxpy.vec(self.future_inputs),
+            self.output_matrix_future @ self.trajectory_weights
+            == cvxpy.vec(self.future_ouputs),
         ]
 
         constraints += [
-            cvxpy.sum(self.trajectory_weights) == 1
-        #    self.trajectory_weights >= 0
+            cvxpy.sum(self.trajectory_weights)
+            == 1
+            #    self.trajectory_weights >= 0
         ]
 
         # callback to define application specific constraints
-        constraints += self.constraint_callback(self.future_inputs, self.future_ouputs)
+        constraints += self.constraint_callback(
+            self.initial_inputs,
+            self.initial_outputs,
+            self.future_inputs,
+            self.future_ouputs,
+        )
 
         # Sample trajectories or dont
         if self.config.SAMPLING == None:
-            self.input_matrix_past.value = self.full_input_matrix_past[:, :self.config.NUM_TRAJ]
-            self.input_matrix_future.value = self.full_input_matrix_future[:, :self.config.NUM_TRAJ]
-            self.output_matrix_past.value = self.full_output_matrix_past[:, :self.config.NUM_TRAJ]
-            self.output_matrix_future.value = self.full_output_matrix_future[:, :self.config.NUM_TRAJ]
-        elif self.config.SAMPLING == 'random':
-            self.input_matrix_past.value, self.output_matrix_past.value, self.input_matrix_future.value, self.output_matrix_future.value = random_sampling(
-                self.full_input_matrix_past, self.full_output_matrix_past, self.full_input_matrix_future, self.full_output_matrix_future, self.config.NUM_TRAJ
+            self.input_matrix_past.value = self.full_input_matrix_past[
+                :, : self.config.NUM_TRAJ
+            ]
+            self.input_matrix_future.value = self.full_input_matrix_future[
+                :, : self.config.NUM_TRAJ
+            ]
+            self.output_matrix_past.value = self.full_output_matrix_past[
+                :, : self.config.NUM_TRAJ
+            ]
+            self.output_matrix_future.value = self.full_output_matrix_future[
+                :, : self.config.NUM_TRAJ
+            ]
+        elif self.config.SAMPLING == "random":
+            (
+                self.input_matrix_past.value,
+                self.output_matrix_past.value,
+                self.input_matrix_future.value,
+                self.output_matrix_future.value,
+            ) = random_sampling(
+                self.full_input_matrix_past,
+                self.full_output_matrix_past,
+                self.full_input_matrix_future,
+                self.full_output_matrix_future,
+                self.config.NUM_TRAJ,
             )
-        elif self.config.SAMPLING == 'leverage':
-            self.input_matrix_past.value, self.output_matrix_past.value, self.input_matrix_future.value, self.output_matrix_future.value = deterministic_leverage_score_sampling(
-                self.full_input_matrix_past, self.full_output_matrix_past, self.full_input_matrix_future, self.full_output_matrix_future, self.config.NUM_TRAJ
+        elif self.config.SAMPLING == "leverage":
+            (
+                self.input_matrix_past.value,
+                self.output_matrix_past.value,
+                self.input_matrix_future.value,
+                self.output_matrix_future.value,
+            ) = deterministic_leverage_score_sampling(
+                self.full_input_matrix_past,
+                self.full_output_matrix_past,
+                self.full_input_matrix_future,
+                self.full_output_matrix_future,
+                self.config.NUM_TRAJ,
             )
         # Create the optimization problem in CVXPY and setup the woR_Kspace
         self.dpc_problem = cvxpy.Problem(cvxpy.Minimize(objective), constraints)
@@ -284,7 +410,7 @@ class DPC:
 
         # Apply contextual sampling or use initially sampled trajectories
         if self.config.SAMPLING == "contextual":
-            '''
+            """
             distances = dp.compute_state_space_distance(np.concatenate((np.matrix.flatten(self.initial_inputs.value,
                                                                                           order='F'),
                                                                         np.matrix.flatten(self.initial_outputs.value,
@@ -296,28 +422,44 @@ class DPC:
             # select the trajectories most "similar" to the test trajectory
             selected_indices = np.argsort(distances)[:self.config.NUM_TRAJ]  # Indices of the N closest trajectories
             selected_indices = np.sort(selected_indices)
-            '''
-            #selected_indices = contextual_sampling(np.vstack((self.full_output_matrix_past, self.full_output_matrix_future)),
+            """
+            # selected_indices = contextual_sampling(np.vstack((self.full_output_matrix_past, self.full_output_matrix_future)),
             #                                       np.concatenate((np.matrix.flatten(self.initial_outputs.value,
             #                                                                              order='F'),
             #                                                       np.matrix.flatten(self.reference_trajectory.value,
-            #                                                                              order='F'))), self.config.NUM_TRAJ)
+            #                                                                             order='F'))), self.config.NUM_TRAJ, self.config.Q_K, self.config.DEBUG)
             selected_indices = contextual_sampling(
                 self.full_output_matrix_past,
-                np.matrix.flatten(self.initial_outputs.value, order='F'), self.config.NUM_TRAJ)
+                self.full_output_matrix_future,
+                np.matrix.flatten(self.initial_outputs.value, order="F"),
+                np.matrix.flatten(self.reference_trajectory.value, order="F"),
+                self.config.NUM_TRAJ,
+                self.config.Q_K,
+                self.config.DEBUG,
+            )
 
-            self.input_matrix_past.value = self.full_input_matrix_past[:, selected_indices]
-            self.input_matrix_future.value = self.full_input_matrix_future[:, selected_indices]
-            self.output_matrix_past.value = self.full_output_matrix_past[:, selected_indices]
-            self.output_matrix_future.value = self.full_output_matrix_future[:, selected_indices]
+            self.input_matrix_past.value = self.full_input_matrix_past[
+                :, selected_indices
+            ]
+            self.input_matrix_future.value = self.full_input_matrix_future[
+                :, selected_indices
+            ]
+            self.output_matrix_past.value = self.full_output_matrix_past[
+                :, selected_indices
+            ]
+            self.output_matrix_future.value = self.full_output_matrix_future[
+                :, selected_indices
+            ]
 
         # Solve the optimization problem in CVXPY
         # Solver selections: cvxpy.OSQP; cvxpy.GUROBI
-        self.dpc_problem.solve(solver=cvxpy.OSQP, verbose=self.config.VERBOSE, warm_start=True)
+        self.dpc_problem.solve(
+            solver=cvxpy.OSQP, verbose=self.config.VERBOSE, warm_start=True
+        )
 
         if (
-                self.dpc_problem.status == cvxpy.OPTIMAL
-                or self.dpc_problem.status == cvxpy.OPTIMAL_INACCURATE
+            self.dpc_problem.status == cvxpy.OPTIMAL
+            or self.dpc_problem.status == cvxpy.OPTIMAL_INACCURATE
         ):
 
             future_ouputs = self.future_ouputs.value
@@ -336,9 +478,17 @@ class DPC:
             future_inputs, future_ouputs = None, None
             # TODO add debug plot
 
-        return future_inputs, future_ouputs, trajectory_weights, output_matrix_past, output_matrix_future
+        return (
+            future_inputs,
+            future_ouputs,
+            trajectory_weights,
+            output_matrix_past,
+            output_matrix_future,
+        )
 
-    def default_constraint_callback(self, future_inputs, future_ouputs):
+    def default_constraint_callback(
+        self, past_inputs, past_outputs, future_inputs, future_ouputs
+    ):
         """
         Default constraints if no system-specific constraints function is passed.
         This can be as strict or relaxed as needed.
@@ -346,4 +496,3 @@ class DPC:
         constraints = []
 
         return constraints
-

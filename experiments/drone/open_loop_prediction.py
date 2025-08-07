@@ -7,11 +7,10 @@ from matplotlib import pyplot as plt
 
 from controllers.base.dpc import dpc_data
 from controllers.base. dpc_predictor import DPCPredictor
-from controllers.data_processing import contextual_sampling, random_sampling
-from controllers.drone.configs import drone_ddpc_config
-from controllers.helpers import read_data, make_input_output_matrices
-from controllers.drone.drone_data_processing import normalize_drone_data, normalize_drone_inputs, \
-    normalize_drone_outputs, denormalize_drone_outputs, align_drone_output_matrix, align_drone_outputs, \
+from controllers.data_processing import contextual_sampling, random_sampling, make_input_output_matrices, read_data, \
+    normalize_data, normalize_inputs, normalize_outputs, denormalize_outputs
+from controllers.drone.configs import drone_dpc_config
+from controllers.drone.drone_data_processing import align_drone_output_matrix, align_drone_outputs, \
     unalign_drone_outputs
 
 
@@ -21,7 +20,7 @@ def main():
     # data_matrix = read_data(f'data/drone/inputs_outputs{max(numbers_filenames)}.csv')
     data_matrix = read_data(f'data/drone/inputs_outputs12.csv')
 
-    config = drone_ddpc_config()
+    config = drone_dpc_config()
 
     training_size = floor(0.6 * len(data_matrix))
     # training_size = len(data_matrix)
@@ -34,7 +33,7 @@ def main():
     if config.ALIGNMENT:
         training_output_matrix = align_drone_output_matrix(training_output_matrix, config.INITIALIZATION_HORIZON, config.NUM_OUTPUTS)
     if config.NORMALIZATION:
-        training_input_matrix, training_output_matrix, input_mean, input_std, output_mean, output_std = normalize_drone_data(training_input_matrix, training_output_matrix, config.INITIALIZATION_HORIZON, config.NUM_INPUTS, config.NUM_OUTPUTS)
+        training_input_matrix, training_output_matrix, input_mean, input_std, output_mean, output_std = normalize_data(training_input_matrix, training_output_matrix, config.INITIALIZATION_HORIZON, config.NUM_INPUTS, config.NUM_OUTPUTS)
 
     test_input_matrix, test_output_matrix = make_input_output_matrices(data_matrix[training_size:, :],
                                                                                config.INITIALIZATION_HORIZON,
@@ -64,10 +63,10 @@ def main():
             x0 = initial_outputs[-3:]
             normalized_initial_outputs = align_drone_outputs(normalized_initial_outputs, x0)
         if config.NORMALIZATION:
-            normalized_initial_inputs = normalize_drone_inputs(normalized_initial_inputs, input_mean, input_std)
-            normalized_initial_outputs = normalize_drone_outputs(normalized_initial_outputs, output_mean, output_std)
+            normalized_initial_inputs = normalize_inputs(normalized_initial_inputs, input_mean, input_std)
+            normalized_initial_outputs = normalize_outputs(normalized_initial_outputs, output_mean, output_std)
 
-            normalized_future_inputs = normalize_drone_inputs(normalized_future_inputs, input_mean, input_std)
+            normalized_future_inputs = normalize_inputs(normalized_future_inputs, input_mean, input_std)
 
 
         if config.SAMPLING == "contextual":
@@ -85,7 +84,7 @@ def main():
         predicted_outputs, g = predictor.predict_outputs(normalized_initial_inputs, normalized_initial_outputs, normalized_future_inputs)
 
         if config.NORMALIZATION:
-            predicted_outputs = denormalize_drone_outputs(predicted_outputs, output_mean, output_std)
+            predicted_outputs = denormalize_outputs(predicted_outputs, output_mean, output_std)
         if config.ALIGNMENT:
             predicted_outputs = unalign_drone_outputs(predicted_outputs, x0)
 

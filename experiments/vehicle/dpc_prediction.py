@@ -7,9 +7,10 @@ from matplotlib import pyplot as plt
 
 from controllers.base.dpc import dpc_data
 from controllers.base. dpc_predictor import DPCPredictor
-from controllers.vehicle.configs import deepc_config_angle
-from controllers.helpers import read_data, make_input_output_matrices, normalize_positions, normalize_heading_angle, \
-    normalize_trajectory, denormalize_trajectory
+from controllers.vehicle.configs import vehicle_dpc_config
+from controllers.vehicle.vehicle_data_processing import align_vehicle_data, normalize_heading_angle, \
+    unalign_vehicle_outputs, align_vehicle_outputs
+from controllers.data_processing import make_input_output_matrices, read_data
 
 
 def main():
@@ -17,7 +18,7 @@ def main():
                      if f.startswith('inputs_outputs') and f.endswith('.csv')]
     data_matrix = read_data(f'data/vehicle/inputs_outputs{max(numbers_filenames)}.csv')
 
-    config = deepc_config_angle()
+    config = vehicle_dpc_config()
 
     training_size = floor(0.5 * len(data_matrix))
     # training_size = len(data_matrix)
@@ -29,7 +30,7 @@ def main():
                                                                                config.INITIALIZATION_HORIZON,
                                                                                config.PREDICTION_HORIZON)
     # DeePC Normalize initial positions to always be [0, 0]
-    training_output_matrix = normalize_positions(training_output_matrix)
+    training_output_matrix = align_vehicle_data(training_output_matrix)
     # DeePC Normalize initial yaw to always be 0
     training_output_matrix = normalize_heading_angle(training_output_matrix)
     test_input_matrix, test_output_matrix = make_input_output_matrices(data_matrix[training_size:, :],
@@ -51,10 +52,10 @@ def main():
 
         x0 = normalized_initial_outputs[:,-1]
 
-        normalized_initial_outputs = normalize_trajectory(normalized_initial_outputs, x0)
+        normalized_initial_outputs = align_vehicle_outputs(normalized_initial_outputs, x0)
 
         predicted_outputs, g = predictor.predict_outputs(initial_inputs, normalized_initial_outputs, future_inputs)
-        predicted_outputs = denormalize_trajectory(predicted_outputs, x0)
+        predicted_outputs = unalign_vehicle_outputs(predicted_outputs, x0)
 
         plot_trajectories(initial_outputs, measured_outputs, predicted_outputs, config.PREDICTION_HORIZON, label_suffix=f" (Iteration {i})")
 
