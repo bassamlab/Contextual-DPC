@@ -2,25 +2,26 @@ import argparse
 import os
 import time
 from collections import deque
+from copy import deepcopy
 
 import numpy as np
+import pybullet as p
 from gym_pybullet_drones.envs.CtrlAviary import CtrlAviary
 from gym_pybullet_drones.control.DSLPIDControl import DSLPIDControl
 from gym_pybullet_drones.utils.Logger import Logger
 from gym_pybullet_drones.utils.enums import DroneModel, Physics
 from gym_pybullet_drones.utils.utils import sync, str2bool
-from pybullet import addUserDebugText, addUserDebugLine
 
 from controllers.data_processing import read_data
-from controllers.drone.configs import drone_ddpc_config
+from controllers.drone.configs import drone_dpc_config
 from controllers.drone.drone_attitude_controller import DroneAttitudeController
 from controllers.drone.drone_dpc import DroneDPC
 from controllers.drone.drone_position_controller import DronePositionController
 
 DEFAULT_DRONES = DroneModel("cf2x")
 DEFAULT_NUM_DRONES = 1
-DEFAULT_PHYSICS = Physics("pyb")
-DEFAULT_GUI = False
+DEFAULT_PHYSICS = Physics("pyb_gnd_drag_dw")
+DEFAULT_GUI = True
 DEFAULT_RECORD_VISION = False
 DEFAULT_PLOT = True
 DEFAULT_USER_DEBUG_GUI = False
@@ -33,6 +34,17 @@ DEFAULT_OUTPUT_FOLDER = 'results/drone'
 DEFAULT_COLAB = False
 
 CONTROLLER = "dpc"
+
+NOISE = False
+WIND = True
+
+position_noise = 0.0005
+orientation_noise = 0.002
+velocity_noise = 0.005
+
+wind_std = 0.01
+
+rng = np.random.default_rng(8314)
 
 
 def run(drone=DEFAULT_DRONES,
@@ -83,11 +95,13 @@ def run(drone=DEFAULT_DRONES,
                          if f.startswith('inputs_outputs') and f.endswith('.csv')]
     data = read_data(f'data/drone/inputs_outputs{max(numbers_filenames)}.csv')
 
-    config = drone_ddpc_config()
+    config = drone_dpc_config()
     planner = DroneDPC(TARGET_POS[0], data, config)
 
     initial_inputs = []
     initial_outputs = []
+    initial_incremental_inputs = []
+    initial_extended_outputs = []
     for i in range(config.NUM_INPUTS):
         initial_inputs.append(deque(maxlen=config.INITIALIZATION_HORIZON))
     for i in range(config.NUM_OUTPUTS):
@@ -117,6 +131,10 @@ def run(drone=DEFAULT_DRONES,
                     output_folder=output_folder,
                     colab=colab
                     )
+
+    drone_ids = getattr(env, 'DRONE_IDS', None) or getattr(env, '_drone_ids', None)
+    if drone_ids is None:
+        raise AttributeError("Drone ID list not found—inspect env.__dict__")
 
     #### Initialize the controllers ############################
     if drone in [DroneModel.CF2X, DroneModel.CF2P]:
@@ -167,7 +185,7 @@ def run(drone=DEFAULT_DRONES,
                             target_rpy[j] = [roll[0], pitch[0], yaw[0]]
                             target_thrust[j] = thrust[0]
                             for t in range(len(pred_x) - 1):
-                                addUserDebugLine(
+                                p.addUserDebugLine(
                                     lineFromXYZ=[pred_x[t], pred_y[t], pred_z[t]],
                                     lineToXYZ=[pred_x[t + 1], pred_y[t + 1], pred_z[t + 1]],
                                     lineColorRGB=[0, 0, 1],  # blue
@@ -200,25 +218,68 @@ def run(drone=DEFAULT_DRONES,
             '''
 
         #### Step the simulation ###################################
-        obs, reward, terminated, truncated, info = env.step(action)
+        true_obs, reward, terminated, truncated, info = env.step(action)
+
+        obs = deepcopy(true_obs)
+
+        if NOISE:
+            for j in range(num_drones):
+                obs[j][0:3] += rng.normal(0, position_noise, 3)
+                current_euler = p.getEulerFromQuaternion(true_obs[j][3:7])
+                noisy_euler = current_euler + rng.normal(0, orientation_noise, 3)
+                obs[j][3:7] = p.getQuaternionFromEuler(noisy_euler)
+                obs[j][10:13] += rng.normal(0, velocity_noise, 3)
+
+        if WIND:
+            for j in range(num_drones):
+                drone_uid = drone_ids[j]  # pick your drone index
+                Fx = rng.normal(0, wind_std)
+                Fy = rng.normal(0, wind_std)
+                p.applyExternalForce(
+                    objectUniqueId=drone_uid,
+                    linkIndex=-1,
+                    forceObj=[Fx, Fy, 0.0],
+                    posObj=[0, 0, 0],
+                    flags=p.LINK_FRAME,
+                    physicsClientId=PYB_CLIENT
+                )
 
         if i % (DEFAULT_CONTROL_FREQ_HZ / DEFAULT_PLANNER_FREQ_HZ) == 0:
-            initial_inputs[0].append(target_rpy[j][0])
-            initial_inputs[1].append(target_rpy[j][1])
-            initial_inputs[2].append(target_rpy[j][2])
-            initial_inputs[3].append(target_thrust[j])
-            initial_outputs[0].append(obs[j][0])
-            initial_outputs[1].append(obs[j][1])
-            initial_outputs[2].append(obs[j][2])
+            if config.CONTROL_AFFINE:
+                initial_outputs[0].append(obs[j][0])
+                initial_outputs[1].append(obs[j][1])
+                initial_outputs[2].append(obs[j][2])
+                # add absolute inputs as extended outputs
+                initial_outputs[3].append(target_rpy[j][0])
+                initial_outputs[4].append(target_rpy[j][1])
+                initial_outputs[5].append(target_rpy[j][2])
+                initial_outputs[6].append(target_thrust[j])
+                if len(initial_outputs[0]) >= 2:
+                    initial_inputs[0].append(initial_outputs[3][-1] - initial_outputs[3][-2])
+                    initial_inputs[1].append(initial_outputs[4][-1] - initial_outputs[4][-2])
+                    initial_inputs[2].append(initial_outputs[5][-1] - initial_outputs[5][-2])
+                    initial_inputs[3].append(initial_outputs[6][-1] - initial_outputs[6][-2])
+            else:
+                initial_inputs[0].append(target_rpy[j][0])
+                initial_inputs[1].append(target_rpy[j][1])
+                initial_inputs[2].append(target_rpy[j][2])
+                initial_inputs[3].append(target_thrust[j])
+                initial_outputs[0].append(obs[j][0])
+                initial_outputs[1].append(obs[j][1])
+                initial_outputs[2].append(obs[j][2])
+
+            # initial_outputs[3].append(p.getEulerFromQuaternion(obs[j][3:7])[0])
+            # initial_outputs[4].append(p.getEulerFromQuaternion(obs[j][3:7])[1])
+            # initial_outputs[5].append(p.getEulerFromQuaternion(obs[j][3:7])[2])
             if start_measurement:
-                measurements[0].append(obs[j][0])
-                measurements[1].append(obs[j][1])
-                measurements[2].append(obs[j][2])
+                measurements[0].append(true_obs[j][0])
+                measurements[1].append(true_obs[j][1])
+                measurements[2].append(true_obs[j][2])
 
             #### Go to the next way point and loop #####################
             for j in range(num_drones):
                 wp_counters[j] = wp_counters[j] + 1 if wp_counters[j] < (NUM_WP - 1) else 0
-                addUserDebugText(
+                p.addUserDebugText(
                     text="X",
                     textPosition=TARGET_POS[j][wp_counters[j], :],
                     textColorRGB=[1, 0, 0],
@@ -228,17 +289,18 @@ def run(drone=DEFAULT_DRONES,
                 )
 
         #### Log the simulation ####################################
-        for j in range(num_drones):
-            logger.log(drone=j,
-                       timestamp=i / env.CTRL_FREQ,
-                       state=obs[j],
-                       control=np.hstack(
-                           [TARGET_POS[j][wp_counters[j], 0:2], INIT_XYZS[j, 2], INIT_RPYS[j, :], np.zeros(6)])
-                       # control=np.hstack([INIT_XYZS[j, :]+TARGET_POS[wp_counters[j], :], INIT_RPYS[j, :], np.zeros(6)])
-                       )
+        if i%DEFAULT_SIMULATION_FREQ_HZ == 0:
+            for j in range(num_drones):
+                logger.log(drone=j,
+                           timestamp=i / env.CTRL_FREQ,
+                           state=obs[j],
+                           control=np.hstack(
+                               [TARGET_POS[j][wp_counters[j], 0:2], INIT_XYZS[j, 2], INIT_RPYS[j, :], np.zeros(6)])
+                           # control=np.hstack([INIT_XYZS[j, :]+TARGET_POS[wp_counters[j], :], INIT_RPYS[j, :], np.zeros(6)])
+                           )
 
-        #### Printout ##############################################
-        env.render()
+            #### Printout ##############################################
+            env.render()
 
         #### Sync the simulation ###################################
         if gui:

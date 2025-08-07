@@ -18,6 +18,7 @@ in the X-Y plane, around point (0, -.3).
 import os
 import time
 import argparse
+from copy import deepcopy
 from datetime import datetime
 import pdb
 import math
@@ -38,7 +39,7 @@ from controllers.drone.drone_attitude_controller import DroneAttitudeController
 
 DEFAULT_DRONES = DroneModel("cf2x")
 DEFAULT_NUM_DRONES = 1
-DEFAULT_PHYSICS = Physics("pyb")
+DEFAULT_PHYSICS = Physics("pyb_gnd_drag_dw")
 DEFAULT_GUI = False
 DEFAULT_RECORD_VISION = False
 DEFAULT_PLOT = True
@@ -50,6 +51,15 @@ DEFAULT_PLANNER_FREQ_HZ = 25
 DEFAULT_DURATION_SEC = 300
 DEFAULT_OUTPUT_FOLDER = 'data/drone'
 DEFAULT_COLAB = False
+
+NOISE = False
+WIND = True
+
+position_noise = 0.0005
+orientation_noise = 0.002
+velocity_noise = 0.005
+
+wind_std = 0.01
 
 def run(
         drone=DEFAULT_DRONES,
@@ -94,18 +104,11 @@ def run(
     H_STEP = .05
     R = 0.3
     INIT_XYZS = np.array([[R*np.cos((i/6)*2*np.pi+np.pi/2), R*np.sin((i/6)*2*np.pi+np.pi/2)-R, H+i*H_STEP] for i in range(num_drones)])
-    INIT_RPYS = np.array([[0, 0,  i * (np.pi/2)/num_drones] for i in range(num_drones)])
+    INIT_RPYS = np.array([[0, 0,  0] for i in range(num_drones)])
 
     #### Initialize a circular trajectory ######################
     PERIOD = 10
     NUM_WP = control_freq_hz*PERIOD
-
-    # Create a list of per-drone waypoint trajectories
-    # ---- ADD PRBS NOISE ----
-    def generate_prbs(length, switch_interval=25, amplitude=0.1):
-        prbs = np.repeat(np.random.choice([-1, 1], size=(length // switch_interval + 1)), switch_interval)
-        prbs = prbs[:length]  # Trim to length
-        return prbs * amplitude
 
     TARGET_POS = []
 
@@ -115,7 +118,7 @@ def run(
             angle = (i / NUM_WP) * 2 * np.pi + np.pi / 2
             drone_target_pos[i, 0] = R * np.cos(angle) + INIT_XYZS[j, 0]  # X
             drone_target_pos[i, 1] = R * np.sin(angle) - R + INIT_XYZS[j, 1]  # Y
-            drone_target_pos[i, 2] = INIT_XYZS[j, 2] + angle * 0.05 * np.sin(angle*2)  # Y  # Z (fixed per drone)
+            drone_target_pos[i, 2] = INIT_XYZS[j, 2] + angle * 0.05 * np.sin(angle*2+(4*np.pi*i/NUM_WP))  # Y  # Z (fixed per drone)
             #drone_target_pos[i, 0] = 0
             #drone_target_pos[i, 1] = 0
             #drone_target_pos[i, 2] = 1
@@ -177,6 +180,10 @@ def run(
                     colab=colab
                     )
 
+    drone_ids = getattr(env, 'DRONE_IDS', None) or getattr(env, '_drone_ids', None)
+    if drone_ids is None:
+        raise AttributeError("Drone ID list not found—inspect env.__dict__")
+
     #### Initialize the controllers ############################
     if drone in [DroneModel.CF2X, DroneModel.CF2P]:
         ctrl = [DSLPIDControl(drone_model=drone) for i in range(num_drones)]
@@ -204,16 +211,19 @@ def run(
                 #### Compute control for the current way point #############
                 target_rpy = np.zeros((num_drones, 3))
                 target_thrust = np.zeros((num_drones,))
+                target_pos = np.empty(3)
+                target_pos[:2] = np.random.uniform(-0.1, 0.1, size=2)
+                target_pos[2] = np.random.uniform(0.5, 0.7)
                 target_rpy[j], target_thrust[j] = position_ctrl[j].computeRPYandThrust(control_timestep=env.CTRL_TIMESTEP,
                                                                         cur_pos=obs[j][0:3],
                                                                         cur_quat=obs[j][3:7],
                                                                         cur_vel=obs[j][10:13],
                                                                         target_pos=TARGET_POS[j][wp_counters[j], :],
-                                                                        # target_pos=target_pos,
+                                                                        #target_pos=target_pos,
                                                                         target_rpy=INIT_RPYS[j, :]
                                                                         )
                 target_rpy += np.random.normal(0, 0.05, size=(3,))
-                target_thrust += np.random.normal(0, 5000, size=(1,))
+                target_thrust += np.random.normal(0, 10000, size=(1,))
 
             action[j, :] = attitude_ctrl[j].computeRPM(control_timestep=env.CTRL_TIMESTEP,
                                                                     cur_quat=obs[j][3:7],
@@ -229,11 +239,36 @@ def run(
             '''
 
         #### Step the simulation ###################################
-        obs, reward, terminated, truncated, info = env.step(action)
+        true_obs, reward, terminated, truncated, info = env.step(action)
+
+        obs = deepcopy(true_obs)
+
+        if NOISE:
+            for j in range(num_drones):
+                obs[j][0:3] += np.random.normal(0, position_noise, 3)
+                current_euler = p.getEulerFromQuaternion(true_obs[j][3:7])
+                noisy_euler = current_euler + np.random.normal(0, orientation_noise, 3)
+                obs[j][3:7] = p.getQuaternionFromEuler(noisy_euler)
+                obs[j][10:13] += np.random.normal(0, velocity_noise, 3)
+        if WIND:
+            for j in range(num_drones):
+                drone_uid = drone_ids[j]  # pick your drone index
+                Fx = np.random.normal(0, wind_std)
+                Fy = np.random.normal(0, wind_std)
+                p.applyExternalForce(
+                    objectUniqueId=drone_uid,
+                    linkIndex=-1,
+                    forceObj=[Fx, Fy, 0.0],
+                    posObj=[0, 0, 0],
+                    flags=p.LINK_FRAME,
+                    physicsClientId=PYB_CLIENT
+                )
+
 
         if i % (DEFAULT_CONTROL_FREQ_HZ / DEFAULT_PLANNER_FREQ_HZ) == 0:
             inputs.append(list(target_rpy[0]) + [target_thrust[0]])
             outputs.append(obs[0][0:3])
+            # outputs.append(np.concatenate((obs[0][0:3], p.getEulerFromQuaternion(obs[0][3:7]))))
 
         #### Go to the next way point and loop #####################
         for j in range(num_drones):
