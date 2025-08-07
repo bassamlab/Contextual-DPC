@@ -34,14 +34,31 @@ from dataclasses import dataclass
 # Third-party
 import cvxpy
 import numpy as np
+from copy import deepcopy
 
 # Internal
-from controllers.base.dpc import DPC
-from controllers.vehicle.configs import deepc_config_angle
-from controllers.helpers import normalize_heading_angle, normalize_positions, denormalize_trajectory, \
-    normalize_trajectory, get_nparray_from_matrix, normalize_angle
+from controllers.base.dpc import DPC, dpc_data
+from controllers.vehicle.configs import vehicle_dpc_config
+from controllers.vehicle.vehicle_data_processing import (
+    align_vehicle_data,
+    unalign_vehicle_outputs,
+    align_vehicle_outputs,
+    wrap_heading_angle,
+)
+from controllers.data_processing import (
+    get_nparray_from_matrix,
+    normalize_data,
+    normalize_inputs,
+    normalize_outputs,
+    denormalize_inputs,
+    denormalize_outputs,
+    make_control_affine_input_output_matrices,
+    make_input_output_matrices,
+    normalize_affine_data,
+)
+from controllers.vehicle.vehicle_plots import plot_output_matrix
 from utils.utils import nearest_point
-
+from utils.visualize import plot_plan
 
 
 @dataclass
@@ -65,6 +82,7 @@ class State:
         yawrate (float): Angular velocity of the state.
         beta (float): Additional angular component, representing slip angle.
     """
+
     x: float = 0.0
     y: float = 0.0
     delta: float = 0.0
@@ -108,11 +126,11 @@ class VehicleDPC:
     """
 
     def __init__(
-            self,
-            track,
-            data,
-            config=deepc_config_angle(),
-            debug=False,
+        self,
+        track,
+        data,
+        config=vehicle_dpc_config(),
+        debug=False,
     ):
         """
         Initializes an object with parameters, configuration, and data for managing
@@ -136,8 +154,8 @@ class VehicleDPC:
         """
         self.config = config
 
-        self.deepc_acceleration = [.0] * self.config.PREDICTION_HORIZON
-        self.deepc_steering_angle = [.0] * self.config.PREDICTION_HORIZON
+        self.deepc_acceleration = [0.0] * self.config.PREDICTION_HORIZON
+        self.deepc_steering_angle = [0.0] * self.config.PREDICTION_HORIZON
 
         self.waypoints = [
             track.raceline.xs,
@@ -147,18 +165,129 @@ class VehicleDPC:
         ]
         self.data = data
         # DeePC Normalize initial positions to always be [0, 0]
-        self.data.output_matrix = normalize_positions(self.data.output_matrix)
+        if config.CONTROL_AFFINE:
+            self.full_input_matrix, self.full_output_matrix = (
+                make_control_affine_input_output_matrices(
+                    data,
+                    self.config.INITIALIZATION_HORIZON,
+                    self.config.PREDICTION_HORIZON,
+                    self.config.NUM_INPUTS,
+                )
+            )
+            self.config.NUM_OUTPUTS = self.config.NUM_OUTPUTS + self.config.NUM_INPUTS
+            self.config.Q_K = np.diag(
+                np.concatenate((np.diag(self.config.Q_K), np.diag(self.config.R_K)))
+            )
+            self.config.Q_FK = np.diag(
+                np.concatenate((np.diag(self.config.Q_FK), np.diag(self.config.R_K)))
+            )
+            self.config.R_K = self.config.R_DK
+            self.config.R_DK = np.zeros_like(self.config.R_DK)
+        else:
+            self.full_input_matrix, self.full_output_matrix = (
+                make_input_output_matrices(
+                    data,
+                    self.config.INITIALIZATION_HORIZON,
+                    self.config.PREDICTION_HORIZON,
+                    self.config.NUM_INPUTS,
+                )
+            )
+
+        plot_output_matrix(self.full_output_matrix, self.config.NUM_OUTPUTS)
+
+        if config.ALIGNMENT:
+            self.full_output_matrix = align_vehicle_data(
+                self.full_output_matrix,
+                self.config.INITIALIZATION_HORIZON,
+                self.config.NUM_OUTPUTS,
+            )
+
+        plot_output_matrix(self.full_output_matrix, self.config.NUM_OUTPUTS)
+
+        if config.NORMALIZATION:
+            if config.CONTROL_AFFINE:
+                (
+                    self.full_input_matrix,
+                    self.full_output_matrix,
+                    self.input_mean,
+                    self.input_std,
+                    self.output_mean,
+                    self.output_std,
+                ) = normalize_affine_data(
+                    self.full_input_matrix,
+                    self.full_output_matrix,
+                    config.INITIALIZATION_HORIZON,
+                    config.NUM_INPUTS,
+                    config.NUM_OUTPUTS,
+                )
+                self.config.MAX_SPEED = (
+                    self.config.MAX_SPEED - self.output_mean[2]
+                ) / self.output_std[2]
+                self.config.MIN_SPEED = (
+                    self.config.MIN_SPEED - self.output_mean[2]
+                ) / self.output_std[2]
+                self.config.MAX_ACCEL = (
+                    self.config.MAX_ACCEL - self.input_mean[0]
+                ) / self.input_std[0]
+                self.config.MAX_STEER = (
+                    self.config.MAX_STEER - self.input_mean[1]
+                ) / self.input_std[1]
+                self.config.MAX_DSTEER = (
+                    self.config.MAX_DSTEER - self.input_mean[1]
+                ) / self.input_std[1]
+            else:
+                (
+                    self.full_input_matrix,
+                    self.full_output_matrix,
+                    self.input_mean,
+                    self.input_std,
+                    self.output_mean,
+                    self.output_std,
+                ) = normalize_data(
+                    self.full_input_matrix,
+                    self.full_output_matrix,
+                    config.INITIALIZATION_HORIZON,
+                    config.NUM_INPUTS,
+                    config.NUM_OUTPUTS,
+                )
+                self.config.MAX_SPEED = (
+                    self.config.MAX_SPEED - self.output_mean[2]
+                ) / self.output_std[2]
+                self.config.MIN_SPEED = (
+                    self.config.MIN_SPEED - self.output_mean[2]
+                ) / self.output_std[2]
+                self.config.MAX_ACCEL = (
+                    self.config.MAX_ACCEL - self.input_mean[0]
+                ) / self.input_std[0]
+                self.config.MAX_STEER = (
+                    self.config.MAX_STEER - self.input_mean[1]
+                ) / self.input_std[1]
+                self.config.MAX_DSTEER = (
+                    self.config.MAX_DSTEER - self.input_mean[1]
+                ) / self.input_std[1]
+
+        data_matrix = dpc_data(self.full_input_matrix, self.full_output_matrix)
+
         # DeePC Normalize initial yaw to always be 0
-        self.data.output_matrix = normalize_heading_angle(self.data.output_matrix)
-        self.initial_inputs = [deque(maxlen=self.config.INITIALIZATION_HORIZON), deque(maxlen=self.config.INITIALIZATION_HORIZON)]
-        self.initial_outputs = [deque(maxlen=self.config.INITIALIZATION_HORIZON), deque(maxlen=self.config.INITIALIZATION_HORIZON),
-                                deque(maxlen=self.config.INITIALIZATION_HORIZON), deque(maxlen=self.config.INITIALIZATION_HORIZON)]
-        self.last_acceleration = .0
+        # self.data.output_matrix = normalize_heading_angle(self.data.output_matrix, self.config.INITIALIZATION_HORIZON, self.config.NUM_OUTPUTS)
+
+        self.initial_inputs = []
+        self.initial_outputs = []
+        for i in range(config.NUM_INPUTS):
+            self.initial_inputs.append(deque(maxlen=config.INITIALIZATION_HORIZON))
+        for i in range(config.NUM_OUTPUTS):
+            self.initial_outputs.append(deque(maxlen=config.INITIALIZATION_HORIZON))
+        self.last_acceleration = 0.0
         self.ref_path = None
         self.predicted_x = None
         self.predicted_y = None
         self.debug = debug
-        self.dpc = DPC(debug=False, data=data, config=config, constraint_callback=self.vehicle_constraints)
+        self.dpc = DPC(
+            debug=False,
+            data=data_matrix,
+            config=config,
+            constraint_callback=self.vehicle_constraints,
+        )
 
         self.drawn_waypoints = []
 
@@ -201,23 +330,42 @@ class VehicleDPC:
                 is called.
         """
         # Normalize yaw angle to always be in the range [-pi, pi]
-        states["pose_theta"] = normalize_angle(states["pose_theta"])
+        states["pose_theta"] = wrap_heading_angle(states["pose_theta"])
 
         # Updating u_ini and y_ini arrays
-        self.initial_inputs[0].append(self.last_acceleration)
-        self.initial_inputs[1].append(states["delta"])
+        if self.config.CONTROL_AFFINE:
+            self.initial_outputs[0].append(states["pose_x"])
+            self.initial_outputs[1].append(states["pose_y"])
+            self.initial_outputs[2].append(states["linear_vel_x"])
+            self.initial_outputs[3].append(states["pose_theta"])
+            self.initial_outputs[4].append(self.last_acceleration)
+            self.initial_outputs[5].append(states["delta"])
+            if len(self.initial_outputs[0]) >= 2:
+                self.initial_inputs[0].append(
+                    self.initial_outputs[4][-1] - self.initial_outputs[4][-2]
+                )
+                self.initial_inputs[1].append(
+                    self.initial_outputs[5][-1] - self.initial_outputs[5][-2]
+                )
+        else:
+            self.initial_inputs[0].append(self.last_acceleration)
+            self.initial_inputs[1].append(states["delta"])
 
-        self.initial_outputs[0].append(states["pose_x"])
-        self.initial_outputs[1].append(states["pose_y"])
-        self.initial_outputs[2].append(states["linear_vel_x"])
-        self.initial_outputs[3].append(states["pose_theta"])
+            self.initial_outputs[0].append(states["pose_x"])
+            self.initial_outputs[1].append(states["pose_y"])
+            self.initial_outputs[2].append(states["linear_vel_x"])
+            self.initial_outputs[3].append(states["pose_theta"])
 
         # Wait until we have u_ini and y_ini arrays of length INITIALIZATION_HORIZON, and we have an appropriate speed
         if (
-                states["linear_vel_x"] < self.config.MIN_SPEED or
-                len(self.initial_inputs[0]) < self.config.INITIALIZATION_HORIZON
+            states["linear_vel_x"] < self.config.MIN_SPEED
+            or len(self.initial_inputs[0]) < self.config.INITIALIZATION_HORIZON
         ):
-            self.last_acceleration = self.config.MAX_ACCEL if states["linear_vel_x"] < self.config.MIN_SPEED else .0
+            self.last_acceleration = (
+                self.config.MAX_ACCEL
+                if states["linear_vel_x"] < self.config.MIN_SPEED
+                else 0.0
+            )
             return 0.0, self.last_acceleration, None, None, None, None
 
         # Check for the correct waypoint initialization
@@ -242,35 +390,99 @@ class VehicleDPC:
             beta=states["beta"],
         )
 
+        initial_inputs = deepcopy(self.initial_inputs)
+        initial_outputs = deepcopy(self.initial_outputs)
         # Calculate the next reference trajectory for the next T steps: [x, y, v, yaw]
-        self.ref_path = self.calc_ref_trajectory_kinematic(
+        reference_trajectory = self.calc_ref_trajectory_kinematic(
             vehicle_state, self.waypoints
         )
+        self.ref_path = reference_trajectory.copy()
 
         # Create state vector based on current vehicle state: x-position, y-position, velocity, heading
-        current_output = [vehicle_state.x, vehicle_state.y, vehicle_state.v, vehicle_state.yaw]
+        current_output = [
+            vehicle_state.x,
+            vehicle_state.y,
+            vehicle_state.v,
+            vehicle_state.yaw,
+        ].copy()
 
-        initial_outputs_normalized = normalize_trajectory(self.initial_outputs, current_output)
-
-        reference_trajectory_normalized = normalize_trajectory(self.ref_path, current_output)
+        if self.config.ALIGNMENT:
+            initial_outputs = align_vehicle_outputs(initial_outputs, current_output)
+            reference_trajectory = align_vehicle_outputs(
+                reference_trajectory, current_output
+            )
+        if self.config.NORMALIZATION:
+            initial_inputs = normalize_inputs(
+                initial_inputs, self.input_mean, self.input_std, self.config.NUM_INPUTS
+            )
+            initial_outputs = normalize_outputs(
+                initial_outputs,
+                self.output_mean,
+                self.output_std,
+                self.config.NUM_OUTPUTS,
+            )
+            reference_trajectory = normalize_outputs(
+                reference_trajectory,
+                self.output_mean,
+                self.output_std,
+                self.config.NUM_OUTPUTS,
+            )
 
         # Run DeePC
-        inputs, outputs, _, _, _ = self.dpc.solve_dpc_problem(
-            reference_trajectory_normalized[:,1:], self.initial_inputs, initial_outputs_normalized
+        (
+            inputs,
+            outputs,
+            trajectory_weights,
+            output_matrix_past,
+            output_matrix_future,
+        ) = self.dpc.solve_dpc_problem(
+            reference_trajectory[:, 1:], initial_inputs, initial_outputs
         )
 
+        if self.config.DEBUG:
+            plot_plan(
+                initial_outputs,
+                reference_trajectory,
+                outputs,
+                trajectory_weights,
+                output_matrix_future,
+            )
+
+        if self.config.NORMALIZATION:
+            inputs = denormalize_inputs(
+                inputs, self.input_mean, self.input_std, self.config.NUM_INPUTS
+            )
+            outputs = denormalize_outputs(
+                outputs, self.output_mean, self.output_std, self.config.NUM_OUTPUTS
+            )
+
         # Get vehicle states
-        self.predicted_x = get_nparray_from_matrix(outputs[0, :])
-        self.predicted_y = get_nparray_from_matrix(outputs[1, :])
-        deepc_vel = get_nparray_from_matrix(outputs[2, :])
-        predicted_yaw = get_nparray_from_matrix(outputs[3, :])
+        if self.config.CONTROL_AFFINE:
+            self.predicted_x = get_nparray_from_matrix(outputs[0, :])
+            self.predicted_y = get_nparray_from_matrix(outputs[1, :])
+            deepc_vel = get_nparray_from_matrix(outputs[2, :])
+            predicted_yaw = get_nparray_from_matrix(outputs[3, :])
 
-        # Get control inputs
-        self.deepc_acceleration = get_nparray_from_matrix(inputs[0, :])
-        self.deepc_steering_angle = get_nparray_from_matrix(inputs[1, :])
+            # Get control inputs
+            self.deepc_acceleration = get_nparray_from_matrix(outputs[4, :])
+            self.deepc_steering_angle = get_nparray_from_matrix(outputs[5, :])
+        else:
+            self.predicted_x = get_nparray_from_matrix(outputs[0, :])
+            self.predicted_y = get_nparray_from_matrix(outputs[1, :])
+            deepc_vel = get_nparray_from_matrix(outputs[2, :])
+            predicted_yaw = get_nparray_from_matrix(outputs[3, :])
 
-        [self.predicted_x, self.predicted_y, deepc_vel, predicted_yaw] = denormalize_trajectory(
-            [self.predicted_x, self.predicted_y, deepc_vel, predicted_yaw], current_output)
+            # Get control inputs
+            self.deepc_acceleration = get_nparray_from_matrix(inputs[0, :])
+            self.deepc_steering_angle = get_nparray_from_matrix(inputs[1, :])
+
+        if self.config.ALIGNMENT:
+            [self.predicted_x, self.predicted_y, deepc_vel, predicted_yaw] = (
+                unalign_vehicle_outputs(
+                    [self.predicted_x, self.predicted_y, deepc_vel, predicted_yaw],
+                    current_output,
+                )
+            )
 
         acceleration = self.deepc_acceleration[0]
         self.last_acceleration = acceleration
@@ -278,14 +490,19 @@ class VehicleDPC:
         # self.deepc_steering_angle[0] and vehicle_state.delta describe the current steering angle ([rad]).
         # As control input we need steering velocity ([rad]/[s]).
         # steering_vel == steering velocity to get from vehicle_state.delta to self.deepc_steering_angle[0] in one ts.
-        steering_vel = (self.deepc_steering_angle[0] - vehicle_state.delta) / self.config.DTK
+        steering_vel = (
+            self.deepc_steering_angle[0] - vehicle_state.delta
+        ) / self.config.DTK
 
-        return (steering_vel,
-                acceleration,
-                *self.ref_path
-                )
+        return (
+            steering_vel,
+            acceleration,
+            *reference_trajectory[:4],
+        )
 
-    def calc_ref_trajectory_kinematic(self, state: State, reference_trajectory: list[np.ndarray]) -> np.ndarray:
+    def calc_ref_trajectory_kinematic(
+        self, state: State, reference_trajectory: list[np.ndarray]
+    ) -> np.ndarray:
         """
         Calculates the reference trajectory for a kinematic model using the provided state
         and reference course parameters. The function computes the nearest setpoint on
@@ -316,7 +533,9 @@ class VehicleDPC:
         speed_profile = reference_trajectory[3]  # Trajectory Velocity
 
         # Create placeholder Arrays for the reference trajectory for T steps
-        new_reference_trajectory = np.zeros((self.config.NUM_OUTPUTS, self.config.PREDICTION_HORIZON + 1))
+        new_reference_trajectory = np.zeros(
+            (self.config.NUM_OUTPUTS, self.config.PREDICTION_HORIZON + 1)
+        )
         ncourse = len(ref_x)
 
         # Normalize yaw angles to the range [-pi, pi]
@@ -324,7 +543,9 @@ class VehicleDPC:
         ref_yaw[ref_yaw < -np.pi] += 2 * np.pi
 
         # Find nearest index/setpoint from where the trajectories are calculated
-        _, _, _, ind = nearest_point(np.array([state.x, state.y]), np.array([ref_x, ref_y]).T)
+        _, _, _, ind = nearest_point(
+            np.array([state.x, state.y]), np.array([ref_x, ref_y]).T
+        )
 
         # based on current velocity, distance traveled on the ref line between time steps
         travel = abs(state.v) * self.config.DTK * 2.0
@@ -340,7 +561,7 @@ class VehicleDPC:
 
         return new_reference_trajectory
 
-    def vehicle_constraints(self, inputs, outputs):
+    def vehicle_constraints(self, initial_inputs, initial_outputs, inputs, outputs):
         """
         Default constraints if no system-specific constraints function is passed.
         This can be as strict or relaxed as needed.
