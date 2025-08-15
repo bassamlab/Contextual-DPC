@@ -1,11 +1,8 @@
-from collections import deque
-
 import numpy as np
 from matplotlib import pyplot as plt, cm
 
 from controllers.base.dpc import DPC, dpc_data
 from controllers.data_processing import (
-    make_hankel_matrix,
     make_input_output_matrices,
     get_nparray_from_matrix,
     make_control_affine_input_output_matrices,
@@ -45,12 +42,18 @@ class DroneDPC:
                     self.config.NUM_INPUTS,
                 )
             )
-            self.config.NUM_OUTPUTS = self.config.NUM_OUTPUTS + self.config.NUM_INPUTS
+            self.config.NUM_OUTPUTS = (
+                self.config.NUM_OUTPUTS + self.config.NUM_INPUTS
+            )
             self.config.Q_K = np.diag(
-                np.concatenate((np.diag(self.config.Q_K), np.diag(self.config.R_K)))
+                np.concatenate(
+                    (np.diag(self.config.Q_K), np.diag(self.config.R_K))
+                )
             )
             self.config.Q_FK = np.diag(
-                np.concatenate((np.diag(self.config.Q_FK), np.diag(self.config.R_K)))
+                np.concatenate(
+                    (np.diag(self.config.Q_FK), np.diag(self.config.R_K))
+                )
             )
             self.config.R_K = self.config.R_DK
             self.config.R_DK = np.zeros_like(self.config.R_DK)
@@ -121,8 +124,6 @@ class DroneDPC:
 
         initial_inputs = np.array(initial_inputs)
         initial_outputs = np.array(initial_outputs)
-        # initial_outputs = normalize_drone_trajectory(np.array(self.initial_outputs), last_output)
-        # reference_trajectory = normalize_drone_trajectory(np.reshape(self.reference_trajectory, [self.config.NUM_OUTPUTS, self.config.PREDICTION_HORIZON], order='F'), last_output)
         if self.config.ALIGNMENT:
             u0 = initial_inputs[:, -1].copy()
             x0 = initial_outputs[:, -1].copy()
@@ -136,7 +137,10 @@ class DroneDPC:
             )
         if self.config.NORMALIZATION:
             initial_inputs = normalize_inputs(
-                initial_inputs, self.input_mean, self.input_std, self.config.NUM_INPUTS
+                initial_inputs,
+                self.input_mean,
+                self.input_std,
+                self.config.NUM_INPUTS,
             )
             initial_outputs = normalize_outputs(
                 initial_outputs,
@@ -178,11 +182,16 @@ class DroneDPC:
                 inputs, self.input_mean, self.input_std, self.config.NUM_INPUTS
             )
             outputs = denormalize_outputs(
-                outputs, self.output_mean, self.output_std, self.config.NUM_OUTPUTS
+                outputs,
+                self.output_mean,
+                self.output_std,
+                self.config.NUM_OUTPUTS,
             )
         if self.config.ALIGNMENT:
             inputs = unalign_drone_inputs(inputs, u0, x0)
-            outputs = unalign_drone_outputs(outputs, u0, x0, self.config.NUM_OUTPUTS)
+            outputs = unalign_drone_outputs(
+                outputs, u0, x0, self.config.NUM_OUTPUTS
+            )
 
         if self.config.CONTROL_AFFINE:
             roll = get_nparray_from_matrix(outputs[3, :])
@@ -219,7 +228,11 @@ class DroneDPC:
         return reference_trajectory
 
     def drone_constraints(
-        self, initial_incremental_inputs, initial_extended_outputs, inputs, outputs
+        self,
+        initial_incremental_inputs,
+        initial_extended_outputs,
+        inputs,
+        outputs,
     ):
         """
         Default constraints if no system-specific constraints function is passed.
@@ -232,7 +245,9 @@ class DroneDPC:
 
         if False and self.config.CONTROL_AFFINE:
             # Get last absolute input u₀
-            last_u = initial_extended_outputs[-num_inputs:, -1]  # shape (num_inputs,)
+            last_u = initial_extended_outputs[
+                -num_inputs:, -1
+            ]  # shape (num_inputs,)
 
             # Loop through each input and time step
             for i in range(num_inputs):
@@ -263,7 +278,8 @@ class DroneDPC:
         output_matrix_future=None,
     ):
         """
-        Plots the reference point, initial and final output trajectories in 3D with color gradients
+        Plots the reference point, initial and final output trajectories in 3D
+        with color gradients
         to show direction. Also overlays past and future trajectory samples from the output matrix.
 
         output_matrix_past, output_matrix_future: (3*T, N), each column is [x1,y1,z1,x2,y2,z2,...]
@@ -286,9 +302,9 @@ class DroneDPC:
         # Plot initial output trajectory with gradient
         for i in range(T_ini - 1):
             ax.plot(
-                ini[0, i : i + 2],
-                ini[1, i : i + 2],
-                ini[2, i : i + 2],
+                ini[0, i: i + 2],
+                ini[1, i: i + 2],
+                ini[2, i: i + 2],
                 color=colors_ini[i],
             )
 
@@ -335,15 +351,13 @@ class DroneDPC:
                     alpha=0.3,
                     linewidth=0.8,
                 )
-            # T_full = self.full_output_matrix.shape[0] // 3
-            # for i in range(self.full_output_matrix.shape[1]):
-            # traj = self.full_output_matrix[:, i].reshape(T_full, 3)
-            # ax.plot(traj[:, 0], traj[:, 1], traj[:, 2], color='lightgray', alpha=0.1, linewidth=0.8)
 
         ax.set_xlabel("X")
         ax.set_ylabel("Y")
         ax.set_zlabel("Z")
-        ax.set_title("Trajectory with Direction, Reference, and Output Matrix Samples")
+        ax.set_title(
+            "Trajectory with Direction, Reference, and Output Matrix Samples"
+        )
         ax.legend()
         plt.tight_layout()
         plt.show()

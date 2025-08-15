@@ -1,4 +1,3 @@
-import math
 import numpy as np
 import pybullet as p
 from scipy.spatial.transform import Rotation
@@ -29,9 +28,13 @@ class DroneAttitudeController(BaseControl):
 
         """
         super().__init__(drone_model=drone_model, g=g)
-        if self.DRONE_MODEL != DroneModel.CF2X and self.DRONE_MODEL != DroneModel.CF2P:
+        if (
+            self.DRONE_MODEL != DroneModel.CF2X
+            and self.DRONE_MODEL != DroneModel.CF2P
+        ):
             print(
-                "[ERROR] in DSLPIDControl.__init__(), DSLPIDControl requires DroneModel.CF2X or DroneModel.CF2P"
+                "[ERROR] in DSLPIDControl.__init__(), DSLPIDControl requires DroneModel.CF2X or "
+                "DroneModel.CF2P"
             )
             exit()
         self.P_COEFF_FOR = np.array([0.4, 0.4, 1.25])
@@ -46,7 +49,12 @@ class DroneAttitudeController(BaseControl):
         self.MAX_PWM = 65535
         if self.DRONE_MODEL == DroneModel.CF2X:
             self.MIXER_MATRIX = np.array(
-                [[-0.5, -0.5, -1], [-0.5, 0.5, 1], [0.5, 0.5, -1], [0.5, -0.5, 1]]
+                [
+                    [-0.5, -0.5, -1],
+                    [-0.5, 0.5, 1],
+                    [0.5, 0.5, -1],
+                    [0.5, -0.5, 1],
+                ]
             )
         elif self.DRONE_MODEL == DroneModel.CF2P:
             self.MIXER_MATRIX = np.array(
@@ -63,9 +71,9 @@ class DroneAttitudeController(BaseControl):
 
         """
         super().reset()
-        #### Store the last roll, pitch, and yaw ###################
+        # Store the last roll, pitch, and yaw ###################
         self.last_rpy = np.zeros(3)
-        #### Initialized PID control variables #####################
+        # Initialized PID control variables #####################
         self.last_pos_e = np.zeros(3)
         self.integral_pos_e = np.zeros(3)
         self.last_rpy_e = np.zeros(3)
@@ -115,7 +123,12 @@ class DroneAttitudeController(BaseControl):
     ################################################################################
 
     def _dslPIDAttitudeControl(
-        self, control_timestep, thrust, cur_quat, target_euler, target_rpy_rates
+        self,
+        control_timestep,
+        thrust,
+        cur_quat,
+        target_euler,
+        target_rpy_rates,
     ):
         """DSL's CF2.x PID attitude control.
 
@@ -138,23 +151,29 @@ class DroneAttitudeController(BaseControl):
             (4,1)-shaped array of integers containing the RPMs to apply to each of the 4 motors.
 
         """
-        cur_rotation = np.array(p.getMatrixFromQuaternion(cur_quat)).reshape(3, 3)
+        cur_rotation = np.array(p.getMatrixFromQuaternion(cur_quat)).reshape(
+            3, 3
+        )
         cur_rpy = np.array(p.getEulerFromQuaternion(cur_quat))
         target_quat = (
             Rotation.from_euler("XYZ", target_euler, degrees=False)
         ).as_quat()
         w, x, y, z = target_quat
         target_rotation = (Rotation.from_quat([w, x, y, z])).as_matrix()
-        rot_matrix_e = np.dot((target_rotation.transpose()), cur_rotation) - np.dot(
-            cur_rotation.transpose(), target_rotation
+        rot_matrix_e = np.dot(
+            (target_rotation.transpose()), cur_rotation
+        ) - np.dot(cur_rotation.transpose(), target_rotation)
+        rot_e = np.array(
+            [rot_matrix_e[2, 1], rot_matrix_e[0, 2], rot_matrix_e[1, 0]]
         )
-        rot_e = np.array([rot_matrix_e[2, 1], rot_matrix_e[0, 2], rot_matrix_e[1, 0]])
-        rpy_rates_e = target_rpy_rates - (cur_rpy - self.last_rpy) / control_timestep
+        rpy_rates_e = (
+            target_rpy_rates - (cur_rpy - self.last_rpy) / control_timestep
+        )
         self.last_rpy = cur_rpy
         self.integral_rpy_e = self.integral_rpy_e - rot_e * control_timestep
         self.integral_rpy_e = np.clip(self.integral_rpy_e, -1500.0, 1500.0)
         self.integral_rpy_e[0:2] = np.clip(self.integral_rpy_e[0:2], -1.0, 1.0)
-        #### PID target torques ####################################
+        # PID target torques ####################################
         target_torques = (
             -np.multiply(self.P_COEFF_TOR, rot_e)
             + np.multiply(self.D_COEFF_TOR, rpy_rates_e)
@@ -178,12 +197,16 @@ class DroneAttitudeController(BaseControl):
         Returns
         -------
         ndarray
-            (4,1)-shaped array of integers containing the PWM (not RPMs) to apply to each of the 4 motors.
+            (4,1)-shaped array of integers containing the PWM (not RPMs) to apply to each of the
+             4 motors.
 
         """
         DIM = len(np.array(thrust))
         pwm = np.clip(
-            (np.sqrt(np.array(thrust) / (self.KF * (4 / DIM))) - self.PWM2RPM_CONST)
+            (
+                np.sqrt(np.array(thrust) / (self.KF * (4 / DIM)))
+                - self.PWM2RPM_CONST
+            )
             / self.PWM2RPM_SCALE,
             self.MIN_PWM,
             self.MAX_PWM,

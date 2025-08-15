@@ -9,7 +9,8 @@
 # copies of the Software, and to permit persons to whom the Software is
 # furnished to do so, subject to the following conditions:
 
-# The above copyright notice and this permission notice shall be included in all
+# The above copyright notice and this permission notice shall be included in
+# all
 # copies or substantial portions of the Software.
 
 # THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
@@ -36,11 +37,10 @@ import matplotlib.pyplot as plt
 import cvxpy
 import numpy as np
 import copy
-import controllers.data_processing as dp
 from utils.utils import nearest_point
 from scipy.linalg import block_diag
-from scipy.sparse import block_diag, csc_matrix, diags
-from collections import deque
+from scipy.sparse import block_diag, csc_matrix
+
 
 
 @dataclass
@@ -151,7 +151,9 @@ class KineamticMPCPlanner:
         Callback to render the lookahead point.
         """
         if self.ox is not None and self.oy is not None:
-            e.render_lines(np.array([self.ox, self.oy]).T, color=(0, 0, 128), size=2)
+            e.render_lines(
+                np.array([self.ox, self.oy]).T, color=(0, 0, 128), size=2
+            )
 
     def plan(self, states, waypoints=None):
         """
@@ -161,7 +163,8 @@ class KineamticMPCPlanner:
             pose_x (float): current vehicle x position
             pose_y (float): current vehicle y position
             pose_theta (float): current vehicle heading angle
-            lookahead_distance (float): lookahead distance to find next waypoint to track
+            lookahead_distance (float): lookahead distance to find next
+            waypoint to track
             waypoints (numpy.ndarray [N x 4], optional): list of dynamic waypoints to track, columns are [x, y, velocity, heading]
 
         Returns:
@@ -175,9 +178,9 @@ class KineamticMPCPlanner:
 
         if states["linear_vel_x"] < 0.3:
             svel, accl = 0.0, self.config.MAX_ACCEL
-            mpc_ref_path_x = mpc_ref_path_y = mpc_ref_path_v = mpc_ref_path_yaw = (
-                mpc_pred_x
-            ) = mpc_pred_y = None
+            mpc_ref_path_x = mpc_ref_path_y = mpc_ref_path_v = (
+                mpc_ref_path_yaw
+            ) = mpc_pred_x = mpc_pred_y = None
         else:
             if waypoints is not None:
                 if waypoints.shape[1] < 3 or len(waypoints.shape) != 2:
@@ -240,7 +243,9 @@ class KineamticMPCPlanner:
         ncourse = len(cx)
 
         # Find nearest index/setpoint from where the trajectories are calculated
-        _, _, _, ind = nearest_point(np.array([state.x, state.y]), np.array([cx, cy]).T)
+        _, _, _, ind = nearest_point(
+            np.array([state.x, state.y]), np.array([cx, cy]).T
+        )
 
         # Load the initial parameters from the setpoint into the trajectory
         ref_traj[0, 0] = cx[ind]
@@ -293,7 +298,8 @@ class KineamticMPCPlanner:
         state.x = state.x + state.v * math.cos(state.yaw) * self.config.DTK
         state.y = state.y + state.v * math.sin(state.yaw) * self.config.DTK
         state.yaw = (
-            state.yaw + (state.v / self.config.WB) * math.tan(delta) * self.config.DTK
+            state.yaw
+            + (state.v / self.config.WB) * math.tan(delta) * self.config.DTK
         )
         state.v = state.v + a * self.config.DTK
 
@@ -335,7 +341,12 @@ class KineamticMPCPlanner:
         C = np.zeros(self.config.NXK)
         C[0] = self.config.DTK * v * math.sin(phi) * phi
         C[1] = -self.config.DTK * v * math.cos(phi) * phi
-        C[3] = -self.config.DTK * v * delta / (self.config.WB * math.cos(delta) ** 2)
+        C[3] = (
+            -self.config.DTK
+            * v
+            * delta
+            / (self.config.WB * math.cos(delta) ** 2)
+        )
 
         return A, B, C
 
@@ -362,7 +373,9 @@ class KineamticMPCPlanner:
         self.uk = cvxpy.Variable(
             (self.config.NU, self.config.TK)
         )  # Control Input vector
-        objective = 0.0  # Objective value of the optimization problem, set to zero
+        objective = (
+            0.0  # Objective value of the optimization problem, set to zero
+        )
         constraints = []  # Create constraints array
 
         # Initialize reference vectors
@@ -370,7 +383,9 @@ class KineamticMPCPlanner:
         self.x0k.value = np.zeros((self.config.NXK,))
 
         # Initialize reference trajectory parameter
-        self.ref_traj_k = cvxpy.Parameter((self.config.NXK, self.config.TK + 1))
+        self.ref_traj_k = cvxpy.Parameter(
+            (self.config.NXK, self.config.TK + 1)
+        )
         self.ref_traj_k.value = np.zeros((self.config.NXK, self.config.TK + 1))
 
         # Initializes block diagonal form of R = [R, R, ..., R] (NU*T, NU*T)
@@ -391,10 +406,14 @@ class KineamticMPCPlanner:
         objective += cvxpy.quad_form(cvxpy.vec(self.uk), R_block)
 
         # Objective 2: Deviation of the vehicle from the reference trajectory weighted by Q, including final Timestep T weighted by Qf
-        objective += cvxpy.quad_form(cvxpy.vec(self.xk - self.ref_traj_k), Q_block)
+        objective += cvxpy.quad_form(
+            cvxpy.vec(self.xk - self.ref_traj_k), Q_block
+        )
 
         # Objective 3: Difference from one control input to the next control input weighted by Rd
-        objective += cvxpy.quad_form(cvxpy.vec(cvxpy.diff(self.uk, axis=1)), Rd_block)
+        objective += cvxpy.quad_form(
+            cvxpy.vec(cvxpy.diff(self.uk, axis=1)), Rd_block
+        )
 
         # Constraints 1: Calculate the future vehicle behavior/states based on the vehicle dynamics model matrices
         # Evaluate vehicle Dynamics for next T timesteps
@@ -422,7 +441,9 @@ class KineamticMPCPlanner:
         data = np.ones(self.Annz_k.size)
         rows = A_block.row * n + A_block.col
         cols = np.arange(self.Annz_k.size)
-        Indexer = csc_matrix((data, (rows, cols)), shape=(m * n, self.Annz_k.size))
+        Indexer = csc_matrix(
+            (data, (rows, cols)), shape=(m * n, self.Annz_k.size)
+        )
 
         # Setting sparse matrix data
         self.Annz_k.value = A_block.data
@@ -436,7 +457,9 @@ class KineamticMPCPlanner:
         data = np.ones(self.Bnnz_k.size)
         rows = B_block.row * n + B_block.col
         cols = np.arange(self.Bnnz_k.size)
-        Indexer = csc_matrix((data, (rows, cols)), shape=(m * n, self.Bnnz_k.size))
+        Indexer = csc_matrix(
+            (data, (rows, cols)), shape=(m * n, self.Bnnz_k.size)
+        )
         self.Bk_ = cvxpy.reshape(Indexer @ self.Bnnz_k, (m, n), order="C")
         self.Bnnz_k.value = B_block.data
 
@@ -459,7 +482,9 @@ class KineamticMPCPlanner:
         # Data-enabled Predictive Control
         constraints += [
             self.contextual_input_matrix_past @ self.g == cvxpy.vec(self.initial_inputs_k),
-            self.contextual_output_matrix_past @ self.g == cvxpy.vec(self.initial_outputs_k) + cvxpy.vec(self.sigma_y),
+            self.contextual_output_matrix_past @ self.g =(
+                = cvxpy.vec(self.initial_outputs_k) + cvxpy.vec(self.sigma_y),
+            )
             self.contextual_input_matrix_future @ self.g == cvxpy.vec(self.uk),
             self.contextual_output_matrix_future @ self.g == cvxpy.vec(self.xk[:, 1:])
         ]
@@ -486,7 +511,12 @@ class KineamticMPCPlanner:
 
     def mpc_prob_solve_kinematic(self, ref_traj, path_predict, x0):
         # CHANGED: x0, path_predict and ref_traj are being transformed into the frame of reference of the ego vehicle
-        x0_normalized = [np.float32(0.0), np.float32(0.0), x0[2], np.float32(0.0)]
+        x0_normalized = [
+            np.float32(0.0),
+            np.float32(0.0),
+            x0[2],
+            np.float32(0.0),
+        ]
         # self.x0k.value = x0
         self.x0k.value = x0_normalized
         path_predict = self.normalize_trajectory(path_predict, x0)
@@ -545,7 +575,8 @@ class KineamticMPCPlanner:
             )
 
             [ox, oy, ov, oyaw] = self.denormalize_trajectory(
-                [ox_normalized, oy_normalized, ov_normalized, oyaw_normalized], x0
+                [ox_normalized, oy_normalized, ov_normalized, oyaw_normalized],
+                x0,
             )
 
             if self.config.DEBUG:
@@ -587,13 +618,23 @@ class KineamticMPCPlanner:
                     plt.arrow(ox[i], oy[i],
                               np.cos(oyaw[i]) * arrow_scale_original,
                               np.sin(oyaw[i]) * arrow_scale_original,
-                              color='red', head_width=arrow_scale_original / 5, length_includes_head=True)
+                              color=(
+                                  'red', head_width=(
+                                      arrow_scale_original / 5, length_includes_head=(
+                                          True)
+                                      )
+                                  )
+                              )
 
                 # Plot 2: Normalized trajectories with arrows
                 plt.subplot(2, 1, 2)
                 plt.plot(initial_outputs_normalized[0], initial_outputs_normalized[1], label="Normalized Initial Outputs")
-                plt.plot(ox_normalized, oy_normalized, label="Normalized Optimized Trajectory")
-                plt.plot(ref_traj_normalized[0], ref_traj_normalized[1], label="Normalized Reference Trajectory")
+                plt.plot(ox_normalized, oy_normalized, label=(
+                    "Normalized Optimized Trajectory")
+                )
+                plt.plot(ref_traj_normalized[0], ref_traj_normalized[1], label=(
+                    "Normalized Reference Trajectory")
+                )
                 plt.title("Normalized Trajectories")
                 plt.xlabel("Normalized X Position")
                 plt.ylabel("Normalized Y Position")
@@ -633,7 +674,9 @@ class KineamticMPCPlanner:
         # Precompute rotation matrix for efficiency
         cos_angle = np.cos(-angle)
         sin_angle = np.sin(-angle)
-        rotation_matrix = np.array([[cos_angle, -sin_angle], [sin_angle, cos_angle]])
+        rotation_matrix = np.array(
+            [[cos_angle, -sin_angle], [sin_angle, cos_angle]]
+        )
 
         # Normalize position data (x, y) with translation and rotation
         positions = np.array([trajectory[0], trajectory[1]])  # shape: (2, n)
@@ -662,7 +705,9 @@ class KineamticMPCPlanner:
         # Precompute rotation matrix for efficiency
         cos_angle = np.cos(angle)
         sin_angle = np.sin(angle)
-        rotation_matrix = np.array([[cos_angle, -sin_angle], [sin_angle, cos_angle]])
+        rotation_matrix = np.array(
+            [[cos_angle, -sin_angle], [sin_angle, cos_angle]]
+        )
 
         # Normalize position data (x, y) with translation and rotation
         positions = np.array([trajectory[0], trajectory[1]])  # shape: (2, n)
@@ -694,8 +739,8 @@ class KineamticMPCPlanner:
         poa, pod = oa[:], od[:]
 
         # Run the MPC optimization: Create and solve the optimization problem
-        mpc_a, mpc_delta, mpc_x, mpc_y, mpc_yaw, mpc_v = self.mpc_prob_solve_kinematic(
-            ref_path, path_predict, x0
+        mpc_a, mpc_delta, mpc_x, mpc_y, mpc_yaw, mpc_v = (
+            self.mpc_prob_solve_kinematic(ref_path, path_predict, x0)
         )
 
         return mpc_a, mpc_delta, mpc_x, mpc_y, mpc_yaw, mpc_v, path_predict
@@ -712,7 +757,12 @@ class KineamticMPCPlanner:
             vehicle_state, cx, cy, cyaw, sp
         )
         # Create state vector based on current vehicle state: x-position, y-position,  velocity, heading
-        x0 = [vehicle_state.x, vehicle_state.y, vehicle_state.v, vehicle_state.yaw]
+        x0 = [
+            vehicle_state.x,
+            vehicle_state.y,
+            vehicle_state.v,
+            vehicle_state.yaw,
+        ]
 
         # Solve the Linear MPC Control problem
         (
@@ -723,7 +773,9 @@ class KineamticMPCPlanner:
             oyaw,
             ov,
             state_predict,
-        ) = self.linear_mpc_control_kinematic(self.ref_path, x0, self.oa, self.odelta_v)
+        ) = self.linear_mpc_control_kinematic(
+            self.ref_path, x0, self.oa, self.odelta_v
+        )
 
         if self.odelta_v is not None:
             di, ai = self.odelta_v[0], self.oa[0]
@@ -840,7 +892,9 @@ class KineamticMPCPlanner:
         number_of_values_per_timestep = trajectory.shape[
             1
         ]  # number of values per timestep, e.g. number of inputs and outputs
-        number_of_subtrajectories = trajectory_length - subtrajectory_length + 1
+        number_of_subtrajectories = (
+            trajectory_length - subtrajectory_length + 1
+        )
 
         # Create an empty matrix to hold subtrajectories
         hankel_matrix = np.zeros(
@@ -851,9 +905,9 @@ class KineamticMPCPlanner:
         )
 
         for i in range(number_of_subtrajectories):
-            hankel_matrix[:, i] = trajectory[i : i + subtrajectory_length, :].flatten(
-                "C"
-            )
+            hankel_matrix[:, i] = trajectory[
+                i : i + subtrajectory_length, :
+            ].flatten("C")
 
         return hankel_matrix
 
@@ -869,7 +923,9 @@ class KineamticMPCPlanner:
 
             for j in range(int(len(trajectory) / 4)):
                 trajectory[j * 4] = trajectory[j * 4] - reference_x_position
-                trajectory[j * 4 + 1] = trajectory[j * 4 + 1] - reference_y_position
+                trajectory[j * 4 + 1] = (
+                    trajectory[j * 4 + 1] - reference_y_position
+                )
             # print("after")
             # print(trajectory)
 
@@ -940,12 +996,14 @@ class KineamticMPCPlanner:
         num_columns_to_sample: int,
     ) -> Tuple[NDArray[np.float64], NDArray[np.float64]]:
         """
-        Perform leverage score sampling to select a subset of columns from input_matrix and output_matrix
+        Perform leverage score sampling to select a subset of columns from
+        input_matrix and output_matrix
         based on leverage scores calculated from the output_matrix.
 
         Parameters:
             input_matrix (NDArray[np.float64]): The input matrix from which corresponding columns are sampled.
-            output_matrix (NDArray[np.float64]): The output matrix used to calculate leverage scores for sampling.
+            output_matrix (NDArray[np.float64]): The output matrix used to
+            calculate leverage scores for sampling.
             num_columns_to_sample (int): The number of columns to sample from the matrices.
 
         Returns:
@@ -980,7 +1038,8 @@ class KineamticMPCPlanner:
             p=probabilities,
         )
 
-        # Step 4: Select the same columns from both matrices based on sampled indices
+        # Step 4: Select the same columns from both matrices based on sampled
+        indices
         reduced_input_matrix = input_matrix[:, selected_indices]
         reduced_output_matrix = output_matrix[:, selected_indices]
 
@@ -1067,27 +1126,26 @@ class KineamticMPCPlanner:
         return reduced_input_matrix, reduced_output_matrix
 
     def plot_plan(
-        self, initial_outputs, reference_outputs, predicted_outputs, g, output_matrix
+        self,
+        initial_outputs,
+        reference_outputs,
+        predicted_outputs,
+        g,
+        output_matrix,
     ):
-        # subplot(1, 3, 1)
 
-        # for i in range(estimation_horizon):
-        #    plt.arrow(initial_outputs_augmented[0+i*4], initial_outputs_augmented[1+i*4], np.cos(initial_outputs_augmented[3+i*4])/10, np.sin(initial_outputs_augmented[3+i*4])/10)
-        # for i in range(prediction_horizon):
-        #    plt.arrow(predicted_outputs_augmented[0,i], predicted_outputs_augmented[1,i], np.cos(predicted_outputs_augmented[3,i])/10, np.sin(predicted_outputs_augmented[3,i])/10)
-        # for i in range(prediction_horizon):
-        #    plt.arrow(measured_outputs_augmented[0+i*4], measured_outputs_augmented[1+i*4], np.cos(measured_outputs_augmented[3+i*4])/10, np.sin(measured_outputs_augmented[3+i*4])/10)
 
         g_plot = np.abs(g)
         g_plot = g_plot / np.max(g_plot)
         # Plot each training trajectory individually with its corresponding alpha value
-        for idx in range(output_matrix.shape[1]):  # Loop through each trajectory
+        for idx in range(
+            output_matrix.shape[1]
+        ):  # Loop through each trajectory
             # if g_plot[idx] > 0.0:
             plt.plot(
                 output_matrix[0::4, idx],  # X-coordinates for trajectory
                 output_matrix[1::4, idx],  # Y-coordinates for trajectory
                 color="gray",
-                # alpha=g_plot[idx],  # Use the normalized g value as the alpha for this trajectory
                 alpha=0.5,
                 linewidth=0.8,
                 label=(
@@ -1096,7 +1154,9 @@ class KineamticMPCPlanner:
             )
 
         plt.plot(initial_outputs[0, :], initial_outputs[1, :], label="y_ini")
-        plt.plot(reference_outputs[0, :], reference_outputs[1, :], label="y_ref")
+        plt.plot(
+            reference_outputs[0, :], reference_outputs[1, :], label="y_ref"
+        )
         plt.plot(
             predicted_outputs[:, 0],
             predicted_outputs[:, 1],

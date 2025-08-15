@@ -1,18 +1,22 @@
-import numpy as np
 import matplotlib.pyplot as plt
-from matplotlib.collections import LineCollection
-
 
 def plot_output_matrix(
-    output_matrix, num_outputs, ax=None, color=(0.3, 0.3, 0.3, 0.5), linewidth=1.0
+    output_matrix,
+    num_outputs,
+    ax=None,
+    color=(0.3, 0.3, 0.3, 0.5),
+    linewidth=1.0,
 ):
     """
     Plots 2D trajectories from the output_matrix.
 
     Parameters:
-    - output_matrix: np.ndarray of shape (num_outputs * time_steps, num_trajectories)
-    - num_outputs: int, number of outputs per time step (e.g., 4 if you have [x, y, v, theta])
-    - ax: Optional matplotlib Axes object. If None, a new figure and axes are created.
+    - output_matrix: np.ndarray of shape (num_outputs * time_steps,
+    num_trajectories)
+    - num_outputs: int, number of outputs per time step (e.g., 4 if you have
+    [x, y, v, theta])
+    - ax: Optional matplotlib Axes object. If None, a new figure and axes are
+    created.
     - color: RGBA tuple or list of colors per trajectory (optional)
     - linewidth: float, width of the plotted lines
     """

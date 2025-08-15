@@ -6,7 +6,7 @@ def align_drone_data(input_matrix, output_matrix, init_horizon, num_outputs):
     for trajectory in output_matrix.T:
         # === Step 1: Translate so p[Tini] = [0, 0, 1] ===
         init_pos = trajectory[
-            (init_horizon - 1) * num_outputs : (init_horizon) * num_outputs
+            (init_horizon - 1) * num_outputs:(init_horizon) * num_outputs
         ]
 
         trajectory[0::num_outputs] -= init_pos[0]  # x

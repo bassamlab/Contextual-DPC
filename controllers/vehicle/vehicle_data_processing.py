@@ -44,17 +44,23 @@ def align_vehicle_data(output_matrix, init_horizon, num_outputs):
             y_position = copy.copy(trajectory[j * num_outputs + 1])
 
             trajectory[j * num_outputs] = (
-                (x_position - reference_x_position) * np.cos(-reference_heading_angle)
-                - (y_position - reference_y_position) * np.sin(-reference_heading_angle)
+                (x_position - reference_x_position)
+                * np.cos(-reference_heading_angle)
+                - (y_position - reference_y_position)
+                * np.sin(-reference_heading_angle)
                 + reference_x_position
             )
             trajectory[j * num_outputs + 1] = (
-                (y_position - reference_y_position) * np.cos(-reference_heading_angle)
-                + (x_position - reference_x_position) * np.sin(-reference_heading_angle)
+                (y_position - reference_y_position)
+                * np.cos(-reference_heading_angle)
+                + (x_position - reference_x_position)
+                * np.sin(-reference_heading_angle)
                 + reference_y_position
             )
             # normalize heading angle
-            new_heading = trajectory[j * num_outputs + 3] - reference_heading_angle
+            new_heading = (
+                trajectory[j * num_outputs + 3] - reference_heading_angle
+            )
             new_heading = wrap_heading_angle(new_heading)
             trajectory[j * num_outputs + 3] = new_heading
 
@@ -63,23 +69,33 @@ def align_vehicle_data(output_matrix, init_horizon, num_outputs):
 
 def unalign_vehicle_outputs(trajectory, pose):
     """
-    Denormalizes a trajectory based on a given pose by applying translation and rotation.
+    Denormalizes a trajectory based on a given pose by applying translation
+    and rotation.
 
-    The function adjusts the input trajectory by aligning its position data with the provided
-    pose. This involves translating the trajectory by the origin coordinates of the pose and
-    rotating it by the pose's rotation angle. The trajectory's angles are also adjusted
+    The function adjusts the input trajectory by aligning its position data
+    with the provided
+    pose. This involves translating the trajectory by the origin coordinates
+    of the pose and
+    rotating it by the pose's rotation angle. The trajectory's angles are also
+    adjusted
     based on the pose's angle while leaving other trajectory data unchanged.
 
     Args:
-        trajectory: A numpy array representing a trajectory, which consists of multiple
-            components. It includes position data (x, y), additional data (e.g., z), and
+        trajectory: A numpy array representing a trajectory, which consists of
+        multiple
+            components. It includes position data (x, y), additional data
+            (e.g., z), and
             angle data (e.g., yaw, heading).
-        pose: A numpy array containing the pose data (x, y, z, yaw), including the origin
-            (x, y), the z value, and the rotation angle (yaw) to align the trajectory.
+        pose: A numpy array containing the pose data (x, y, z, yaw), including
+        the origin
+            (x, y), the z value, and the rotation angle (yaw) to align the
+            trajectory.
 
     Returns:
-        numpy.ndarray: The denormalized trajectory, where the position data has been
-        translated and rotated, and the trajectory angles have been adjusted. Other parts
+        numpy.ndarray: The denormalized trajectory, where the position data
+        has been
+        translated and rotated, and the trajectory angles have been adjusted.
+        Other parts
         of the trajectory remain unchanged.
     """
     # Extract origin and angle for normalization
@@ -89,7 +105,9 @@ def unalign_vehicle_outputs(trajectory, pose):
     # Precompute rotation matrix for efficiency
     cos_angle = np.cos(angle)
     sin_angle = np.sin(angle)
-    rotation_matrix = np.array([[cos_angle, -sin_angle], [sin_angle, cos_angle]])
+    rotation_matrix = np.array(
+        [[cos_angle, -sin_angle], [sin_angle, cos_angle]]
+    )
 
     # Normalize position data (x, y) with translation and rotation
     positions = np.array([trajectory[0], trajectory[1]])  # shape: (2, n)
@@ -130,7 +148,9 @@ def align_vehicle_outputs(trajectory, pose):
     # Precompute rotation matrix for efficiency
     cos_angle = np.cos(-angle)
     sin_angle = np.sin(-angle)
-    rotation_matrix = np.array([[cos_angle, -sin_angle], [sin_angle, cos_angle]])
+    rotation_matrix = np.array(
+        [[cos_angle, -sin_angle], [sin_angle, cos_angle]]
+    )
 
     # Normalize position data (x, y) with translation and rotation
     positions = np.array([trajectory[0], trajectory[1]])  # shape: (2, n)

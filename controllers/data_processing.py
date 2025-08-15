@@ -9,8 +9,8 @@
 # copies of the Software, and to permit persons to whom the Software is
 # furnished to do so, subject to the following conditions:
 
-# The above copyright notice and this permission notice shall be included in all
-# copies or substantial portions of the Software.
+# The above copyright notice and this permission notice shall be included in
+# all copies or substantial portions of the Software.
 
 # THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 # IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
@@ -27,22 +27,13 @@ Author: Hongrui Zheng, Johannes Betz, Ahmad Amine, Julius Beerwerth
 Last Modified: 15/10/24
 """
 
-import math
-from dataclasses import dataclass, field
-from typing import Optional, Tuple
-
-from numpy._typing import NDArray
-from numpy.typing import NDArray
-import csv
-import matplotlib.pyplot as plt
-import cvxpy
-import numpy as np
 import copy
-from utils.utils import nearest_point
-from scipy.linalg import block_diag
-from scipy.sparse import block_diag, csc_matrix, diags
-from collections import deque
+import csv
 from dtaidistance import dtw
+import matplotlib.pyplot as plt
+import numpy as np
+from numpy.typing import NDArray
+from typing import Tuple
 
 
 def compute_state_space_distance(
@@ -54,14 +45,20 @@ def compute_state_space_distance(
     (initial inputs + initial outputs) and a matrix of training trajectories.
 
     Args:
-        initial_inputs (np.ndarray): The initial input trajectory of shape (T * m,).
-        initial_outputs (np.ndarray): The initial output trajectory of shape (T * p,).
-        input_matrix_past (np.ndarray): The past input trajectories of shape (T * m, N),
-                                        where N is the number of past trajectories.
-        output_matrix_past (np.ndarray): The past output trajectories of shape (T * p, N).
+        initial_inputs (np.ndarray): The initial input trajectory of shape (T
+        * m,).
+        initial_outputs (np.ndarray): The initial output trajectory of shape
+        (T * p,).
+        input_matrix_past (np.ndarray): The past input trajectories of shape
+        (T * m, N),
+                                        where N is the number of past
+                                        trajectories.
+        output_matrix_past (np.ndarray): The past output trajectories of shape
+        (T * p, N).
 
     Returns:
-        np.ndarray: The normalized Euclidean distances to each past trajectory (shape (N,)).
+        np.ndarray: The normalized Euclidean distances to each past trajectory
+        (shape (N,)).
     """
 
     # Ensure shape consistency
@@ -71,7 +68,8 @@ def compute_state_space_distance(
         raise ValueError("Trajectory matrix must be 2D array.")
     if trajectory.shape[0] != trajectory_matrix.shape[0]:
         raise ValueError(
-            "Trajectory must match the first dimension of the trajectory matrix."
+            "Trajectory must match the first dimension of the \
+            trajectory matrix."
         )
 
     # print(future_outputs)
@@ -83,21 +81,20 @@ def compute_state_space_distance(
     # Compute the normalized Euclidean distance
     # distances = np.sqrt(
     #    np.sum(
-    #        ((input_matrix_past - initial_inputs[:, np.newaxis]) / std_dev_inputs_past[:, np.newaxis]) ** 2,
+    # ((input_matrix_past - initial_inputs[:, np.newaxis]) /
+    # std_dev_inputs_past[:, np.newaxis]) ** 2,
     #        axis=0)
     # )
     distances = np.sqrt(
         np.sum(
-            ((trajectory_matrix - trajectory[:, np.newaxis]) / std_dev[:, np.newaxis])
+            (
+                (trajectory_matrix - trajectory[:, np.newaxis])
+                / std_dev[:, np.newaxis]
+            )
             ** 2,
             axis=0,
         )
     )
-    # distances += np.sqrt(
-    #    np.sum(
-    #        ((output_matrix_future - future_outputs[:, np.newaxis]) / std_dev_outputs_future[:, np.newaxis]) ** 2,
-    #        axis=0)
-    # )
 
     return distances
 
@@ -110,8 +107,10 @@ def calculate_velocity_distance(
     and a matrix of training trajectories stored as columns.
 
     Args:
-        current_trajectory (np.ndarray): The current trajectory of shape (T * d,).
-        training_data_matrix (np.ndarray): The training data matrix of shape (T * d, N),
+        current_trajectory (np.ndarray): The current trajectory of shape (T *
+        d,).
+        training_data_matrix (np.ndarray): The training data matrix of shape
+        (T * d, N),
                                            where N is the number of training trajectories.
 
     Returns:
@@ -119,9 +118,13 @@ def calculate_velocity_distance(
     """
     # Ensure type safety for input arrays
     if current_trajectory.ndim != 1:
-        raise ValueError("Current trajectory must be a 1D array of shape (T * d,).")
+        raise ValueError(
+            "Current trajectory must be a 1D array of shape (T * d,)."
+        )
     if training_data_matrix.ndim != 2:
-        raise ValueError("Training data matrix must be a 2D array of shape (T * d, N).")
+        raise ValueError(
+            "Training data matrix must be a 2D array of shape (T * d, N)."
+        )
     if current_trajectory.shape[0] != training_data_matrix.shape[0]:
         raise ValueError(
             "Trajectory length (T * d) must match the first dimension of training data matrix."
@@ -129,7 +132,8 @@ def calculate_velocity_distance(
 
     # Compute the Euclidean distance between the current trajectory and each training trajectory
     distances = np.linalg.norm(
-        training_data_matrix[2::5, :] - current_trajectory[2::5, np.newaxis], axis=0
+        training_data_matrix[2::5, :] - current_trajectory[2::5, np.newaxis],
+        axis=0,
     )
 
     # Return the average distance across all training trajectories
@@ -144,8 +148,10 @@ def calculate_distance_percentiles(
     and a matrix of training trajectories stored as columns.
 
     Args:
-        current_trajectory (np.ndarray): The current trajectory of shape (T * d,).
-        training_data_matrix (np.ndarray): The training data matrix of shape (T * d, N),
+        current_trajectory (np.ndarray): The current trajectory of shape (T *
+        d,).
+        training_data_matrix (np.ndarray): The training data matrix of shape
+        (T * d, N),
                                            where N is the number of training trajectories.
 
     Returns:
@@ -153,12 +159,17 @@ def calculate_distance_percentiles(
     """
     # Ensure type safety for input arrays
     if current_trajectory.ndim != 1:
-        raise ValueError("Current trajectory must be a 1D array of shape (T * d,).")
+        raise ValueError(
+            "Current trajectory must be a 1D array of shape (T * d,)."
+        )
     if training_data_matrix.ndim != 2:
-        raise ValueError("Training data matrix must be a 2D array of shape (T * d, N).")
+        raise ValueError(
+            "Training data matrix must be a 2D array of shape (T * d, N)."
+        )
     if current_trajectory.shape[0] != training_data_matrix.shape[0]:
         raise ValueError(
-            "Trajectory length (T * d) must match the first dimension of training data matrix."
+            "Trajectory length (T * d) must match the first \
+            dimension of training data matrix."
         )
 
     # Compute the Euclidean distance between the current trajectory and each training trajectory
@@ -178,10 +189,12 @@ def calculate_dtw_distance(
     current_trajectory: np.ndarray, training_data_matrix: np.ndarray
 ) -> Tuple[float, float, float]:
     """
-    Calculates DTW-based distances between a current trajectory and training trajectories.
+    Calculates DTW-based distances between a current trajectory and training
+    trajectories.
 
     Args:
-        current_trajectory (np.ndarray): The current trajectory of shape (T * d,).
+        current_trajectory (np.ndarray): The current trajectory of shape (T *
+        d,).
         training_data_matrix (np.ndarray): The training data matrix of shape (T * d, N).
 
     Returns:
@@ -190,11 +203,17 @@ def calculate_dtw_distance(
     distances = []
     for i in range(training_data_matrix.shape[1]):
         training_trajectory = training_data_matrix[:, i].reshape(-1, 1)
-        distance = dtw.distance(current_trajectory.reshape(-1, 1), training_trajectory)
+        distance = dtw.distance(
+            current_trajectory.reshape(-1, 1), training_trajectory
+        )
         distances.append(distance)
 
     distances = np.array(distances)
-    return float(np.mean(distances)), float(np.var(distances)), float(np.std(distances))
+    return (
+        float(np.mean(distances)),
+        float(np.var(distances)),
+        float(np.std(distances)),
+    )
 
 
 def compute_curvature(x: np.ndarray, y: np.ndarray) -> np.ndarray:
@@ -229,11 +248,14 @@ def compute_curvature_distance(
     current_trajectory: np.ndarray, training_data_matrix: np.ndarray
 ) -> Tuple[float, float, float]:
     """
-    Computes the curvature distance between a trajectory and a set of training trajectories.
+    Computes the curvature distance between a trajectory and a set of training
+    trajectories.
 
     Args:
-        current_trajectory (np.ndarray): The current trajectory of shape (T, 2), where T is the number of time steps.
-        training_data_matrix (np.ndarray): Training trajectories of shape (N, T, 2),
+        current_trajectory (np.ndarray): The current trajectory of shape (T, 2),
+        where T is the number of time steps.
+        training_data_matrix (np.ndarray): Training trajectories of shape (N,
+        T, 2),
                                            where N is the number of trajectories.
 
     Returns:
@@ -289,7 +311,8 @@ def contextual_sampling(
       initial_outputs: shape (m * T_ini,), current history window
       reference_future: shape (m * Np,), desired future trajectory
       num_samples: number of trajectories to select
-      weight_matrix: (m, m) diagonal weight matrix for future outputs (optional)
+      weight_matrix: (m, m) diagonal weight matrix for future outputs
+      (optional)
       debug: if True, can plot or log sample diagnostics (requires plot utility)
 
     Returns:
@@ -299,11 +322,7 @@ def contextual_sampling(
     Dp, N = output_matrix_past.shape
     Df, N2 = output_matrix_future.shape
     assert N == N2, "Mismatched column count between past and future"
-    m = (
-        initial_outputs.shape[0] and weight_matrix.shape[0]
-        if weight_matrix is not None
-        else None
-    )
+
     # Check consistent shape assumptions
     assert Dp % initial_outputs.shape[0] == 0, "Past-horizon mismatch"
     assert Df % reference_future.shape[0] == 0, "Future-horizon mismatch"
@@ -324,7 +343,9 @@ def contextual_sampling(
         channel_weights = np.diag(weight_matrix)
         Tp = reference_future.shape[0] // channel_weights.shape[0]
         weights = np.tile(channel_weights, Tp)  # shape (Df,)
-    diffs_f = (output_matrix_future - reference_future[:, None]) * weights[:, None]
+    diffs_f = (output_matrix_future - reference_future[:, None]) * weights[
+        :, None
+    ]
     dists_f = np.linalg.norm(diffs_f, axis=0)
 
     # Combine metrics: normalized, then sum
@@ -350,16 +371,20 @@ def leverage_score_sampling(
     num_columns_to_sample: int,
 ) -> Tuple[NDArray[np.float64], NDArray[np.float64]]:
     """
-    Perform leverage score sampling to select a subset of columns from input_matrix and output_matrix
+    Perform leverage score sampling to select a subset of columns from
+    input_matrix and output_matrix
     based on leverage scores calculated from the output_matrix.
 
     Parameters:
-        input_matrix (NDArray[np.float64]): The input matrix from which corresponding columns are sampled.
-        output_matrix (NDArray[np.float64]): The output matrix used to calculate leverage scores for sampling.
+        input_matrix (NDArray[np.float64]): The input matrix from which
+        corresponding columns are sampled.
+        output_matrix (NDArray[np.float64]): The output matrix used to calculate
+        leverage scores for sampling.
         num_columns_to_sample (int): The number of columns to sample from the matrices.
 
     Returns:
-        Tuple[NDArray[np.float64], NDArray[np.float64]]: Reduced input and output matrices with the same sampled columns.
+        Tuple[NDArray[np.float64], NDArray[np.float64]]: Reduced input and output matrices
+        with the same sampled columns.
     """
     # Check if both matrices have the same number of columns
     if input_matrix.shape[1] != output_matrix.shape[1]:
@@ -400,34 +425,45 @@ def leverage_score_sampling(
 def plot_output_matrix(output_matrix):
     for idx in range(output_matrix.shape[1]):  # Loop through each trajectory
         plt.plot(
-            output_matrix[0 : 5 * 4 : 4, idx],  # X-coordinates for trajectory
-            output_matrix[1 : 5 * 4 + 1 : 4, idx],  # Y-coordinates for trajectory
+            output_matrix[0:5*4:4, idx],  # X-coordinates for trajectory
+            output_matrix[
+                1:5*4+1:4, idx
+            ],  # Y-coordinates for trajectory
             color="tab:green",
             linewidth=0.8,
-            label="Training Trajectory" if idx == 0 else None,  # Add legend only once
+            label=(
+                "Training Trajectory" if idx == 0 else None
+            ),  # Add legend only once
         )
         plt.plot(
-            output_matrix[5 * 4 :: 4, idx],  # X-coordinates for trajectory
-            output_matrix[5 * 4 + 1 :: 4, idx],  # Y-coordinates for trajectory
+            output_matrix[5*4::4, idx],  # X-coordinates for trajectory
+            output_matrix[5*4+1::4, idx],  # Y-coordinates for trajectory
             color="tab:purple",
             linewidth=0.8,
-            label="Training Trajectory" if idx == 0 else None,  # Add legend only once
+            label=(
+                "Training Trajectory" if idx == 0 else None
+            ),  # Add legend only once
         )
 
 
 def plot_contextual_sampling(
-    output_matrix, output_trajectory, sampled_output_matrix, horizon=9, num_outputs=6
+    output_matrix,
+    output_trajectory,
+    sampled_output_matrix,
+    horizon=9,
+    num_outputs=6,
 ):
     """
     Plot the output trajectory vs selected (sampled) and not selected trajectories in 3D (x, y, z).
 
     Args:
-        output_matrix (ndarray): Full matrix of shape (3*horizon, N), where each column is a trajectory.
-        output_trajectory (ndarray): Array of shape (3*horizon,) representing the current trajectory.
+        output_matrix (ndarray): Full matrix of shape (3*horizon, N), where
+        each column is a trajectory.
+        output_trajectory (ndarray): Array of shape (3*horizon,) representing the current
+        trajectory.
         sampled_output_matrix (ndarray): Subset of output_matrix, closest trajectories.
         horizon (int): Number of timesteps in each trajectory.
     """
-    from mpl_toolkits.mplot3d import Axes3D
 
     fig = plt.figure(figsize=(10, 7))
     ax = fig.add_subplot(111, projection="3d")
@@ -479,19 +515,26 @@ def plot_contextual_sampling(
 
 def make_hankel_matrix(trajectory, subtrajectory_length):
     """
-    Creates a Hankel matrix from a given trajectory and specified subtrajectory length. A Hankel matrix is
-    constructed to represent overlapping windows (subtrajectories) of a fixed size, extracted from the input
-    trajectory. The subtrajectories are flattened and stored as columns of the matrix.
+    Creates a Hankel matrix from a given trajectory and specified
+    subtrajectory length. A Hankel matrix is
+    constructed to represent overlapping windows (subtrajectories) of a fixed
+    size, extracted from the input
+    trajectory. The subtrajectories are flattened and stored as columns of the
+    matrix.
 
     Args:
-        trajectory (np.ndarray): An array representing the input trajectory with shape
-            (trajectory_length, number_of_values_per_timestep). The trajectory is assumed to be
+        trajectory (np.ndarray): An array representing the input trajectory
+        with shape
+            (trajectory_length, number_of_values_per_timestep). The trajectory
+            is assumed to be
             a sequence of observations, where each observation consists of one or more values.
-        subtrajectory_length (int): The length of each subtrajectory to be extracted from the input trajectory.
+        subtrajectory_length (int): The length of each subtrajectory to be
+        extracted from the input trajectory.
             This determines the size of the window for creating subtrajectories.
 
     Returns:
-        np.ndarray: A 2D array representing the Hankel matrix, where each column corresponds to a flattened
+        np.ndarray: A 2D array representing the Hankel matrix, where each column corresponds to a
+        flattened
             subtrajectory of the specified length.
     """
     # Define parameters
@@ -510,7 +553,9 @@ def make_hankel_matrix(trajectory, subtrajectory_length):
     )
 
     for i in range(number_of_subtrajectories):
-        hankel_matrix[:, i] = trajectory[i : i + subtrajectory_length, :].flatten("C")
+        hankel_matrix[:, i] = trajectory[
+            i:i + subtrajectory_length, :
+        ].flatten("C")
 
     return hankel_matrix
 
@@ -519,21 +564,26 @@ def make_input_output_matrices(
     data_matrix, estimation_horizon, prediction_horizon, number_of_inputs
 ):
     """
-    Generates input-output matrices suitable for trajectory-based modeling by converting
-    a given data matrix into Hankel matrices. This is achieved by splitting the data
+    Generates input-output matrices suitable for trajectory-based modeling by
+    converting
+    a given data matrix into Hankel matrices. This is achieved by splitting
+    the data
     matrix into input and output components and creating subtrajectories.
 
     Args:
-        data_matrix: The complete data matrix. The first columns represent input variables,
+        data_matrix: The complete data matrix. The first columns represent
+        input variables,
             and the remaining columns represent output variables.
         estimation_horizon: A positive integer representing the time horizon for estimation,
             i.e., the input segment length.
-        prediction_horizon: A positive integer representing the time horizon for prediction,
+        prediction_horizon: A positive integer representing the time horizon
+        for prediction,
             i.e., the output segment length.
 
     Returns:
         A tuple containing two elements:
-        - input_hankel_matrix: The Hankel matrix representing inputs over sliding
+        - input_hankel_matrix: The Hankel matrix representing inputs over
+        sliding
           trajectories of specified length.
         - output_hankel_matrix: The Hankel matrix representing outputs over sliding
           trajectories of specified length.
@@ -546,8 +596,12 @@ def make_input_output_matrices(
 
     subtrajectory_length = estimation_horizon + prediction_horizon
 
-    input_hankel_matrix = make_hankel_matrix(input_matrix, subtrajectory_length)
-    output_hankel_matrix = make_hankel_matrix(output_matrix, subtrajectory_length)
+    input_hankel_matrix = make_hankel_matrix(
+        input_matrix, subtrajectory_length
+    )
+    output_hankel_matrix = make_hankel_matrix(
+        output_matrix, subtrajectory_length
+    )
 
     return input_hankel_matrix, output_hankel_matrix
 
@@ -571,10 +625,14 @@ def make_control_affine_input_output_matrices(
     output_matrix = data_matrix[:, number_of_inputs:]
 
     # Ensure input/output lengths match
-    assert input_matrix.shape[0] == output_matrix.shape[0], "Mismatched time steps"
+    assert (
+        input_matrix.shape[0] == output_matrix.shape[0]
+    ), "Mismatched time steps"
 
     # Compute Δu
-    incremental_input_matrix = input_matrix[1:] - input_matrix[:-1]  # shape (T-1, m)
+    incremental_input_matrix = (
+        input_matrix[1:] - input_matrix[:-1]
+    )  # shape (T-1, m)
 
     # Create extended output vector [y_k, u_k]
     extended_output_matrix = np.hstack(
@@ -596,17 +654,18 @@ def make_control_affine_input_output_matrices(
 def read_data(filename):
     """
     Reads data from a CSV file and returns it as a NumPy array. The function assumes the file uses
-    a space (' ') as the delimiter and ignores the first row, which is intended to hold a parameter.
+    a space (' ') as the delimiter and ignores the first row, which is
+    intended to hold a parameter.
 
     Args:
         filename (str): The path to the CSV file to be read.
 
     Returns:
-        np.ndarray: A NumPy array containing the data from the file, with each row representing a line
+        np.ndarray: A NumPy array containing the data from the file, with each row
+        representing a line
         in the file.
     """
     # Initialize variables to store parameter value and data matrix
-    sample_time = None
     data_matrix = []
 
     # Open the CSV file
@@ -732,21 +791,28 @@ def deterministic_leverage_score_sampling(
     NDArray[np.float64],
 ):
     """
-    Performs deterministic leverage score sampling on the input and output matrices, reducing their dimensions
-    by selecting columns with the largest leverage scores. Leverage scores are computed using Singular Value
-    Decomposition (SVD). The selection process ensures that the most important columns according to these scores
+    Performs deterministic leverage score sampling on the input and output matrices,
+    reducing their dimensions
+    by selecting columns with the largest leverage scores. Leverage scores are
+    computed using Singular Value
+    Decomposition (SVD). The selection process ensures that the most important
+    columns according to these scores
     are retained.
 
     Args:
-        input_matrix (NDArray[np.float64]): The input matrix with rows as features and columns as samples.
-        output_matrix (NDArray[np.float64]): The output matrix with rows as features and columns as samples,
+        input_matrix (NDArray[np.float64]): The input matrix with rows as
+        features and columns as samples.
+        output_matrix (NDArray[np.float64]): The output matrix with rows as
+        features and columns as samples,
             aligned with the input_matrix by the number of respective columns.
-        num_columns_to_sample (int): The number of columns to be selected based on leverage scores.
+        num_columns_to_sample (int): The number of columns to be selected
+        based on leverage scores.
 
     Returns:
         Tuple[NDArray[np.float64], NDArray[np.float64]]: A tuple containing two matrices:
             - The reduced input matrix consisting of the selected columns.
-            - The reduced output matrix consisting of the corresponding selected columns.
+            - The reduced output matrix consisting of the corresponding
+            selected columns.
 
     Raises:
         ValueError: If the input and output matrices do not have the same number of columns.
@@ -791,7 +857,9 @@ def deterministic_leverage_score_sampling(
     )
 
 
-def normalize_data(input_matrix, output_matrix, init_horizon, num_inputs, num_outputs):
+def normalize_data(
+    input_matrix, output_matrix, init_horizon, num_inputs, num_outputs
+):
     input_mean = np.zeros(num_inputs)
     input_std = np.ones(num_inputs)
     output_mean = np.zeros(num_outputs)
@@ -809,7 +877,14 @@ def normalize_data(input_matrix, output_matrix, init_horizon, num_inputs, num_ou
             output_matrix[i::num_outputs, :] - output_mean[i]
         ) / output_std[i]
 
-    return input_matrix, output_matrix, input_mean, input_std, output_mean, output_std
+    return (
+        input_matrix,
+        output_matrix,
+        input_mean,
+        input_std,
+        output_mean,
+        output_std,
+    )
 
 
 def normalize_affine_data(
@@ -821,8 +896,12 @@ def normalize_affine_data(
     output_mean = np.zeros(num_outputs)
     output_std = np.ones(num_outputs)
     for i in range(num_inputs):
-        input_mean[i] = np.mean(output_matrix[true_num_outputs + i :: num_outputs, :])
-        input_std[i] = np.std(output_matrix[true_num_outputs + i :: num_outputs, :])
+        input_mean[i] = np.mean(
+            output_matrix[true_num_outputs + i::num_outputs, :]
+        )
+        input_std[i] = np.std(
+            output_matrix[true_num_outputs + i::num_outputs, :]
+        )
         input_matrix[i::num_inputs, :] = (
             input_matrix[i::num_inputs, :] - input_mean[i]
         ) / input_std[i]
@@ -833,7 +912,14 @@ def normalize_affine_data(
             output_matrix[i::num_outputs, :] - output_mean[i]
         ) / output_std[i]
 
-    return input_matrix, output_matrix, input_mean, input_std, output_mean, output_std
+    return (
+        input_matrix,
+        output_matrix,
+        input_mean,
+        input_std,
+        output_mean,
+        output_std,
+    )
 
 
 def normalize_inputs(inputs, mean, std, num_inputs):

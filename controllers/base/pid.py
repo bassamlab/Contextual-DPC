@@ -1,5 +1,7 @@
 class PID:
-    def __init__(self, kp, ki=0.0, kd=0.0, dt=0.01, output_limits=(None, None)):
+    def __init__(
+        self, kp, ki=0.0, kd=0.0, dt=0.01, output_limits=(None, None)
+    ):
         self.kp = kp
         self.ki = ki
         self.kd = kd
@@ -18,7 +20,9 @@ class PID:
         self.integral += error * self.dt
         derivative = (error - self.prev_error) / self.dt
 
-        output = self.kp * error + self.ki * self.integral + self.kd * derivative
+        output = (
+            self.kp * error + self.ki * self.integral + self.kd * derivative
+        )
 
         # Clamp output
         min_out, max_out = self.output_limits

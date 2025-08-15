@@ -1,4 +1,3 @@
-import os
 import numpy as np
 import xml.etree.ElementTree as etxml
 import pkg_resources
@@ -9,7 +8,8 @@ from gym_pybullet_drones.utils.enums import DroneModel
 class BaseControl(object):
     """Base class for control.
 
-    Implements `__init__()`, `reset(), and interface `computeControlFromState()`,
+    Implements `__init__()`, `reset(), and interface
+    `computeControlFromState()`,
     the main method `computeControl()` should be implemented by its subclasses.
 
     """
@@ -27,7 +27,7 @@ class BaseControl(object):
             The gravitational acceleration in m/s^2.
 
         """
-        #### Set general use constants #############################
+        # Set general use constants #############################
         self.DRONE_MODEL = drone_model
         """DroneModel: The type of drone to control."""
         self.GRAVITY = g * self._getURDFParameter("m")
@@ -176,16 +176,29 @@ class BaseControl(object):
         ]
         if not all(hasattr(self, attr) for attr in ATTR_LIST):
             print(
-                "[ERROR] in BaseControl.setPIDCoefficients(), not all PID coefficients exist as attributes in the instantiated control class."
+                "[ERROR] in BaseControl.setPIDCoefficients(), not all PID coefficients "
+                "exist as attributes in the instantiated control class."
             )
             exit()
         else:
-            self.P_COEFF_FOR = self.P_COEFF_FOR if p_coeff_pos is None else p_coeff_pos
-            self.I_COEFF_FOR = self.I_COEFF_FOR if i_coeff_pos is None else i_coeff_pos
-            self.D_COEFF_FOR = self.D_COEFF_FOR if d_coeff_pos is None else d_coeff_pos
-            self.P_COEFF_TOR = self.P_COEFF_TOR if p_coeff_att is None else p_coeff_att
-            self.I_COEFF_TOR = self.I_COEFF_TOR if i_coeff_att is None else i_coeff_att
-            self.D_COEFF_TOR = self.D_COEFF_TOR if d_coeff_att is None else d_coeff_att
+            self.P_COEFF_FOR = (
+                self.P_COEFF_FOR if p_coeff_pos is None else p_coeff_pos
+            )
+            self.I_COEFF_FOR = (
+                self.I_COEFF_FOR if i_coeff_pos is None else i_coeff_pos
+            )
+            self.D_COEFF_FOR = (
+                self.D_COEFF_FOR if d_coeff_pos is None else d_coeff_pos
+            )
+            self.P_COEFF_TOR = (
+                self.P_COEFF_TOR if p_coeff_att is None else p_coeff_att
+            )
+            self.I_COEFF_TOR = (
+                self.I_COEFF_TOR if i_coeff_att is None else i_coeff_att
+            )
+            self.D_COEFF_TOR = (
+                self.D_COEFF_TOR if d_coeff_att is None else d_coeff_att
+            )
 
     ################################################################################
 
@@ -206,11 +219,13 @@ class BaseControl(object):
             The value of the parameter.
 
         """
-        #### Get the XML tree of the drone model to control ########
+        # Get the XML tree of the drone model to control ########
         URDF = self.DRONE_MODEL.value + ".urdf"
-        path = pkg_resources.resource_filename("gym_pybullet_drones", "assets/" + URDF)
+        path = pkg_resources.resource_filename(
+            "gym_pybullet_drones", "assets/" + URDF
+        )
         URDF_TREE = etxml.parse(path).getroot()
-        #### Find and return the desired parameter #################
+        # Find and return the desired parameter #################
         if parameter_name == "m":
             return float(URDF_TREE[1][0][1].attrib["value"])
         elif parameter_name in ["ixx", "iyy", "izz"]:

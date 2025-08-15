@@ -9,8 +9,8 @@
 # copies of the Software, and to permit persons to whom the Software is
 # furnished to do so, subject to the following conditions:
 
-# The above copyright notice and this permission notice shall be included in all
-# copies or substantial portions of the Software.
+# The above copyright notice and this permission notice shall be included in
+# all copies or substantial portions of the Software.
 
 # THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 # IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
@@ -27,19 +27,13 @@ Author: Hongrui Zheng, Johannes Betz, Ahmad Amine, Julius Beerwerth
 Last Modified: 15/10/24
 """
 
-import math
-from dataclasses import dataclass, field
-from typing import Tuple
-from numpy.typing import NDArray
-import csv
-import matplotlib.pyplot as plt
+
 import cvxpy
+import matplotlib.pyplot as plt
 import numpy as np
-import copy
-from scipy.linalg import block_diag
-from scipy.sparse import block_diag, csc_matrix, diags
+
 from collections import deque
-from controllers.vehicle.configs import vehicle_dpc_config
+from dataclasses import dataclass
 
 
 @dataclass
@@ -70,7 +64,8 @@ class DPCPredictor:
         mass, l_f, l_r, h_CoG, c_f, c_r, Iz, mu
 
     Attributes:
-        waypoints (numpy.ndarray [N x 4]): static list of waypoints, columns are [x, y, velocity, heading]
+        waypoints (numpy.ndarray [N x 4]): static list of waypoints, columns
+        are [x, y, velocity, heading]
     """
 
     def __init__(
@@ -107,7 +102,9 @@ class DPCPredictor:
         if self.config.DEBUG:
             self.fig, self.ax = plt.subplots()
 
-    def predict_outputs(self, initial_inputs, normalized_outputs, future_inputs):
+    def predict_outputs(
+        self, initial_inputs, normalized_outputs, future_inputs
+    ):
 
         # Define CVXPY Variables
         outputs = cvxpy.Variable(
@@ -133,13 +130,18 @@ class DPCPredictor:
         objective += lambda_sigma_y * cvxpy.quad_form(
             cvxpy.vec(sigma_y, "F"),
             np.diag(
-                np.ones(self.config.NUM_OUTPUTS * self.config.INITIALIZATION_HORIZON)
+                np.ones(
+                    self.config.NUM_OUTPUTS
+                    * self.config.INITIALIZATION_HORIZON
+                )
             ),
         )
         objective += lambda_sigma_u * cvxpy.quad_form(
             cvxpy.vec(sigma_u, "F"),
             np.diag(
-                np.ones(self.config.NUM_INPUTS * self.config.INITIALIZATION_HORIZON)
+                np.ones(
+                    self.config.NUM_INPUTS * self.config.INITIALIZATION_HORIZON
+                )
             ),
         )
         # objective = cvxpy.norm1(g)
@@ -147,22 +149,24 @@ class DPCPredictor:
         # Constraints based on DeePC's input/output matrices
         constraints = [
             self.data.input_matrix[
-                : self.config.INITIALIZATION_HORIZON * self.config.NUM_INPUTS, :
+                : self.config.INITIALIZATION_HORIZON * self.config.NUM_INPUTS,
+                :,
             ]
             @ g
             == cvxpy.vec(initial_inputs, "F") + cvxpy.vec(sigma_u, "F"),
             self.data.output_matrix[
-                : self.config.INITIALIZATION_HORIZON * self.config.NUM_OUTPUTS, :
+                : self.config.INITIALIZATION_HORIZON * self.config.NUM_OUTPUTS,
+                :,
             ]
             @ g
             == cvxpy.vec(normalized_outputs, "F") + cvxpy.vec(sigma_y, "F"),
             self.data.input_matrix[
-                self.config.INITIALIZATION_HORIZON * self.config.NUM_INPUTS :
+                self.config.INITIALIZATION_HORIZON * self.config.NUM_INPUTS:
             ]
             @ g
             == cvxpy.vec(future_inputs, "F"),
             self.data.output_matrix[
-                self.config.INITIALIZATION_HORIZON * self.config.NUM_OUTPUTS :
+                self.config.INITIALIZATION_HORIZON * self.config.NUM_OUTPUTS:
             ]
             @ g
             == cvxpy.vec(outputs, "F"),

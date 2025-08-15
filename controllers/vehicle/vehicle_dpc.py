@@ -9,7 +9,8 @@
 # copies of the Software, and to permit persons to whom the Software is
 # furnished to do so, subject to the following conditions:
 
-# The above copyright notice and this permission notice shall be included in all
+# The above copyright notice and this permission notice shall be included in
+all
 # copies or substantial portions of the Software.
 
 # THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
@@ -23,7 +24,8 @@
 """
 Data-driven Predictive waypoint tracker
 
-Author: Hongrui Zheng, Johannes Betz, Ahmad Amine, Julius Beerwerth, Julius Tischbein
+Author: Hongrui Zheng, Johannes Betz, Ahmad Amine, Julius Beerwerth, Julius
+Tischbein
 Last Modified: 2025-06-18
 """
 
@@ -94,20 +96,28 @@ class State:
 
 class VehicleDPC:
     """
-    Represents a Deep Predictive Control (DeePC) based kinematic planner for vehicle
+    Represents a Deep Predictive Control (DeePC) based kinematic planner for
+    vehicle
     trajectory optimization.
 
-    The class employs a data-driven predictive control (DeePC) approach to generate reference
-    trajectory and control inputs for a vehicle’s motion. It considers vehicle dynamics,
-    current states, waypoints, and configuration parameters. The planner operates in
-    a receding horizon framework and produces a sequence of optimized control actions.
+    The class employs a data-driven predictive control (DeePC) approach to
+    generate reference
+    trajectory and control inputs for a vehicle’s motion. It considers vehicle
+    dynamics,
+    current states, waypoints, and configuration parameters. The planner
+    operates in
+    a receding horizon framework and produces a sequence of optimized control
+    actions.
 
     Attributes:
-        config: Configuration object defining parameters for DeePC, such as prediction
-            horizon (PREDICTION_HORIZON), initialization intervals (INITIALIZATION_HORIZON), and time step (DPREDICTION_HORIZON).
+        config: Configuration object defining parameters for DeePC, such as
+        prediction
+            horizon (PREDICTION_HORIZON), initialization intervals
+            (INITIALIZATION_HORIZON), and time step (DPREDICTION_HORIZON).
         deepc_acceleration (list[float]): List representing the acceleration commands
             over the prediction horizon.
-        deepc_steering_angle (list[float]): List representing the steering angle commands
+        deepc_steering_angle (list[float]): List representing the steering
+        angle commands
             over the prediction horizon.
         waypoints: Waypoint data containing x-coordinates, y-coordinates, yaw angles,
             and velocities (list of arrays or None).
@@ -133,20 +143,26 @@ class VehicleDPC:
         debug=False,
     ):
         """
-        Initializes an object with parameters, configuration, and data for managing
+        Initializes an object with parameters, configuration, and data for
+        managing
         and calculating vehicle dynamics, using a receding horizon approach for
-        trajectory planning. Maintains reference points, current states, input/output
+        trajectory planning. Maintains reference points, current states,
+        input/output
         history, and intermediate results required for model predictive control (DeePC).
 
         Args:
-            track: Track object containing the racing line and geometrical details
-                   including x-coordinates, y-coordinates, yaws, and velocities.
+            track: Track object containing the racing line and geometrical
+            details
+                   including x-coordinates, y-coordinates, yaws, and
+                   velocities.
             data: Arbitrary structure or object containing input or sensor data
                   required for various computations and path planning processes.
-            config: Configuration object for controlling various model parameters,
+            config: Configuration object for controlling various model
+            parameters,
                     including horizon and initialization details. Defaults to
                     `deepc_config_angle()`.
-            params: ndarray containing physical or dynamic vehicle parameters such as
+            params: ndarray containing physical or dynamic vehicle parameters
+            such as
                     mass, wheelbase, and other quantities necessary for models and
                     calculations. Defaults to a predefined array of length 8.
             debug: Boolean flag enabling or disabling debug mode for additional
@@ -174,12 +190,18 @@ class VehicleDPC:
                     self.config.NUM_INPUTS,
                 )
             )
-            self.config.NUM_OUTPUTS = self.config.NUM_OUTPUTS + self.config.NUM_INPUTS
+            self.config.NUM_OUTPUTS = (
+                self.config.NUM_OUTPUTS + self.config.NUM_INPUTS
+            )
             self.config.Q_K = np.diag(
-                np.concatenate((np.diag(self.config.Q_K), np.diag(self.config.R_K)))
+                np.concatenate(
+                    (np.diag(self.config.Q_K), np.diag(self.config.R_K))
+                )
             )
             self.config.Q_FK = np.diag(
-                np.concatenate((np.diag(self.config.Q_FK), np.diag(self.config.R_K)))
+                np.concatenate(
+                    (np.diag(self.config.Q_FK), np.diag(self.config.R_K))
+                )
             )
             self.config.R_K = self.config.R_DK
             self.config.R_DK = np.zeros_like(self.config.R_DK)
@@ -274,9 +296,13 @@ class VehicleDPC:
         self.initial_inputs = []
         self.initial_outputs = []
         for i in range(config.NUM_INPUTS):
-            self.initial_inputs.append(deque(maxlen=config.INITIALIZATION_HORIZON))
+            self.initial_inputs.append(
+                deque(maxlen=config.INITIALIZATION_HORIZON)
+            )
         for i in range(config.NUM_OUTPUTS):
-            self.initial_outputs.append(deque(maxlen=config.INITIALIZATION_HORIZON))
+            self.initial_outputs.append(
+                deque(maxlen=config.INITIALIZATION_HORIZON)
+            )
         self.last_acceleration = 0.0
         self.ref_path = None
         self.predicted_x = None
@@ -293,12 +319,17 @@ class VehicleDPC:
 
     def plan(self, states, waypoints=None):
         """
-        Plans the motion of the vehicle based on its current state and optional waypoints.
+        Plans the motion of the vehicle based on its current state and
+        optional waypoints.
 
-        The method computes the reference and predicted paths for the vehicle and provides the
-        next velocity and acceleration actions required for the controller. If waypoints are
-        provided, they are validated and used for planning. The process also involves handling
-        vehicle pose adjustments to normalize theta within the range [-π, π]. If insufficient
+        The method computes the reference and predicted paths for the vehicle
+        and provides the
+        next velocity and acceleration actions required for the controller. If
+        waypoints are
+        provided, they are validated and used for planning. The process also
+        involves handling
+        vehicle pose adjustments to normalize theta within the range [-π, π].
+        If insufficient
         data is available or vehicle velocity is below a threshold, default values are used.
 
         Args:
@@ -311,7 +342,8 @@ class VehicleDPC:
                 - "ang_vel_z": Angular velocity (yaw rate) of the vehicle.
                 - "delta": Steering angle of the vehicle.
                 - "beta": Slip angle of the vehicle.
-            waypoints (np.ndarray, optional): A numpy array of shape (N, m), where N is the
+            waypoints (np.ndarray, optional): A numpy array of shape (N, m),
+            where N is the
                 number of waypoints and m >= 3. Each waypoint should define a position (x, y, v).
                 Defaults to None.
 
@@ -319,10 +351,13 @@ class VehicleDPC:
             tuple: Contains the following elements:
                 - v_steering (float): Predicted steering velocity command.
                 - acceleration (float): Predicted acceleration command.
-                - deepc_ref_path_x (list or None): X-coordinates of the reference trajectory.
-                - deepc_ref_path_y (list or None): Y-coordinates of the reference trajectory.
+                - deepc_ref_path_x (list or None): X-coordinates of the
+                reference trajectory.
+                - deepc_ref_path_y (list or None): Y-coordinates of the
+                reference trajectory.
                 - deepc_ref_path_v (list or None): Velocity profile of the reference trajectory.
-                - deepc_ref_path_yaw (list or None): Yaw profile of the reference trajectory.
+                - deepc_ref_path_yaw (list or None): Yaw profile of the
+                reference trajectory.
 
         Raises:
             ValueError: If `waypoints` is provided but is not a (N, m) numpy array with m >= 3.
@@ -371,7 +406,9 @@ class VehicleDPC:
         # Check for the correct waypoint initialization
         if waypoints is not None:
             if waypoints.shape[1] < 3 or len(waypoints.shape) != 2:
-                raise ValueError("Waypoints needs to be a (Nxm), m >= 3, numpy array!")
+                raise ValueError(
+                    "Waypoints needs to be a (Nxm), m >= 3, numpy array!"
+                )
             self.waypoints = waypoints
         else:
             if self.waypoints is None:
@@ -407,13 +444,18 @@ class VehicleDPC:
         ].copy()
 
         if self.config.ALIGNMENT:
-            initial_outputs = align_vehicle_outputs(initial_outputs, current_output)
+            initial_outputs = align_vehicle_outputs(
+                initial_outputs, current_output
+            )
             reference_trajectory = align_vehicle_outputs(
                 reference_trajectory, current_output
             )
         if self.config.NORMALIZATION:
             initial_inputs = normalize_inputs(
-                initial_inputs, self.input_mean, self.input_std, self.config.NUM_INPUTS
+                initial_inputs,
+                self.input_mean,
+                self.input_std,
+                self.config.NUM_INPUTS,
             )
             initial_outputs = normalize_outputs(
                 initial_outputs,
@@ -453,7 +495,10 @@ class VehicleDPC:
                 inputs, self.input_mean, self.input_std, self.config.NUM_INPUTS
             )
             outputs = denormalize_outputs(
-                outputs, self.output_mean, self.output_std, self.config.NUM_OUTPUTS
+                outputs,
+                self.output_mean,
+                self.output_std,
+                self.config.NUM_OUTPUTS,
             )
 
         # Get vehicle states
@@ -479,7 +524,12 @@ class VehicleDPC:
         if self.config.ALIGNMENT:
             [self.predicted_x, self.predicted_y, deepc_vel, predicted_yaw] = (
                 unalign_vehicle_outputs(
-                    [self.predicted_x, self.predicted_y, deepc_vel, predicted_yaw],
+                    [
+                        self.predicted_x,
+                        self.predicted_y,
+                        deepc_vel,
+                        predicted_yaw,
+                    ],
                     current_output,
                 )
             )
@@ -487,9 +537,6 @@ class VehicleDPC:
         acceleration = self.deepc_acceleration[0]
         self.last_acceleration = acceleration
 
-        # self.deepc_steering_angle[0] and vehicle_state.delta describe the current steering angle ([rad]).
-        # As control input we need steering velocity ([rad]/[s]).
-        # steering_vel == steering velocity to get from vehicle_state.delta to self.deepc_steering_angle[0] in one ts.
         steering_vel = (
             self.deepc_steering_angle[0] - vehicle_state.delta
         ) / self.config.DTK
@@ -504,21 +551,29 @@ class VehicleDPC:
         self, state: State, reference_trajectory: list[np.ndarray]
     ) -> np.ndarray:
         """
-        Calculates the reference trajectory for a kinematic model using the provided state
-        and reference course parameters. The function computes the nearest setpoint on
-        the reference trajectory and creates a path of pre-defined length based on the
+        Calculates the reference trajectory for a kinematic model using the
+        provided state
+        and reference course parameters. The function computes the nearest
+        setpoint on
+        the reference trajectory and creates a path of pre-defined length
+        based on the
         current state, velocity, and reference trajectory properties.
 
         Args:
-            state: Current state of the vehicle, including position, velocity, and yaw.
-                The state object should have attributes x, y, v (velocity), and yaw
+            state: Current state of the vehicle, including position, velocity,
+            and yaw.
+                The state object should have attributes x, y, v (velocity),
+                and yaw
                 (current orientation in radians).
-            reference_trajectory: List of numpy arrays defining the reference trajectory:
+            reference_trajectory: List of numpy arrays defining the reference
+            trajectory:
                 - reference_trajectory[0]: Array of x-coordinates denoting the reference course
                 - reference_trajectory[1]: Array of y-coordinates denoting the reference course
-                - reference_trajectory[2]: Array of yaw angles corresponding to the reference course points
+                - reference_trajectory[2]: Array of yaw angles corresponding
+                to the reference course points
                             Must be wrapped to the range [-π, π]
-                - reference_trajectory[3]: Array of speed profile values for each coordinate
+                - reference_trajectory[3]: Array of speed profile values for
+                each coordinate
 
         Returns:
             np.ndarray: Reference trajectory array, organized into rows representing
@@ -561,7 +616,9 @@ class VehicleDPC:
 
         return new_reference_trajectory
 
-    def vehicle_constraints(self, initial_inputs, initial_outputs, inputs, outputs):
+    def vehicle_constraints(
+        self, initial_inputs, initial_outputs, inputs, outputs
+    ):
         """
         Default constraints if no system-specific constraints function is passed.
         This can be as strict or relaxed as needed.

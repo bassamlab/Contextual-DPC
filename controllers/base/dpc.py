@@ -52,11 +52,14 @@ class dpc_data:
 
 class DPC:
     """
-    Represents a general Data-driven Predictive Controller (DPC) for trajectory tracking.
+    Represents a general Data-driven Predictive Controller (DPC) for
+    trajectory tracking.
 
     Attributes:
-        config: Configuration object defining parameters for DeePC, such as prediction
-            horizon (PREDICTION_HORIZON), initialization intervals (INITIALIZATION_HORIZON), and time step (DPREDICTION_HORIZON).
+        config: Configuration object defining parameters for DeePC, such as
+        prediction
+            horizon (PREDICTION_HORIZON), initialization intervals
+            (INITIALIZATION_HORIZON), and time step (DPREDICTION_HORIZON).
         data: data matrices used for prediction
         initial_inputs: Input history used for initialization in DeePC (list of deques).
         initial_outputs: Output state history used for initialization in DeePC
@@ -73,10 +76,12 @@ class DPC:
         debug=False,
     ):
         """
-        Initializes an object with parameters, configuration, and data for managing
+        Initializes an object with parameters, configuration, and data for
+        managing
         and calculating vehicle dynamics, using a receding horizon approach for
         trajectory planning. Maintains reference points, current states, input/output
-        history, and intermediate results required for model predictive control (DeePC).
+        history, and intermediate results required for model predictive
+        control (DeePC).
 
         Args:
             data: data matrices used for prediction.
@@ -96,13 +101,13 @@ class DPC:
             : self.config.INITIALIZATION_HORIZON * self.config.NUM_INPUTS
         ]
         self.full_input_matrix_future = self.data.input_matrix[
-            self.config.INITIALIZATION_HORIZON * self.config.NUM_INPUTS :
+            self.config.INITIALIZATION_HORIZON * self.config.NUM_INPUTS:
         ]
         self.full_output_matrix_past = self.data.output_matrix[
             : self.config.INITIALIZATION_HORIZON * self.config.NUM_OUTPUTS
         ]
         self.full_output_matrix_future = self.data.output_matrix[
-            self.config.INITIALIZATION_HORIZON * self.config.NUM_OUTPUTS :
+            self.config.INITIALIZATION_HORIZON * self.config.NUM_OUTPUTS:
         ]
 
         self.debug = debug
@@ -119,14 +124,17 @@ class DPC:
     def initialize_dpc_problem(self):
         """
         Initializes the data-enabled predictive control (DeePC) problem with the necessary
-        variables, parameters, matrices, and constraints for trajectory optimization.
+        variables, parameters, matrices, and constraints for trajectory
+        optimization.
 
         The function normalizes initial positions and heading angles, samples trajectories based on
         a specified strategy, and divides trajectory matrices into past and future components.
         It then establishes the framework for a DeePC optimization problem
-        by initializing input, output, reference, and slack variables, setting up the objective function,
-        and applying necessary constraints. The DeePC formulation includes penalization
-        for deviation from a reference trajectory, control input influence, regularization, and slack variables.
+        by initializing input, output, reference, and slack variables, setting up the objective
+        function,        and applying necessary constraints. The DeePC formulation includes
+        penalization
+        for deviation from a reference trajectory, control input influence, regularization, and
+        slack variables.
 
         Attributes:
             data (object): Contains input and output trajectory matrices used for initialization
@@ -169,7 +177,9 @@ class DPC:
             (self.config.NUM_INPUTS, self.config.PREDICTION_HORIZON)
         )  # DeePC slack variable
 
-        objective = 0.0  # Objective value of the optimization problem, set to zero
+        objective = (
+            0.0  # Objective value of the optimization problem, set to zero
+        )
         constraints = []  # Create constraints array
 
         # DeePC Initialize contextual matrices
@@ -250,7 +260,9 @@ class DPC:
         )
 
         # Initializes block diagonal form of R = [R, R, ..., R] (NU*T, NU*T)
-        R_block = block_diag(tuple([self.config.R_K] * self.config.PREDICTION_HORIZON))
+        R_block = block_diag(
+            tuple([self.config.R_K] * self.config.PREDICTION_HORIZON)
+        )
 
         # Initializes block diagonal form of Rd = [Rd, ..., Rd] (NU*(T-1), NU*(T-1))
         Rd_block = block_diag(
@@ -275,9 +287,11 @@ class DPC:
         # Objective 1: Influence of the control inputs: Inputs u multiplied by the penalty R
         objective += cvxpy.quad_form(cvxpy.vec(self.future_inputs), R_block)
 
-        # Objective 2: Deviation of the vehicle from the reference trajectory weighted by Q, including final Timestep T weighted by Qf
+        # Objective 2: Deviation of the vehicle from the reference trajectory
+        # weighted by Q, including final Timestep T weighted by Qf
         objective += cvxpy.quad_form(
-            cvxpy.vec(self.future_ouputs) - cvxpy.vec(self.reference_trajectory),
+            cvxpy.vec(self.future_ouputs)
+            - cvxpy.vec(self.reference_trajectory),
             Q_block,
         )
 
@@ -290,7 +304,8 @@ class DPC:
         objective += (
             trajecetory_weight_penalty
             * cvxpy.quad_form(
-                self.trajectory_weights, np.diag(np.ones(self.number_of_trajectories))
+                self.trajectory_weights,
+                np.diag(np.ones(self.number_of_trajectories)),
             )
             * self.config.NUM_TRAJ
         )
@@ -299,22 +314,30 @@ class DPC:
         objective += output_slack_penalty * cvxpy.quad_form(
             cvxpy.vec(self.output_slack_past),
             np.diag(
-                np.ones(self.config.NUM_OUTPUTS * self.config.INITIALIZATION_HORIZON)
+                np.ones(
+                    self.config.NUM_OUTPUTS
+                    * self.config.INITIALIZATION_HORIZON
+                )
             ),
         )
         objective += input_slack_penalty * cvxpy.quad_form(
             cvxpy.vec(self.input_slack_past),
             np.diag(
-                np.ones(self.config.NUM_INPUTS * self.config.INITIALIZATION_HORIZON)
+                np.ones(
+                    self.config.NUM_INPUTS * self.config.INITIALIZATION_HORIZON
+                )
             ),
         )
 
         # Constraint 1: DeePC trajectory matrices
         constraints += [
             self.input_matrix_past @ self.trajectory_weights
-            == cvxpy.vec(self.initial_inputs),  # + cvxpy.vec(self.input_slack_past),
+            == cvxpy.vec(
+                self.initial_inputs
+            ),  # + cvxpy.vec(self.input_slack_past),
             self.output_matrix_past @ self.trajectory_weights
-            == cvxpy.vec(self.initial_outputs) + cvxpy.vec(self.output_slack_past),
+            == cvxpy.vec(self.initial_outputs)
+            + cvxpy.vec(self.output_slack_past),
             self.input_matrix_future @ self.trajectory_weights
             == cvxpy.vec(self.future_inputs),
             self.output_matrix_future @ self.trajectory_weights
@@ -336,7 +359,7 @@ class DPC:
         )
 
         # Sample trajectories or dont
-        if self.config.SAMPLING == None:
+        if self.config.SAMPLING is None:
             self.input_matrix_past.value = self.full_input_matrix_past[
                 :, : self.config.NUM_TRAJ
             ]
@@ -376,16 +399,22 @@ class DPC:
                 self.config.NUM_TRAJ,
             )
         # Create the optimization problem in CVXPY and setup the woR_Kspace
-        self.dpc_problem = cvxpy.Problem(cvxpy.Minimize(objective), constraints)
+        self.dpc_problem = cvxpy.Problem(
+            cvxpy.Minimize(objective), constraints
+        )
 
-    def solve_dpc_problem(self, reference_trajectory, initial_inputs, initial_outputs):
+    def solve_dpc_problem(
+        self, reference_trajectory, initial_inputs, initial_outputs
+    ):
         """
         Solves a data-enabled predictive control (DeePC) problem for a kinematic model by setting up
-        the optimization problem, sampling trajectories, normalizing data, and obtaining the
+        the optimization problem, sampling trajectories, normalizing data, and
+        obtaining the
         results of optimized states and control inputs.
 
         Args:
-            ref_traj: The reference trajectory for the vehicle to follow, expressed as a
+            ref_traj: The reference trajectory for the vehicle to follow,
+            expressed as a
                 sequence of states over time.
             x0: The current initial state of the vehicle.
             initial_inputs: The initial control inputs applied to the vehicle.
@@ -410,25 +439,7 @@ class DPC:
 
         # Apply contextual sampling or use initially sampled trajectories
         if self.config.SAMPLING == "contextual":
-            """
-            distances = dp.compute_state_space_distance(np.concatenate((np.matrix.flatten(self.initial_inputs.value,
-                                                                                          order='F'),
-                                                                        np.matrix.flatten(self.initial_outputs.value,
-                                                                                          order='F'),
-                                                                        np.matrix.flatten(self.reference_trajectory.value,
-                                                                                          order='F'))),
-                                                        np.vstack((self.full_input_matrix_past, self.full_output_matrix_past, self.full_output_matrix_future)))
-
-            # select the trajectories most "similar" to the test trajectory
-            selected_indices = np.argsort(distances)[:self.config.NUM_TRAJ]  # Indices of the N closest trajectories
-            selected_indices = np.sort(selected_indices)
-            """
-            # selected_indices = contextual_sampling(np.vstack((self.full_output_matrix_past, self.full_output_matrix_future)),
-            #                                       np.concatenate((np.matrix.flatten(self.initial_outputs.value,
-            #                                                                              order='F'),
-            #                                                       np.matrix.flatten(self.reference_trajectory.value,
-            #                                                                             order='F'))), self.config.NUM_TRAJ, self.config.Q_K, self.config.DEBUG)
-            selected_indices = contextual_sampling(
+             selected_indices = contextual_sampling(
                 self.full_output_matrix_past,
                 self.full_output_matrix_future,
                 np.matrix.flatten(self.initial_outputs.value, order="F"),
@@ -474,7 +485,9 @@ class DPC:
 
         else:
             print("Error: Cannot solve optimization problem...")
-            self.dpc_problem.solve(solver=cvxpy.OSQP, verbose=True, warm_start=True)
+            self.dpc_problem.solve(
+                solver=cvxpy.OSQP, verbose=True, warm_start=True
+            )
             future_inputs, future_ouputs = None, None
             # TODO add debug plot
 

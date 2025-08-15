@@ -29,9 +29,13 @@ class DronePositionController(BaseControl):
 
         """
         super().__init__(drone_model=drone_model, g=g)
-        if self.DRONE_MODEL != DroneModel.CF2X and self.DRONE_MODEL != DroneModel.CF2P:
+        if (
+            self.DRONE_MODEL != DroneModel.CF2X
+            and self.DRONE_MODEL != DroneModel.CF2P
+        ):
             print(
-                "[ERROR] in DSLPIDControl.__init__(), DSLPIDControl requires DroneModel.CF2X or DroneModel.CF2P"
+                "[ERROR] in DSLPIDControl.__init__(), DSLPIDControl requires DroneModel.CF2X "
+                "or DroneModel.CF2P"
             )
             exit()
         self.P_COEFF_FOR = np.array([0.4, 0.4, 1.25])
@@ -46,7 +50,12 @@ class DronePositionController(BaseControl):
         self.MAX_PWM = 65535
         if self.DRONE_MODEL == DroneModel.CF2X:
             self.MIXER_MATRIX = np.array(
-                [[-0.5, -0.5, -1], [-0.5, 0.5, 1], [0.5, 0.5, -1], [0.5, -0.5, 1]]
+                [
+                    [-0.5, -0.5, -1],
+                    [-0.5, 0.5, 1],
+                    [0.5, 0.5, -1],
+                    [0.5, -0.5, 1],
+                ]
             )
         elif self.DRONE_MODEL == DroneModel.CF2P:
             self.MIXER_MATRIX = np.array(
@@ -63,9 +72,9 @@ class DronePositionController(BaseControl):
 
         """
         super().reset()
-        #### Store the last roll, pitch, and yaw ###################
+        # Store the last roll, pitch, and yaw ###################
         self.last_rpy = np.zeros(3)
-        #### Initialized PID control variables #####################
+        # Initialized PID control variables #####################
         self.last_pos_e = np.zeros(3)
         self.integral_pos_e = np.zeros(3)
         self.last_rpy_e = np.zeros(3)
@@ -172,13 +181,15 @@ class DronePositionController(BaseControl):
             The current position error.
 
         """
-        cur_rotation = np.array(p.getMatrixFromQuaternion(cur_quat)).reshape(3, 3)
+        cur_rotation = np.array(p.getMatrixFromQuaternion(cur_quat)).reshape(
+            3, 3
+        )
         pos_e = target_pos - cur_pos
         vel_e = target_vel - cur_vel
         self.integral_pos_e = self.integral_pos_e + pos_e * control_timestep
         self.integral_pos_e = np.clip(self.integral_pos_e, -2.0, 2.0)
         self.integral_pos_e[2] = np.clip(self.integral_pos_e[2], -0.15, 0.15)
-        #### PID target thrust #####################################
+        # PID target thrust #####################################
         target_thrust = (
             np.multiply(self.P_COEFF_FOR, pos_e)
             + np.multiply(self.I_COEFF_FOR, self.integral_pos_e)
@@ -190,7 +201,9 @@ class DronePositionController(BaseControl):
             math.sqrt(scalar_thrust / (4 * self.KF)) - self.PWM2RPM_CONST
         ) / self.PWM2RPM_SCALE
         target_z_ax = target_thrust / np.linalg.norm(target_thrust)
-        target_x_c = np.array([math.cos(target_rpy[2]), math.sin(target_rpy[2]), 0])
+        target_x_c = np.array(
+            [math.cos(target_rpy[2]), math.sin(target_rpy[2]), 0]
+        )
         target_y_ax = np.cross(target_z_ax, target_x_c) / np.linalg.norm(
             np.cross(target_z_ax, target_x_c)
         )
@@ -198,7 +211,7 @@ class DronePositionController(BaseControl):
         target_rotation = (
             np.vstack([target_x_ax, target_y_ax, target_z_ax])
         ).transpose()
-        #### Target rotation #######################################
+        # Target rotation #######################################
         target_euler = (Rotation.from_matrix(target_rotation)).as_euler(
             "XYZ", degrees=False
         )
@@ -223,12 +236,16 @@ class DronePositionController(BaseControl):
         Returns
         -------
         ndarray
-            (4,1)-shaped array of integers containing the PWM (not RPMs) to apply to each of the 4 motors.
+            (4,1)-shaped array of integers containing the PWM (not RPMs) to apply to each of the
+             4 motors.
 
         """
         DIM = len(np.array(thrust))
         pwm = np.clip(
-            (np.sqrt(np.array(thrust) / (self.KF * (4 / DIM))) - self.PWM2RPM_CONST)
+            (
+                np.sqrt(np.array(thrust) / (self.KF * (4 / DIM)))
+                - self.PWM2RPM_CONST
+            )
             / self.PWM2RPM_SCALE,
             self.MIN_PWM,
             self.MAX_PWM,

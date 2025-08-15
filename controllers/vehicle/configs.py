@@ -4,11 +4,16 @@ import numpy as np
 
 @dataclass
 class vehicle_dpc_config:
-    NUM_OUTPUTS: int = 4  # length of kinematic state vector: z = [x, y, v, yaw]
-    NUM_INPUTS: int = 2  # length of input vector: u = = [steering speed, acceleration]
+    NUM_OUTPUTS: int = (
+        4  # length of kinematic state vector: z = [x, y, v, yaw]
+    )
+    NUM_INPUTS: int = (
+        2  # length of input vector: u = = [steering speed, acceleration]
+    )
     PREDICTION_HORIZON: int = 10  # finite time horizon length kinematic
     INITIALIZATION_HORIZON: int = (
-        5  # number of past inputs and outputs used for implicit state estimation
+        5  # number of past inputs and outputs used for implicit state
+           # estimation
     )
     NUM_TRAJ = 70  # number of trajectories to sample from the data matrix
     R_K: list = field(
