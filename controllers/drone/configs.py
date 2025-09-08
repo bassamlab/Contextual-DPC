@@ -37,5 +37,6 @@ class drone_dpc_config:
     NORMALIZATION = True
     ALIGNMENT = True
     CONTROL_AFFINE = True
+    PERSISTENTLY_EXCITING = True
     DEBUG = False
     VERBOSE = False

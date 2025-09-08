@@ -358,46 +358,55 @@ class DPC:
             self.future_ouputs,
         )
 
+        if self.config.PERSISTENTLY_EXCITING:
+            self.config.NUM_BASE_TRAJ = (self.config.INITIALIZATION_HORIZON+self.config.PREDICTION_HORIZON)*self.config.NUM_INPUTS
+            self.config.NUM_TRAJ = self.config.NUM_TRAJ - self.config.NUM_BASE_TRAJ
+            selected_indices = deterministic_leverage_score_sampling(np.vstack([self.full_input_matrix_past, self.full_input_matrix_future]), self.config.NUM_BASE_TRAJ)
+            not_selected_indices = np.setdiff1d(np.arange(self.full_input_matrix_past.shape[1]), selected_indices)
+            self.base_input_matrix_past = self.full_input_matrix_past[:, selected_indices]
+            self.base_input_matrix_future = self.full_input_matrix_future[:, selected_indices]
+            self.base_output_matrix_past = self.full_output_matrix_past[:, selected_indices]
+            self.base_output_matrix_future = self.full_output_matrix_future[:, selected_indices]
+            self.full_input_matrix_past = self.full_input_matrix_past[:, not_selected_indices]
+            self.full_output_matrix_past = self.full_output_matrix_past[:, not_selected_indices]
+            self.full_input_matrix_future = self.full_input_matrix_future[:, not_selected_indices]
+            self.full_output_matrix_future = self.full_output_matrix_future[:, not_selected_indices]
+
         # Sample trajectories or dont
-        if self.config.SAMPLING is None:
-            self.input_matrix_past.value = self.full_input_matrix_past[
-                :, : self.config.NUM_TRAJ
-            ]
-            self.input_matrix_future.value = self.full_input_matrix_future[
-                :, : self.config.NUM_TRAJ
-            ]
-            self.output_matrix_past.value = self.full_output_matrix_past[
-                :, : self.config.NUM_TRAJ
-            ]
-            self.output_matrix_future.value = self.full_output_matrix_future[
-                :, : self.config.NUM_TRAJ
-            ]
-        elif self.config.SAMPLING == "random":
+        if self.config.SAMPLING == "random":
             (
-                self.input_matrix_past.value,
-                self.output_matrix_past.value,
-                self.input_matrix_future.value,
-                self.output_matrix_future.value,
+                selected_indices
             ) = random_sampling(
-                self.full_input_matrix_past,
+                np.vstack([self.full_input_matrix_past,
                 self.full_output_matrix_past,
                 self.full_input_matrix_future,
-                self.full_output_matrix_future,
+                self.full_output_matrix_future]),
                 self.config.NUM_TRAJ,
             )
         elif self.config.SAMPLING == "leverage":
             (
-                self.input_matrix_past.value,
-                self.output_matrix_past.value,
-                self.input_matrix_future.value,
-                self.output_matrix_future.value,
+                selected_indices
             ) = deterministic_leverage_score_sampling(
-                self.full_input_matrix_past,
+                np.vstack([self.full_input_matrix_past,
                 self.full_output_matrix_past,
                 self.full_input_matrix_future,
-                self.full_output_matrix_future,
+                self.full_output_matrix_future,]),
                 self.config.NUM_TRAJ,
             )
+        else:
+            selected_indices = np.arange(self.config.NUM_TRAJ)
+
+        if self.config.PERSISTENTLY_EXCITING:
+            self.input_matrix_past.value = np.hstack([self.base_input_matrix_past, self.full_input_matrix_past[:, selected_indices]])
+            self.input_matrix_future.value = np.hstack([self.base_input_matrix_future, self.full_input_matrix_future[:, selected_indices]])
+            self.output_matrix_past.value = np.hstack([self.base_output_matrix_past, self.full_output_matrix_past[:, selected_indices]])
+            self.output_matrix_future.value = np.hstack([self.base_output_matrix_future, self.full_output_matrix_future[:, selected_indices]])
+        else:
+            self.input_matrix_past.value = self.full_input_matrix_past[:, selected_indices]
+            self.input_matrix_future.value = self.full_input_matrix_future[:, selected_indices]
+            self.output_matrix_past.value = self.full_output_matrix_past[:, selected_indices]
+            self.output_matrix_future.value = self.full_output_matrix_future[:, selected_indices]
+
         # Create the optimization problem in CVXPY and setup the woR_Kspace
         self.dpc_problem = cvxpy.Problem(
             cvxpy.Minimize(objective), constraints
@@ -439,28 +448,29 @@ class DPC:
 
         # Apply contextual sampling or use initially sampled trajectories
         if self.config.SAMPLING == "contextual":
-             selected_indices = contextual_sampling(
+            selected_indices = contextual_sampling(
                 self.full_output_matrix_past,
                 self.full_output_matrix_future,
                 np.matrix.flatten(self.initial_outputs.value, order="F"),
                 np.matrix.flatten(self.reference_trajectory.value, order="F"),
                 self.config.NUM_TRAJ,
                 self.config.Q_K,
-                self.config.DEBUG,
-            )
+                self.config.DEBUG)
 
-            self.input_matrix_past.value = self.full_input_matrix_past[
-                :, selected_indices
-            ]
-            self.input_matrix_future.value = self.full_input_matrix_future[
-                :, selected_indices
-            ]
-            self.output_matrix_past.value = self.full_output_matrix_past[
-                :, selected_indices
-            ]
-            self.output_matrix_future.value = self.full_output_matrix_future[
-                :, selected_indices
-            ]
+            if self.config.PERSISTENTLY_EXCITING:
+                self.input_matrix_past.value = np.hstack(
+                    [self.base_input_matrix_past, self.full_input_matrix_past[:, selected_indices]])
+                self.input_matrix_future.value = np.hstack(
+                    [self.base_input_matrix_future, self.full_input_matrix_future[:, selected_indices]])
+                self.output_matrix_past.value = np.hstack(
+                    [self.base_output_matrix_past, self.full_output_matrix_past[:, selected_indices]])
+                self.output_matrix_future.value = np.hstack(
+                    [self.base_output_matrix_future, self.full_output_matrix_future[:, selected_indices]])
+            else:
+                self.input_matrix_past.value = self.full_input_matrix_past[:, selected_indices]
+                self.input_matrix_future.value = self.full_input_matrix_future[:, selected_indices]
+                self.output_matrix_past.value = self.full_output_matrix_past[:, selected_indices]
+                self.output_matrix_future.value = self.full_output_matrix_future[:, selected_indices]
 
         # Solve the optimization problem in CVXPY
         # Solver selections: cvxpy.OSQP; cvxpy.GUROBI

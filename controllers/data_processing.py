@@ -703,15 +703,9 @@ def get_nparray_from_matrix(x):
 
 
 def random_sampling(
-    input_matrix_past: NDArray[np.float64],
-    output_matrix_past: NDArray[np.float64],
-    input_matrix_future: NDArray[np.float64],
-    output_matrix_future: NDArray[np.float64],
+    matrix: NDArray[np.float64],
     num_columns_to_sample: int,
 ) -> (
-    NDArray[np.float64],
-    NDArray[np.float64],
-    NDArray[np.float64],
     NDArray[np.float64],
 ):
     """
@@ -744,50 +738,21 @@ def random_sampling(
         ValueError: If `num_columns_to_sample` is greater than the number of
             columns in the matrices.
     """
-    # Check if both matrices have the same number of columns
-    if input_matrix_past.shape[1] != output_matrix_past.shape[1]:
-        raise ValueError(
-            "Input and output matrices must have the same number of columns."
-        )
-    if input_matrix_future.shape[1] != output_matrix_future.shape[1]:
-        raise ValueError(
-            "Input and output matrices must have the same number of columns."
-        )
-
-    if num_columns_to_sample > input_matrix_past.shape[1]:
-        raise ValueError(
-            "num_columns_to_sample cannot be greater than the number of columns in the matrices."
-        )
 
     # Randomly select indices without leverage scores
     selected_indices = np.random.choice(
-        input_matrix_past.shape[1], size=num_columns_to_sample, replace=False
+        matrix.shape[1], size=num_columns_to_sample, replace=False
     )
 
-    # Select the same columns from both matrices
-    sampled_input_matrix_past = input_matrix_past[:, selected_indices]
-    sampled_output_matrix_past = output_matrix_past[:, selected_indices]
-    sampled_input_matrix_future = input_matrix_future[:, selected_indices]
-    sampled_output_matrix_future = output_matrix_future[:, selected_indices]
-
     return (
-        sampled_input_matrix_past,
-        sampled_output_matrix_past,
-        sampled_input_matrix_future,
-        sampled_output_matrix_future,
+        selected_indices
     )
 
 
 def deterministic_leverage_score_sampling(
-    input_matrix_past: NDArray[np.float64],
-    output_matrix_past: NDArray[np.float64],
-    input_matrix_future: NDArray[np.float64],
-    output_matrix_future: NDArray[np.float64],
+    matrix: NDArray[np.float64],
     num_columns_to_sample: int,
 ) -> (
-    NDArray[np.float64],
-    NDArray[np.float64],
-    NDArray[np.float64],
     NDArray[np.float64],
 ):
     """
@@ -818,23 +783,6 @@ def deterministic_leverage_score_sampling(
         ValueError: If the input and output matrices do not have the same number of columns.
         ValueError: If num_columns_to_sample exceeds the number of columns in the matrices.
     """
-    # Check if both matrices have the same number of columns
-    if input_matrix_past.shape[1] != output_matrix_past.shape[1]:
-        raise ValueError(
-            "Input and output matrices must have the same number of columns."
-        )
-    if input_matrix_future.shape[1] != output_matrix_future.shape[1]:
-        raise ValueError(
-            "Input and output matrices must have the same number of columns."
-        )
-
-    if num_columns_to_sample > input_matrix_past.shape[1]:
-        raise ValueError(
-            "num_columns_to_sample cannot be greater than the number of columns in the matrices."
-        )
-
-    matrix = np.vstack([output_matrix_past, output_matrix_future])
-
     # Compute leverage scores using SVD on the output matrix
     U, s, Vt = np.linalg.svd(matrix, full_matrices=False)
     leverage_scores = np.sum(Vt**2, axis=0)
@@ -843,18 +791,7 @@ def deterministic_leverage_score_sampling(
     selected_indices = np.argsort(leverage_scores)[-num_columns_to_sample:]
     selected_indices = np.sort(selected_indices)
 
-    # Select the same columns from both matrices
-    sampled_input_matrix_past = input_matrix_past[:, selected_indices]
-    sampled_output_matrix_past = output_matrix_past[:, selected_indices]
-    sampled_input_matrix_future = input_matrix_future[:, selected_indices]
-    sampled_output_matrix_future = output_matrix_future[:, selected_indices]
-
-    return (
-        sampled_input_matrix_past,
-        sampled_output_matrix_past,
-        sampled_input_matrix_future,
-        sampled_output_matrix_future,
-    )
+    return selected_indices
 
 
 def normalize_data(

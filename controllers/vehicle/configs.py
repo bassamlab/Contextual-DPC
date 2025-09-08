@@ -48,6 +48,7 @@ class vehicle_dpc_config:
     ALIGNMENT = True
     NORMALIZATION = True
     CONTROL_AFFINE = True
+    PERSISTENTLY_EXCITING = True
     PLOT_WINDOW_SIZE = (600, 600)
     DEBUG = False
     VERBOSE = False
