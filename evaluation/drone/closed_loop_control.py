@@ -29,12 +29,14 @@ DEFAULT_OBSTACLES = False
 DEFAULT_SIMULATION_FREQ_HZ = 250
 DEFAULT_CONTROL_FREQ_HZ = 250
 DEFAULT_PLANNER_FREQ_HZ = 25
-DEFAULT_DURATION_SEC = 10
+DEFAULT_DURATION_SEC = 20
 DEFAULT_OUTPUT_FOLDER = 'results/drone'
 DEFAULT_COLAB = False
+DEFAULT_LOGGING = True
 
 CONTROLLER = "dpc"
 
+PLOT_REF = True
 NOISE = False
 WIND = True
 
@@ -59,8 +61,16 @@ def run(drone=DEFAULT_DRONES,
         control_freq_hz=DEFAULT_CONTROL_FREQ_HZ,
         duration_sec=DEFAULT_DURATION_SEC,
         output_folder=DEFAULT_OUTPUT_FOLDER,
-        colab=DEFAULT_COLAB
+        colab=DEFAULT_COLAB,
+        logging=DEFAULT_LOGGING,
+        config=None,
+        seed=None
         ):
+    if seed is not None:
+        rng = np.random.default_rng(seed)
+    else:
+        rng = np.random.default_rng(0)
+
     #### Initialize the simulation #############################
     H = .6
     H_STEP = .05
@@ -86,6 +96,7 @@ def run(drone=DEFAULT_DRONES,
             drone_target_pos[i, 0] = R * np.sin(t + phase_shift) + INIT_XYZS[j, 0]  # X
             drone_target_pos[i, 1] = R * np.sin(t + phase_shift) * np.cos(t + phase_shift) + INIT_XYZS[j, 1]  # Y
             drone_target_pos[i, 2] = INIT_XYZS[j, 2] + 0.2 * np.sin(2 * (t + phase_shift))  # Z wiggle
+            #drone_target_pos[i, 2] = 0.6
 
         TARGET_POS.append(drone_target_pos)
 
@@ -95,17 +106,19 @@ def run(drone=DEFAULT_DRONES,
                          if f.startswith('inputs_outputs') and f.endswith('.csv')]
     data = read_data(f'data/drone/inputs_outputs{max(numbers_filenames)}.csv')
 
-    config = drone_dpc_config()
+    if config is None:
+        config = drone_dpc_config()
     planner = DroneDPC(TARGET_POS[0], data, config)
 
     initial_inputs = []
     initial_outputs = []
-    initial_incremental_inputs = []
-    initial_extended_outputs = []
+    last_two_inputs = []
     for i in range(config.NUM_INPUTS):
         initial_inputs.append(deque(maxlen=config.INITIALIZATION_HORIZON))
     for i in range(config.NUM_OUTPUTS):
         initial_outputs.append(deque(maxlen=config.INITIALIZATION_HORIZON))
+    for i in range(config.NUM_INPUTS):
+        last_two_inputs.append(deque(maxlen=2))
 
     #### Create the environment ################################
     env = CtrlAviary(drone_model=drone,
@@ -126,11 +139,12 @@ def run(drone=DEFAULT_DRONES,
     PYB_CLIENT = env.getPyBulletClient()
 
     #### Initialize the logger #################################
-    logger = Logger(logging_freq_hz=control_freq_hz,
-                    num_drones=num_drones,
-                    output_folder=output_folder,
-                    colab=colab
-                    )
+    if logging:
+        logger = Logger(logging_freq_hz=control_freq_hz,
+                        num_drones=num_drones,
+                        output_folder=output_folder,
+                        colab=colab
+                        )
 
     drone_ids = getattr(env, 'DRONE_IDS', None) or getattr(env, '_drone_ids', None)
     if drone_ids is None:
@@ -175,24 +189,25 @@ def run(drone=DEFAULT_DRONES,
                     )
                 else:
                     start_measurement = True
-                    references[0].append(TARGET_POS[j][wp_counters[j], 0])
-                    references[1].append(TARGET_POS[j][wp_counters[j], 1])
-                    references[2].append(TARGET_POS[j][wp_counters[j], 2])
                     match CONTROLLER:
                         case "dpc":
-                            roll, pitch, yaw, thrust, pred_x, pred_y, pred_z = planner.plan(initial_inputs,
+                            roll, pitch, yaw, thrust, pred_x, pred_y, pred_z = planner.plan(obs[j], initial_inputs,
                                                                                             initial_outputs)
                             target_rpy[j] = [roll[0], pitch[0], yaw[0]]
                             target_thrust[j] = thrust[0]
-                            for t in range(len(pred_x) - 1):
-                                p.addUserDebugLine(
-                                    lineFromXYZ=[pred_x[t], pred_y[t], pred_z[t]],
-                                    lineToXYZ=[pred_x[t + 1], pred_y[t + 1], pred_z[t + 1]],
-                                    lineColorRGB=[0, 0, 1],  # blue
-                                    lineWidth=2,
-                                    lifeTime=1,
-                                    physicsClientId=PYB_CLIENT
-                                )
+                            if PLOT_REF:
+                                for t in range(2):#range(len(pred_x) - 1):
+                                    p.addUserDebugLine(
+                                        lineFromXYZ=[pred_x[t], pred_y[t], pred_z[t]],
+                                        lineToXYZ=[pred_x[t + 1], pred_y[t + 1], pred_z[t + 1]],
+                                        lineColorRGB=[0, 0, 1],  # blue
+                                        lineWidth=2,
+                                        lifeTime=100,
+                                        physicsClientId=PYB_CLIENT
+                                    )
+                            references[0].append(planner.ref_path[0, 0])
+                            references[1].append(planner.ref_path[1, 0])
+                            references[2].append(planner.ref_path[2, 0])
                         case "pid":
                             target_rpy[j], target_thrust[j] = position_ctrl[j].computeRPYandThrust(
                                 control_timestep=env.CTRL_TIMESTEP,
@@ -203,6 +218,9 @@ def run(drone=DEFAULT_DRONES,
                                 # target_pos=INIT_XYZS[j, :] + TARGET_POS[wp_counters[j], :],
                                 target_rpy=INIT_RPYS[j, :]
                             )
+                            references[0].append(TARGET_POS[j][planner.waypoint_counter, 0])
+                            references[1].append(TARGET_POS[j][planner.waypoint_counter, 1])
+                            references[2].append(TARGET_POS[j][planner.waypoint_counter, 2])
 
             action[j, :] = attitude_ctrl[j].computeRPM(control_timestep=env.CTRL_TIMESTEP,
                                                        cur_quat=obs[j][3:7],
@@ -254,11 +272,15 @@ def run(drone=DEFAULT_DRONES,
                 initial_outputs[4].append(target_rpy[j][1])
                 initial_outputs[5].append(target_rpy[j][2])
                 initial_outputs[6].append(target_thrust[j])
-                if len(initial_outputs[0]) >= 2:
-                    initial_inputs[0].append(initial_outputs[3][-1] - initial_outputs[3][-2])
-                    initial_inputs[1].append(initial_outputs[4][-1] - initial_outputs[4][-2])
-                    initial_inputs[2].append(initial_outputs[5][-1] - initial_outputs[5][-2])
-                    initial_inputs[3].append(initial_outputs[6][-1] - initial_outputs[6][-2])
+                last_two_inputs[0].append(target_rpy[j][0])
+                last_two_inputs[1].append(target_rpy[j][1])
+                last_two_inputs[2].append(target_rpy[j][2])
+                last_two_inputs[3].append(target_thrust[j])
+                if len(last_two_inputs[0]) >= 2:
+                    initial_inputs[0].append(last_two_inputs[0][-1] - last_two_inputs[0][-2])
+                    initial_inputs[1].append(last_two_inputs[1][-1] - last_two_inputs[1][-2])
+                    initial_inputs[2].append(last_two_inputs[2][-1] - last_two_inputs[2][-2])
+                    initial_inputs[3].append(last_two_inputs[3][-1] - last_two_inputs[3][-2])
             else:
                 initial_inputs[0].append(target_rpy[j][0])
                 initial_inputs[1].append(target_rpy[j][1])
@@ -279,33 +301,51 @@ def run(drone=DEFAULT_DRONES,
             #### Go to the next way point and loop #####################
             for j in range(num_drones):
                 wp_counters[j] = wp_counters[j] + 1 if wp_counters[j] < (NUM_WP - 1) else 0
-                p.addUserDebugText(
-                    text="X",
-                    textPosition=TARGET_POS[j][wp_counters[j], :],
-                    textColorRGB=[1, 0, 0],
-                    textSize=1.5,
-                    lifeTime=1,
-                    physicsClientId=PYB_CLIENT
-                )
+                if PLOT_REF:
+                    # p.addUserDebugText(
+                    #     text="X",
+                    #     textPosition=TARGET_POS[j][planner.waypoint_counter, :],
+                    #     textColorRGB=[1, 0, 0],
+                    #     textSize=1.5,
+                    #     lifeTime=1,
+                    #     physicsClientId=PYB_CLIENT
+                    # )
+                    if planner.ref_path is not None:
+                        ref_traj = planner.ref_path  # shape (7, T)
+                        for t in range(2):#range(ref_traj.shape[1] - 1):
+                            p.addUserDebugLine(
+                                lineFromXYZ=ref_traj[0:3, t].tolist(),
+                                lineToXYZ=ref_traj[0:3, t + 1].tolist(),
+                                lineColorRGB=[1, 0, 0],
+                                lineWidth=2,
+                                lifeTime=100,
+                                physicsClientId=PYB_CLIENT,
+                            )
 
         #### Log the simulation ####################################
         if i%DEFAULT_SIMULATION_FREQ_HZ == 0:
             for j in range(num_drones):
-                logger.log(drone=j,
-                           timestamp=i / env.CTRL_FREQ,
-                           state=obs[j],
-                           control=np.hstack(
-                               [TARGET_POS[j][wp_counters[j], 0:2], INIT_XYZS[j, 2], INIT_RPYS[j, :], np.zeros(6)])
-                           # control=np.hstack([INIT_XYZS[j, :]+TARGET_POS[wp_counters[j], :], INIT_RPYS[j, :], np.zeros(6)])
-                           )
+                if logging:
+                    logger.log(drone=j,
+                               timestamp=i / env.CTRL_FREQ,
+                               state=obs[j],
+                               control=np.hstack(
+                                   [TARGET_POS[j][wp_counters[j], 0:2], INIT_XYZS[j, 2], INIT_RPYS[j, :], np.zeros(6)])
+                               # control=np.hstack([INIT_XYZS[j, :]+TARGET_POS[wp_counters[j], :], INIT_RPYS[j, :], np.zeros(6)])
+                               )
 
             #### Printout ##############################################
-            env.render()
+            #env.render()
 
         #### Sync the simulation ###################################
         if gui:
             sync(i, START, env.CTRL_TIMESTEP)
 
+        if planner.total_loops > 0:
+            print(planner.waypoint_counter)
+            print(len(planner.waypoints))
+            print("Reached goal!")
+            break
     #### Close the environment #################################
     env.close()
 
@@ -314,7 +354,9 @@ def run(drone=DEFAULT_DRONES,
     err = meas - ref
     norm_e = np.linalg.norm(err, axis=1)
     rmse = np.sqrt(np.mean(norm_e**2))
-    print(rmse)
+    print(f"RMSE: {rmse}")
+
+    return rmse
 
 
     #### Save the simulation results ###########################
