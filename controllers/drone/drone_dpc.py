@@ -1,3 +1,5 @@
+from copy import deepcopy
+
 import numpy as np
 from matplotlib import pyplot as plt, cm
 
@@ -32,6 +34,9 @@ class DroneDPC:
         self.config = config
         self.waypoints = waypoints
         self.waypoint_counter = 0
+        self.total_loops = 0
+        self.ref_time_s = 0.0
+        self.ref_path = None
 
         if self.config.CONTROL_AFFINE:
             self.full_input_matrix, self.full_output_matrix = (
@@ -116,11 +121,12 @@ class DroneDPC:
             constraint_callback=self.drone_constraints,
         )
 
-    def plan(self, initial_inputs, initial_outputs, reference_trajectory=None):
+    def plan(self, state, initial_inputs, initial_outputs, reference_trajectory=None):
         if reference_trajectory is not None:
             reference_trajectory = reference_trajectory
         else:
-            reference_trajectory = self.calc_ref_traj()
+            reference_trajectory = self.calc_ref_traj(self.waypoints)
+        self.ref_path = deepcopy(reference_trajectory)
 
         initial_inputs = np.array(initial_inputs)
         initial_outputs = np.array(initial_outputs)
@@ -210,22 +216,274 @@ class DroneDPC:
 
         return roll, pitch, yaw, thrust, x, y, z
 
-    def calc_ref_traj(self):
-        self.waypoint_counter = (
-            self.waypoint_counter + 1
-            if self.waypoint_counter < (len(self.waypoints) - 1)
-            else 0
-        )
-        target_position = self.waypoints[self.waypoint_counter]
+    def calc_ref_traj(
+            self,
+            reference_trajectory,           # Nx3 [[x,y,z], ...]
+            *,
+            ref_speed_mps: float = 0.25,           # target cruise speed (m/s)
+            accel_mps2: float = 2.0,        # linear acceleration (m/s^2) from standstill
+            closed: bool = True,
+            step_scale: float = 1.0,        # multiply dt to control sampling stride
+    ) -> np.ndarray:
+        """
+        Build a (NUM_OUTPUTS, T) reference by moving along the path with:
+          - v(t) ramps linearly from 0 with accel_mps2 up to ref_speed_mps,
+          - then cruises at ref_speed_mps.
+        Sampling is based on the class's internal call counter (ignores drone state).
 
-        reference_trajectory = np.zeros(
-            [self.config.NUM_OUTPUTS, self.config.PREDICTION_HORIZON]
-        )
-        reference_trajectory[0, :] = target_position[0]
-        reference_trajectory[1, :] = target_position[1]
-        reference_trajectory[2, :] = target_position[2]
+        Returns:
+            np.ndarray with shape (self.config.NUM_OUTPUTS, T)
+              rows 0..2 : x_ref, y_ref, z_ref
+              rows 3..  : zeros
+        """
+        # --- Validate inputs & coerce path ---
+        path = np.asarray(reference_trajectory, dtype=float)
+        if path.ndim != 2 or path.shape[1] != 3:
+            raise ValueError("reference_trajectory must be shape (N,3).")
+        if path.shape[0] < 2:
+            raise ValueError("Need at least 2 waypoints.")
+        if ref_speed_mps <= 0:
+            raise ValueError("ref_speed_mps must be > 0.")
+        if accel_mps2 <= 0:
+            # fall back to pure constant-speed behavior
+            accel_mps2 = np.inf  # i.e., ramp ends instantly
 
-        return reference_trajectory
+        dt = float(self.config.DTK)
+        T  = int(self.config.PREDICTION_HORIZON)
+        eps = 1e-12
+
+        # --- Build segments (optionally close the loop) ---
+        if closed:
+            seg_starts = path
+            seg_ends   = np.vstack([path[1:], path[0:1]])
+        else:
+            seg_starts = path[:-1]
+            seg_ends   = path[1:]
+
+        v_seg   = seg_ends - seg_starts
+        seg_len = np.linalg.norm(v_seg, axis=1)
+        keep    = seg_len > eps
+        if not np.any(keep):
+            raise ValueError("All path segments are zero length.")
+        seg_starts, v_seg, seg_len = seg_starts[keep], v_seg[keep], seg_len[keep]
+
+        nodes_s   = np.concatenate([[0.0], np.cumsum(seg_len)])
+        total_len = nodes_s[-1]
+        if total_len <= eps:
+            raise ValueError("Total path length is zero.")
+
+        # --- Reference kinematics: s(t) from standstill with linear ramp then cruise ---
+        # Ramp duration
+        t_ramp = ref_speed_mps / accel_mps2  # time to hit cruise speed
+
+        # Piecewise-analytic arclength since reset:
+        # s(t) = 0.5*a*t^2 for t <= t_ramp
+        # s(t) = 0.5*a*t_ramp^2 + v_ref*(t - t_ramp) for t > t_ramp
+        half_a_tr2 = 0.5 * accel_mps2 * t_ramp * t_ramp  # = 0.5 * v_ref^2 / a
+
+        def s_of_t(t):
+            t = np.asarray(t, dtype=float)
+            before = t <= t_ramp
+            s = np.empty_like(t, dtype=float)
+            s[before]  = 0.5 * accel_mps2 * t[before] ** 2
+            s[~before] = half_a_tr2 + ref_speed_mps * (t[~before] - t_ramp)
+            return s
+
+        # --- Times for current call ---
+        dt_eff = dt * float(step_scale)
+        t0 = self.ref_time_s  # elapsed "reference time" at start of this call
+
+        k = np.arange(1, T + 1, dtype=float)
+        t_samples = t0 + k * dt_eff  # future sample times within this horizon
+        self.ref_time_s += dt_eff
+
+        # Distance advanced across the horizon relative to t0
+        s0_abs = s_of_t(t0)
+        s_abs  = s_of_t(t_samples)
+        ds     = s_abs - s0_abs  # (T,)
+
+        wraps_this_call = 0
+        if closed:
+            loops_prev = int(np.floor(s0_abs / total_len))
+            loops_now = int(np.floor(s_abs[0] / total_len))
+            wraps_this_call = max(0, loops_now - loops_prev)
+
+        self.total_loops = self.total_loops + wraps_this_call
+        self.wraps_last_call = wraps_this_call
+
+        # Starting arclength along the path at time t0
+        if closed:
+            s0_path = float(np.mod(s0_abs, total_len))
+            s_targets = np.mod(s0_path + ds, total_len)
+        else:
+            s0_path = float(np.clip(s0_abs, 0.0, total_len - eps))
+            s_targets = np.clip(s0_path + ds, 0.0, total_len - eps)
+
+        # --- Interpolate polyline at s_targets ---
+        idx = np.searchsorted(nodes_s, s_targets, side="right") - 1
+        idx = np.clip(idx, 0, len(seg_len) - 1)
+        s_local = np.minimum(s_targets - nodes_s[idx], seg_len[idx] - eps)
+        tau = (s_local / seg_len[idx])[:, None]       # (T,1)
+        pts = seg_starts[idx] + tau * v_seg[idx]      # (T,3)
+
+        # --- Assemble (NUM_OUTPUTS, T) ---
+        ref_out = np.zeros((self.config.NUM_OUTPUTS, T), dtype=float)
+        ref_out[0, :], ref_out[1, :], ref_out[2, :] = pts[:, 0], pts[:, 1], pts[:, 2]
+
+        # --- Advance the internal clock for the next call ---
+        self.waypoint_counter += 1
+
+        return ref_out
+
+    # def calc_ref_traj(
+    #         self,
+    #         obs: np.ndarray,
+    #         reference_trajectory,  # Nx3 list/array: [[x,y,z], ...]
+    #         *,
+    #         ref_speed_mps: float = 0.2,  # constant reference speed (m/s)
+    #         closed: bool = True,
+    #         step_scale: float = 1.0,  # keeps your original "2.0" factor
+    # ) -> np.ndarray:
+    #     """
+    #     Build a (7, T) reference with rows:
+    #       0: x_ref, 1: y_ref, 2: z_ref, 3..6: zeros (inputs placeholder)
+    #     Exactly T = self.config.PREDICTION_HORIZON columns.
+    #
+    #     Observation layout:
+    #         pos = obs[0:3]      -> (x, y, z)
+    #
+    #     Args:
+    #         obs: observation vector as above (only position used).
+    #         reference_trajectory: Nx3 path [[x,y,z], ...]
+    #         ref_speed_mps: constant reference speed (m/s) to space samples.
+    #         closed: True -> treat path as loop; False -> end-clamped.
+    #         step_scale: multiplier on DTK (default 2.0 to mirror prior logic).
+    #
+    #     Returns:
+    #         np.ndarray with shape (7, T).
+    #     """
+    #     # --- unpack current position ---
+    #     sx, sy, sz = map(float, obs[0:3])
+    #     p0 = np.array([sx, sy, sz], dtype=float)
+    #
+    #     # --- coerce & validate path ---
+    #     path = np.asarray(reference_trajectory, dtype=float)
+    #     if path.ndim != 2 or path.shape[1] != 3:
+    #         raise ValueError("reference_trajectory must be shape (N, 3) as [[x,y,z], ...].")
+    #     N = path.shape[0]
+    #     if N < 2:
+    #         raise ValueError("Reference trajectory must have at least 2 points.")
+    #
+    #     DTK = float(self.config.DTK)
+    #     T = int(self.config.PREDICTION_HORIZON)
+    #
+    #     if ref_speed_mps <= 0.0:
+    #         raise ValueError("ref_speed_mps must be > 0.")
+    #
+    #     # --- build segment list (optionally add last->first for closed) ---
+    #     if closed:
+    #         seg_starts = path
+    #         seg_ends = np.vstack([path[1:], path[0:1]])
+    #     else:
+    #         seg_starts = path[:-1]
+    #         seg_ends = path[1:]
+    #
+    #     seg_vecs = seg_ends - seg_starts
+    #     seg_len = np.linalg.norm(seg_vecs, axis=1)
+    #
+    #     # Handle zero-length segments (collapse them safely)
+    #     eps = 1e-12
+    #     valid = seg_len > eps
+    #     if not np.all(valid):
+    #         # Drop degenerate segments; if all degenerate, bail out
+    #         seg_starts = seg_starts[valid]
+    #         seg_ends = seg_ends[valid]
+    #         seg_vecs = seg_vecs[valid]
+    #         seg_len = seg_len[valid]
+    #         if seg_len.size == 0:
+    #             raise ValueError("All path segments have zero length.")
+    #
+    #     # Cumulative arclength at segment boundaries:
+    #     # nodes_s has length = number_of_segments (+1 for open)
+    #     nodes_s = np.concatenate([[0.0], np.cumsum(seg_len)])
+    #     total_len = nodes_s[-1]
+    #
+    #     # --- project current position onto the polyline to get starting s ---
+    #     # For each segment, compute projection parameter t in [0,1]
+    #     # and distance to the projected point; pick the closest.
+    #     # Vectorized computation:
+    #     a = seg_starts  # (M,3)
+    #     v = seg_vecs  # (M,3)
+    #     w = p0 - a  # (M,3)
+    #     vv = np.sum(v * v, axis=1)  # (M,)
+    #     t = np.clip(np.sum(w * v, axis=1) / vv, 0.0, 1.0)
+    #     proj = a + (t[:, None] * v)  # (M,3)
+    #     d2 = np.sum((proj - p0) ** 2, axis=1)  # (M,)
+    #     i_min = int(np.argmin(d2))
+    #     s0 = float(nodes_s[i_min] + t[i_min] * seg_len[i_min])
+    #
+    #     # --- fixed spatial step from constant speed ---
+    #     step = float(ref_speed_mps) * DTK * float(step_scale)
+    #     if step < eps:
+    #         step = eps
+    #
+    #     # Build the T target arclengths ahead of s0 (k = 1..T)
+    #     k = np.arange(1, T + 1, dtype=float)
+    #     s_targets = s0 + k * step
+    #     if closed:
+    #         s_targets = np.mod(s_targets, total_len)
+    #     else:
+    #         s_targets = np.clip(s_targets, 0.0, total_len - eps)
+    #
+    #     # --- interpolate points at s_targets along the polyline ---
+    #     # For each s, find segment i with nodes_s[i] <= s < nodes_s[i+1]
+    #     # Use searchsorted on nodes_s (ascending).
+    #     idx = np.searchsorted(nodes_s, s_targets, side="right") - 1
+    #     idx = np.clip(idx, 0, len(seg_len) - 1)
+    #
+    #     s_local = s_targets - nodes_s[idx]
+    #     # guard against numerical > seg_len
+    #     s_local = np.minimum(s_local, seg_len[idx] - eps)
+    #
+    #     tau = (s_local / seg_len[idx])[:, None]  # (T,1)
+    #     pts = seg_starts[idx] + tau * seg_vecs[idx]  # (T,3)
+    #
+    #     # --- assemble (7, T): rows 0..2 = [x,y,z], rows 3..6 = zeros ---
+    #     ref_out = np.zeros((7, T), dtype=float)
+    #     ref_out[0, :] = pts[:, 0]
+    #     ref_out[1, :] = pts[:, 1]
+    #     ref_out[2, :] = pts[:, 2]
+    #     return ref_out
+
+    # def calc_ref_traj(
+    #         self,
+    #         obs: np.ndarray,
+    #         reference_trajectory,  # Nx3 list/array: [[x,y,z], ...]
+    #         *,
+    #         closed: bool = True,
+    # ) -> np.ndarray:
+    #     # current target
+    #     target_position = self.waypoints[self.waypoint_counter]
+    #
+    #     # check if reached
+    #     pos = obs[0:3]
+    #     tol = getattr(self.config, "WAYPOINT_TOL", 0.1)  # default tolerance 0.2 m
+    #     if np.linalg.norm(pos - target_position) <= tol:
+    #         if self.waypoint_counter < (len(self.waypoints) - 1):
+    #             self.waypoint_counter += 1
+    #         else:
+    #             self.waypoint_counter = 0 if closed else len(self.waypoints) - 1
+    #         target_position = self.waypoints[self.waypoint_counter]
+    #
+    #     # build constant reference trajectory
+    #     reference_trajectory = np.zeros(
+    #         [self.config.NUM_OUTPUTS, self.config.PREDICTION_HORIZON]
+    #     )
+    #     reference_trajectory[0, :] = target_position[0]
+    #     reference_trajectory[1, :] = target_position[1]
+    #     reference_trajectory[2, :] = target_position[2]
+    #
+    #     return reference_trajectory
 
     def drone_constraints(
         self,
