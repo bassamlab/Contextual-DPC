@@ -334,7 +334,7 @@ class DPC:
             self.input_matrix_past @ self.trajectory_weights
             == cvxpy.vec(
                 self.initial_inputs
-            ),  # + cvxpy.vec(self.input_slack_past),
+            ),# + cvxpy.vec(self.input_slack_past),
             self.output_matrix_past @ self.trajectory_weights
             == cvxpy.vec(self.initial_outputs)
             + cvxpy.vec(self.output_slack_past),
@@ -475,7 +475,7 @@ class DPC:
         # Solve the optimization problem in CVXPY
         # Solver selections: cvxpy.OSQP; cvxpy.GUROBI
         self.dpc_problem.solve(
-            solver=cvxpy.OSQP, verbose=self.config.VERBOSE, warm_start=True
+            solver=cvxpy.OSQP, verbose=self.config.VERBOSE, warm_start=True, ignore_dpp = True
         )
 
         if (
