@@ -25,6 +25,7 @@ Collect Data
 
 Author: Julius Beerwerth
 """
+from copy import deepcopy
 
 import numpy as np
 import gymnasium as gym
@@ -37,16 +38,21 @@ from pathlib import Path
 
 def main():
     """
-    STMPC example. This example uses fixed waypoints throughout the 2 laps.
-    For an example using dynamic waypoints, see the lane switcher example.
+    Data collection script
     """
+    # Parameters
+    MEASUREMENT_NOISE = True
+    position_std = 0.05
+    velocity_std = 0.05
+    heading_std = 0.01
+
     ## Setup save for data
     # Define the base filename and extension
 
     # Paths
-    script_dir = Path(__file__).resolve().parent
+    script_dir = Path(__file__).resolve().parent.parent
     repo_root = script_dir.parent
-    data_dir = repo_root / "data"
+    data_dir = repo_root / "data/vehicle"
     data_dir.mkdir(parents=True, exist_ok=True)
 
     # File generation logic
@@ -147,9 +153,16 @@ def main():
         #print(accl, steerv)
 
 
-        obs, timestep, terminated, truncated, infos = env.step(
+        true_obs, timestep, terminated, truncated, infos = env.step(
             np.array([[steerv, accl]])
         )
+        obs = deepcopy(true_obs)
+        if MEASUREMENT_NOISE:
+            obs["agent_0"]["pose_x"] += np.random.normal(0.0, position_std)
+            obs["agent_0"]["pose_y"] += np.random.normal(0.0, position_std)
+            obs["agent_0"]["linear_vel_x"] += np.random.normal(0.0, velocity_std)
+            obs["agent_0"]["pose_theta"] += np.random.normal(0.0, heading_std)
+
         if i % 10 == 0:
             if obs["agent_0"]["pose_theta"] > np.pi:
                 pose_to_save = (-2*np.pi) + obs["agent_0"]["pose_theta"]
@@ -176,7 +189,7 @@ def main():
 
         i += 1
 
-        if laptime > 960:
+        if laptime > 60:
             done = True
 
     print("Sim elapsed time:", laptime, "Real elapsed time:", time.time() - start)

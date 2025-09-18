@@ -5,7 +5,7 @@ def SaoPaolo():
 
     # create environment
     # create sinusoidal reference line with custom velocity profile
-    data = np.loadtxt("scenarios/SaoPaulo_raceline.csv", delimiter=";")
+    data = np.loadtxt("scenarios/vehicle/SaoPaulo_raceline.csv", delimiter=";")
     print(data.shape)
     xs = data[:,1]
     ys = data[:,2]

@@ -9,7 +9,8 @@
 # copies of the Software, and to permit persons to whom the Software is
 # furnished to do so, subject to the following conditions:
 
-# The above copyright notice and this permission notice shall be included in all
+# The above copyright notice and this permission notice shall be included in
+# all
 # copies or substantial portions of the Software.
 
 # THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
@@ -36,37 +37,32 @@ import matplotlib.pyplot as plt
 import cvxpy
 import numpy as np
 import copy
-import f1tenth_planning.control.deepc.data_processing as dp
-from f1tenth_planning.utils.utils import nearest_point
+from utils.utils import nearest_point
 from scipy.linalg import block_diag
-from scipy.sparse import block_diag, csc_matrix, diags
-from collections import deque
+from scipy.sparse import block_diag, csc_matrix
+
 
 
 @dataclass
-class deepc_config_speed:
-    NXK: int = 5  # length of kinematic state vector: z = [x, y, v, yaw, steering_angle]
+class deepc_config:
+    NXK: int = 4  # length of kinematic state vector: z = [x, y, v, yaw]
     NU: int = 2  # length of input vector: u = = [steering speed, acceleration]
     TK: int = 5  # finite time horizon length kinematic
-    T_INI: int = 5 # number of past inputs and outputs used for implicit state estimation
-    NUM_TRAJ = 70 # number of trajectories to sample from the data matrix
     R_K: list = field(
-        default_factory=lambda: np.diag([0.1, 10.0])
+        default_factory=lambda: np.diag([0.1, 1.0])
     )  # input cost matrix, penalty for inputs - [accel, steering_speed]
     R_DK: list = field(
-        default_factory=lambda: np.diag([0.1, 0.0])
+        default_factory=lambda: np.diag([0.1, 100.0])
     )  # input difference cost matrix, penalty for change of inputs - [accel, steering_speed]
     Q_K: list = field(
-        default_factory=lambda: np.diag([10, 10, 1.0, 0.1, 1.0])
+        default_factory=lambda: np.diag([10, 10, 1.0, 0.1])
     )  # state error cost matrix, for the the next (T) prediction time steps [x, y, v, yaw]
     Q_FK: list = field(
-        default_factory=lambda: np.diag([10, 10, 1.0, 0.1, 1.0])
+        default_factory=lambda: np.diag([10, 10, 1.0, 0.1])
     )  # final state error matrix, penalty  for the final state constraints: [x, y, v, yaw]
-    LAMBDA_G: float = 10.0 # Weight for regularization of g
-    LAMBDA_SIGMA: float = 100 # Weight for slack variable sigma
     N_IND_SEARCH: int = 20  # Search index number
     DTK: float = 0.1  # time step [s] kinematic
-    #DLK: float = 0.03  # dist step [m] kinematic
+    # DLK: float = 0.03  # dist step [m] kinematic
     DLK: float = 0.2  # dist step [m] kinematic
     LENGTH: float = 0.58  # Length of the vehicle [m]
     WIDTH: float = 0.31  # Width of the vehicle [m]
@@ -74,18 +70,12 @@ class deepc_config_speed:
     MIN_STEER: float = -0.4189  # maximum steering angle [rad]
     MAX_STEER: float = 0.4189  # maximum steering angle [rad]
     MAX_DSTEER: float = np.deg2rad(180.0)  # maximum steering speed [rad/s]
-    MAX_SPEED: float = 9.0  # maximum speed [m/s]
+    MAX_SPEED: float = 10.0  # maximum speed [m/s]
     MIN_SPEED: float = 0.0  # minimum backward speed [m/s]
     MAX_ACCEL: float = 3.0  # maximum acceleration [m/ss]
-    SAMPLING = None
-    #FILEPATH = "data/paper/inputs_outputs1.csv"
     DEBUG = False
     VERBOSE = False
 
-@dataclass
-class deepc_data:
-    input_matrix: np.ndarray
-    output_matrix: np.ndarray
 
 @dataclass
 class State:
@@ -98,7 +88,7 @@ class State:
     beta: float = 0.0
 
 
-class DeePCPlannerSpeed:
+class KineamticMPCPlanner:
     """
     Dynamic Single Track MPC Controller, uses the ST model from Common Road
 
@@ -115,8 +105,7 @@ class DeePCPlannerSpeed:
     def __init__(
         self,
         track,
-        data,
-        config=deepc_config_speed(),
+        config=deepc_config(),
         params=np.array(
             [3.74, 0.15875, 0.17145, 0.074, 4.718, 5.4562, 0.04712, 1.0489]
         ),
@@ -128,13 +117,8 @@ class DeePCPlannerSpeed:
             track.raceline.yaws,
             track.raceline.vxs,
         ]
-        self.data = data
         self.config = config
         self.vehicle_params = params
-        self.initial_inputs = [deque(maxlen=self.config.T_INI), deque(maxlen=self.config.T_INI)]
-        self.initial_outputs = [deque(maxlen=self.config.T_INI), deque(maxlen=self.config.T_INI), deque(maxlen=self.config.T_INI), deque(maxlen=self.config.T_INI), deque(maxlen=self.config.T_INI)]
-        self.last_acceleration = 0.0
-        self.last_steering_speed = 0.0
         self.odelta_v = None
         self.oa = None
         self.odelta = None
@@ -167,7 +151,9 @@ class DeePCPlannerSpeed:
         Callback to render the lookahead point.
         """
         if self.ox is not None and self.oy is not None:
-            e.render_lines(np.array([self.ox, self.oy]).T, color=(0, 0, 128), size=2)
+            e.render_lines(
+                np.array([self.ox, self.oy]).T, color=(0, 0, 128), size=2
+            )
 
     def plan(self, states, waypoints=None):
         """
@@ -177,7 +163,8 @@ class DeePCPlannerSpeed:
             pose_x (float): current vehicle x position
             pose_y (float): current vehicle y position
             pose_theta (float): current vehicle heading angle
-            lookahead_distance (float): lookahead distance to find next waypoint to track
+            lookahead_distance (float): lookahead distance to find next
+            waypoint to track
             waypoints (numpy.ndarray [N x 4], optional): list of dynamic waypoints to track, columns are [x, y, velocity, heading]
 
         Returns:
@@ -185,25 +172,21 @@ class DeePCPlannerSpeed:
             steering_angle (float):  commanded vehicle steering angle
         """
         if states["pose_theta"] > np.pi:
-            states["pose_theta"] = (-2*np.pi) + states["pose_theta"]
+            states["pose_theta"] = (-2 * np.pi) + states["pose_theta"]
         elif states["pose_theta"] < -np.pi:
-            states["pose_theta"] = (2*np.pi) + states["pose_theta"]
-
-        self.initial_inputs[0].append(self.last_acceleration)
-        self.initial_inputs[1].append(self.last_steering_speed)
-        self.initial_outputs[0].append(states["pose_x"])
-        self.initial_outputs[1].append(states["pose_y"])
-        self.initial_outputs[2].append(states["linear_vel_x"])
-        self.initial_outputs[3].append(states["pose_theta"])
-        self.initial_outputs[4].append(states["delta"])
+            states["pose_theta"] = (2 * np.pi) + states["pose_theta"]
 
         if states["linear_vel_x"] < 0.3:
             svel, accl = 0.0, self.config.MAX_ACCEL
-            mpc_ref_path_x = mpc_ref_path_y = mpc_ref_path_v = mpc_ref_path_yaw = mpc_pred_x = mpc_pred_y = None
-        elif len(self.initial_inputs[0]) == self.config.T_INI and len(self.initial_outputs[0]) == self.config.T_INI:
+            mpc_ref_path_x = mpc_ref_path_y = mpc_ref_path_v = (
+                mpc_ref_path_yaw
+            ) = mpc_pred_x = mpc_pred_y = None
+        else:
             if waypoints is not None:
                 if waypoints.shape[1] < 3 or len(waypoints.shape) != 2:
-                    raise ValueError("Waypoints needs to be a (Nxm), m >= 3, numpy array!")
+                    raise ValueError(
+                        "Waypoints needs to be a (Nxm), m >= 3, numpy array!"
+                    )
                 self.waypoints = waypoints
             else:
                 if self.waypoints is None:
@@ -231,15 +214,16 @@ class DeePCPlannerSpeed:
                 mpc_pred_y,
                 mpc_ox,
                 mpc_oy,
-            ) = self.MPC_Control_kinematic(vehicle_state, self.waypoints, self.initial_inputs, self.initial_outputs)
-        else:
-            svel, accl = 0.0, 0.0
-            mpc_ref_path_x = mpc_ref_path_y = mpc_ref_path_v = mpc_ref_path_yaw = mpc_pred_x = mpc_pred_y = None
+            ) = self.MPC_Control_kinematic(vehicle_state, self.waypoints)
 
-        self.last_acceleration = accl
-        self.last_steering_speed = svel
-
-        return svel, accl, mpc_ref_path_x, mpc_ref_path_y, mpc_ref_path_v,mpc_ref_path_yaw, mpc_pred_x, mpc_pred_y
+        return (
+            svel,
+            accl,
+            mpc_ref_path_x,
+            mpc_ref_path_y,
+            mpc_ref_path_v,
+            mpc_ref_path_yaw,
+        )  # , mpc_pred_x, mpc_pred_y
 
     def calc_ref_trajectory_kinematic(self, state, cx, cy, cyaw, sp):
         """
@@ -258,12 +242,10 @@ class DeePCPlannerSpeed:
         ref_traj = np.zeros((self.config.NXK, self.config.TK + 1))
         ncourse = len(cx)
 
-        # Normalize yaw angles to the range [-pi, pi]
-        cyaw[cyaw > np.pi] -= 2 * np.pi
-        cyaw[cyaw < -np.pi] += 2 * np.pi
-
         # Find nearest index/setpoint from where the trajectories are calculated
-        _, _, _, ind = nearest_point(np.array([state.x, state.y]), np.array([cx, cy]).T)
+        _, _, _, ind = nearest_point(
+            np.array([state.x, state.y]), np.array([cx, cy]).T
+        )
 
         # Load the initial parameters from the setpoint into the trajectory
         ref_traj[0, 0] = cx[ind]
@@ -281,12 +263,12 @@ class DeePCPlannerSpeed:
         ref_traj[0, :] = cx[ind_list]
         ref_traj[1, :] = cy[ind_list]
         ref_traj[2, :] = sp[ind_list]
-        #cyaw[cyaw - state.yaw > 4.5] = np.abs(
-        #    cyaw[cyaw - state.yaw > 4.5] - (2 * np.pi)
-        #)
-        #cyaw[cyaw - state.yaw < -4.5] = np.abs(
-        #    cyaw[cyaw - state.yaw < -4.5] + (2 * np.pi)
-        #)
+        cyaw[cyaw - state.yaw > 4.5] = np.abs(
+            cyaw[cyaw - state.yaw > 4.5] - (2 * np.pi)
+        )
+        cyaw[cyaw - state.yaw < -4.5] = np.abs(
+            cyaw[cyaw - state.yaw < -4.5] + (2 * np.pi)
+        )
         ref_traj[3, :] = cyaw[ind_list]
 
         return ref_traj
@@ -316,7 +298,8 @@ class DeePCPlannerSpeed:
         state.x = state.x + state.v * math.cos(state.yaw) * self.config.DTK
         state.y = state.y + state.v * math.sin(state.yaw) * self.config.DTK
         state.yaw = (
-            state.yaw + (state.v / self.config.WB) * math.tan(delta) * self.config.DTK
+            state.yaw
+            + (state.v / self.config.WB) * math.tan(delta) * self.config.DTK
         )
         state.v = state.v + a * self.config.DTK
 
@@ -358,7 +341,12 @@ class DeePCPlannerSpeed:
         C = np.zeros(self.config.NXK)
         C[0] = self.config.DTK * v * math.sin(phi) * phi
         C[1] = -self.config.DTK * v * math.cos(phi) * phi
-        C[3] = -self.config.DTK * v * delta / (self.config.WB * math.cos(delta) ** 2)
+        C[3] = (
+            -self.config.DTK
+            * v
+            * delta
+            / (self.config.WB * math.cos(delta) ** 2)
+        )
 
         return A, B, C
 
@@ -377,30 +365,6 @@ class DeePCPlannerSpeed:
         dref: reference steer angle
         :return: optimal acceleration and steering strateg
         """
-        # DeePC Read data matrix
-        #data_matrix = self.read_data(self.config.FILEPATH)
-        # DeePC Create input and output trajectory matrices from data matrix
-        #self.input_matrix, self.output_matrix = self.make_input_output_matrices(data_matrix, self.config.T_INI, self.config.TK)
-        # DeePC Normalize initial positions to always be [0, 0]
-        self.data.output_matrix = self.normalize_positions(self.data.output_matrix)
-        # DeePC Normalize initial yaw to always be 0
-        self.data.output_matrix = self.normalize_heading_angle(self.data.output_matrix)
-
-        if self.config.SAMPLING == "leverage":
-            self.data.input_matrix, self.data.output_matrix = self.leverage_score_sampling(self.data.input_matrix, self.data.output_matrix, self.config.NUM_TRAJ)
-        if self.config.SAMPLING == "random":
-            self.data.input_matrix, self.data.output_matrix = self.random_sampling(self.data.input_matrix, self.data.output_matrix, self.config.NUM_TRAJ)
-
-        #self.number_of_trajectories = self.input_matrix.shape[1]
-        self.number_of_trajectories = self.config.NUM_TRAJ
-
-        # DeePC Divide trajectory matrices into past and future
-        self.data.input_matrix_past = self.data.input_matrix[:self.config.T_INI*self.config.NU]
-        self.data.input_matrix_future = self.data.input_matrix[self.config.T_INI*self.config.NU:]
-        self.data.output_matrix_past = self.data.output_matrix[:self.config.T_INI*self.config.NXK]
-        self.data.output_matrix_future = self.data.output_matrix[self.config.T_INI*self.config.NXK:]
-
-        #self.SPC_predictor = self.data.output_matrix_future @ np.linalg.pinv(np.concat((self.data.input_matrix_past,self.data.output_matrix_past, self.data.input_matrix_future)))
 
         # Initialize and create vectors for the optimization problem
         self.xk = cvxpy.Variable(
@@ -409,37 +373,19 @@ class DeePCPlannerSpeed:
         self.uk = cvxpy.Variable(
             (self.config.NU, self.config.TK)
         )  # Control Input vector
-        self.g = cvxpy.Variable(self.number_of_trajectories,) # DeePC g
-        self.sigma_y = cvxpy.Variable((self.config.NXK, self.config.T_INI)) # DeePCslack variable
-        self.sigma_u = cvxpy.Variable((self.config.NU, self.config.T_INI))  # DeePCslack variable
-        objective = 0.0  # Objective value of the optimization problem, set to zero
+        objective = (
+            0.0  # Objective value of the optimization problem, set to zero
+        )
         constraints = []  # Create constraints array
-
-        # DeePC Initialize contextual matrices
-        self.input_matrix_past = cvxpy.Parameter((self.config.T_INI*self.config.NU, self.config.NUM_TRAJ))
-        self.input_matrix_past.value = np.zeros((self.config.T_INI*self.config.NU, self.config.NUM_TRAJ))
-        self.input_matrix_future = cvxpy.Parameter((self.config.TK*self.config.NU, self.config.NUM_TRAJ))
-        self.input_matrix_future.value = np.zeros((self.config.TK*self.config.NU, self.config.NUM_TRAJ))
-        self.output_matrix_past = cvxpy.Parameter((self.config.T_INI*self.config.NXK, self.config.NUM_TRAJ))
-        self.output_matrix_past.value = np.zeros((self.config.T_INI * self.config.NXK, self.config.NUM_TRAJ))
-        self.output_matrix_future = cvxpy.Parameter((self.config.TK * self.config.NXK, self.config.NUM_TRAJ))
-        self.output_matrix_future.value = np.zeros((self.config.TK * self.config.NXK, self.config.NUM_TRAJ))
-
-
-        # DeePC Initialize initial inputs
-        self.initial_inputs_k = cvxpy.Parameter((self.config.NU, self.config.T_INI))
-        self.initial_inputs_k.value = np.zeros((self.config.NU, self.config.T_INI))
-
-        # DeePC Initialize initial outputs
-        self.initial_outputs_k = cvxpy.Parameter((self.config.NXK, self.config.T_INI))
-        self.initial_outputs_k.value = np.zeros((self.config.NXK, self.config.T_INI))
 
         # Initialize reference vectors
         self.x0k = cvxpy.Parameter((self.config.NXK,))
         self.x0k.value = np.zeros((self.config.NXK,))
 
         # Initialize reference trajectory parameter
-        self.ref_traj_k = cvxpy.Parameter((self.config.NXK, self.config.TK + 1))
+        self.ref_traj_k = cvxpy.Parameter(
+            (self.config.NXK, self.config.TK + 1)
+        )
         self.ref_traj_k.value = np.zeros((self.config.NXK, self.config.TK + 1))
 
         # Initializes block diagonal form of R = [R, R, ..., R] (NU*T, NU*T)
@@ -453,13 +399,6 @@ class DeePCPlannerSpeed:
         Q_block.append(self.config.Q_FK)
         Q_block = block_diag(tuple(Q_block))
 
-        # DeePC Initialize regularization weight
-        lambda_g = self.config.LAMBDA_G
-
-        # DeeCP Initialize slack weight
-        lambda_sigma_y = self.config.LAMBDA_SIGMA
-        lambda_sigma_u = self.config.LAMBDA_SIGMA
-
         # Formulate and create the finite-horizon optimal control problem (objective function)
         # The FTOCP has the horizon of T timesteps
 
@@ -467,19 +406,14 @@ class DeePCPlannerSpeed:
         objective += cvxpy.quad_form(cvxpy.vec(self.uk), R_block)
 
         # Objective 2: Deviation of the vehicle from the reference trajectory weighted by Q, including final Timestep T weighted by Qf
-        objective += cvxpy.quad_form(cvxpy.vec(self.xk - self.ref_traj_k), Q_block)
+        objective += cvxpy.quad_form(
+            cvxpy.vec(self.xk - self.ref_traj_k), Q_block
+        )
 
         # Objective 3: Difference from one control input to the next control input weighted by Rd
-        objective += cvxpy.quad_form(cvxpy.vec(cvxpy.diff(self.uk, axis=1)), Rd_block)
-
-        # Objective 4: Regularize g
-        objective += lambda_g*cvxpy.quad_form(self.g, np.diag(np.ones(self.number_of_trajectories)))
-        #objective += lambda_g*cvxpy.norm1(self.g)
-
-        # Objective 5: Penalize slack
-        objective += lambda_sigma_y * cvxpy.quad_form(cvxpy.vec(self.sigma_y), np.diag(np.ones(self.config.NXK*self.config.T_INI)))
-        objective += lambda_sigma_u * cvxpy.quad_form(cvxpy.vec(self.sigma_u),
-                                                    np.diag(np.ones(self.config.NU * self.config.T_INI)))
+        objective += cvxpy.quad_form(
+            cvxpy.vec(cvxpy.diff(self.uk, axis=1)), Rd_block
+        )
 
         # Constraints 1: Calculate the future vehicle behavior/states based on the vehicle dynamics model matrices
         # Evaluate vehicle Dynamics for next T timesteps
@@ -507,7 +441,9 @@ class DeePCPlannerSpeed:
         data = np.ones(self.Annz_k.size)
         rows = A_block.row * n + A_block.col
         cols = np.arange(self.Annz_k.size)
-        Indexer = csc_matrix((data, (rows, cols)), shape=(m * n, self.Annz_k.size))
+        Indexer = csc_matrix(
+            (data, (rows, cols)), shape=(m * n, self.Annz_k.size)
+        )
 
         # Setting sparse matrix data
         self.Annz_k.value = A_block.data
@@ -521,7 +457,9 @@ class DeePCPlannerSpeed:
         data = np.ones(self.Bnnz_k.size)
         rows = B_block.row * n + B_block.col
         cols = np.arange(self.Bnnz_k.size)
-        Indexer = csc_matrix((data, (rows, cols)), shape=(m * n, self.Bnnz_k.size))
+        Indexer = csc_matrix(
+            (data, (rows, cols)), shape=(m * n, self.Bnnz_k.size)
+        )
         self.Bk_ = cvxpy.reshape(Indexer @ self.Bnnz_k, (m, n), order="C")
         self.Bnnz_k.value = B_block.data
 
@@ -529,7 +467,6 @@ class DeePCPlannerSpeed:
         self.Ck_ = cvxpy.Parameter(C_block.shape)
         self.Ck_.value = C_block
         # Add dynamics constraints to the optimization problem
-        '''
         # Model Predictive Control
         constraints += [
             cvxpy.vec(self.xk[:, 1:])
@@ -537,75 +474,52 @@ class DeePCPlannerSpeed:
             + self.Bk_ @ cvxpy.vec(self.uk)
             + (self.Ck_)
         ]
-        #'''
-        '''
+        """
         # Subspace Predictive Control
         constraints += [cvxpy.vec(self.xk[:, 1:]).reshape((-1, 1)) == self.SPC_predictor @ cvxpy.vstack((cvxpy.vec(self.initial_inputs_k).reshape((-1, 1)), cvxpy.vec(self.initial_outputs_k).reshape((-1, 1)), cvxpy.vec(self.uk).reshape((-1, 1))))]
-        '''
-        #'''
+        """
+        """
         # Data-enabled Predictive Control
         constraints += [
-            self.input_matrix_past @ self.g == cvxpy.vec(self.initial_inputs_k),
-            self.output_matrix_past @ self.g == cvxpy.vec(self.initial_outputs_k) + cvxpy.vec(self.sigma_y),
-            self.input_matrix_future @ self.g == cvxpy.vec(self.uk),
-            self.output_matrix_future @ self.g == cvxpy.vec(self.xk[:, 1:]),
-            sum(self.g) == 1
+            self.contextual_input_matrix_past @ self.g == cvxpy.vec(self.initial_inputs_k),
+            self.contextual_output_matrix_past @ self.g =(
+                = cvxpy.vec(self.initial_outputs_k) + cvxpy.vec(self.sigma_y),
+            )
+            self.contextual_input_matrix_future @ self.g == cvxpy.vec(self.uk),
+            self.contextual_output_matrix_future @ self.g == cvxpy.vec(self.xk[:, 1:])
         ]
-        #'''
+        """
 
         # Slack variable
-        #constraints += [cvxpy.vec(self.sigma_y) >= 0]
+        # constraints += [cvxpy.vec(self.sigma_y) >= 0]
 
-
+        constraints += [
+            cvxpy.abs(cvxpy.diff(self.uk[1, :]))
+            <= self.config.MAX_DSTEER * self.config.DTK
+        ]
 
         # Create the constraints (upper and lower bounds of states and inputs) for the optimization problem
         constraints += [self.xk[:, 0] == self.x0k]  # initial condition
         constraints += [self.xk[2, :] <= self.config.MAX_SPEED]
         constraints += [self.xk[2, :] >= self.config.MIN_SPEED]
-        constraints += [self.xk[4, :] <= self.config.MAX_STEER]
-        constraints += [self.xk[4, :] >= self.config.MIN_STEER]
         constraints += [cvxpy.abs(self.uk[0, :]) <= self.config.MAX_ACCEL]
-        constraints += [cvxpy.abs(self.uk[1, :]) <= self.config.MAX_DSTEER]
+        constraints += [cvxpy.abs(self.uk[1, :]) <= self.config.MAX_STEER]
 
         # Create the optimization problem in CVXPY and setup the woR_Kspace
         # Optimization goal: minimize the objective function
         self.MPC_prob = cvxpy.Problem(cvxpy.Minimize(objective), constraints)
 
-    def mpc_prob_solve_kinematic(self, ref_traj, path_predict, x0, initial_inputs,  initial_outputs):
+    def mpc_prob_solve_kinematic(self, ref_traj, path_predict, x0):
         # CHANGED: x0, path_predict and ref_traj are being transformed into the frame of reference of the ego vehicle
-        x0_normalized = [np.float32(0.0), np.float32(0.0), x0[2], np.float32(0.0), x0[4]]
-        #self.x0k.value = x0
+        x0_normalized = [
+            np.float32(0.0),
+            np.float32(0.0),
+            x0[2],
+            np.float32(0.0),
+        ]
+        # self.x0k.value = x0
         self.x0k.value = x0_normalized
         path_predict = self.normalize_trajectory(path_predict, x0)
-        initial_inputs = np.array(initial_inputs)
-        initial_outputs_normalized = self.normalize_trajectory(initial_outputs, x0)
-
-        # normalize trajectory
-        ref_traj_normalized = self.normalize_trajectory(ref_traj, x0)
-        # self.ref_traj_k.value = ref_traj
-        self.ref_traj_k.value = ref_traj_normalized
-
-        #print(initial_inputs)
-        self.initial_inputs_k.value = np.array(initial_inputs)
-        self.initial_outputs_k.value = initial_outputs_normalized
-
-        if self.config.SAMPLING == "contextual":
-            #distances = dp.compute_state_space_distance(np.concatenate((np.matrix.flatten(initial_outputs_normalized, order='F'), np.matrix.flatten(ref_traj_normalized[:,1:], order='F'))), np.vstack((self.data.output_matrix_past, self.data.output_matrix_future)))
-            distances = dp.compute_state_space_distance(np.matrix.flatten(initial_outputs_normalized, order='F'),
-                                                        self.data.output_matrix_past)
-            #distances = dp.calculate_velocity_distance(np.matrix.flatten(initial_outputs_normalized, order='F'), self.output_matrix_past)
-
-            # select the trajectories most "similar" to the test trajectory
-            closest_indices = np.argsort(distances)  # Indices of the N closest trajectories
-            self.input_matrix_past.value = self.data.input_matrix_past[:, closest_indices[:self.config.NUM_TRAJ]]
-            self.input_matrix_future.value = self.data.input_matrix_future[:, closest_indices[:self.config.NUM_TRAJ]]
-            self.output_matrix_past.value = self.data.output_matrix_past[:, closest_indices[:self.config.NUM_TRAJ]]
-            self.output_matrix_future.value = self.data.output_matrix_future[:, closest_indices[:self.config.NUM_TRAJ]]
-        else:
-            self.input_matrix_past.value = self.data.input_matrix_past
-            self.input_matrix_future.value = self.data.input_matrix_future
-            self.output_matrix_past.value = self.data.output_matrix_past
-            self.output_matrix_future.value = self.data.output_matrix_future
 
         A_block = []
         B_block = []
@@ -626,56 +540,130 @@ class DeePCPlannerSpeed:
         self.Bnnz_k.value = B_block.data
         self.Ck_.value = C_block
 
+        # normalize trajectory
+        ref_traj_normalized = self.normalize_trajectory(ref_traj, x0)
+
+        # self.ref_traj_k.value = ref_traj
+        self.ref_traj_k.value = ref_traj_normalized
+
         # Solve the optimization problem in CVXPY
         # Solver selections: cvxpy.OSQP; cvxpy.GUROBI
-        self.MPC_prob.solve(solver=cvxpy.OSQP, verbose=self.config.VERBOSE, warm_start=True, eps_abs=1e-3, eps_rel=1e-3)
+        self.MPC_prob.solve(
+            solver=cvxpy.OSQP, verbose=self.config.VERBOSE, warm_start=True
+        )
 
         if (
             self.MPC_prob.status == cvxpy.OPTIMAL
             or self.MPC_prob.status == cvxpy.OPTIMAL_INACCURATE
         ):
-            #ox = self.get_nparray_from_matrix(self.xk.value[0, :])
-            #oy = self.get_nparray_from_matrix(self.xk.value[1, :])
-            #ov = self.get_nparray_from_matrix(self.xk.value[2, :])
-            #oyaw = self.get_nparray_from_matrix(self.xk.value[3, :])
-            #oa = self.get_nparray_from_matrix(self.uk.value[0, :])
-            #odelta = self.get_nparray_from_matrix(self.uk.value[1, :])
+            # ox = self.get_nparray_from_matrix(self.xk.value[0, :])
+            # oy = self.get_nparray_from_matrix(self.xk.value[1, :])
+            # ov = self.get_nparray_from_matrix(self.xk.value[2, :])
+            # oyaw = self.get_nparray_from_matrix(self.xk.value[3, :])
+            # oa = self.get_nparray_from_matrix(self.uk.value[0, :])
+            # odelta = self.get_nparray_from_matrix(self.uk.value[1, :])
 
             ox_normalized = self.get_nparray_from_matrix(self.xk.value[0, :])
             oy_normalized = self.get_nparray_from_matrix(self.xk.value[1, :])
             ov_normalized = self.get_nparray_from_matrix(self.xk.value[2, :])
             oyaw_normalized = self.get_nparray_from_matrix(self.xk.value[3, :])
-            odelta_normalized = self.get_nparray_from_matrix(self.xk.value[4, :])
             oa = self.get_nparray_from_matrix(self.uk.value[0, :])
-            odelta_v = self.get_nparray_from_matrix(self.uk.value[1, :])
-            og = self.get_nparray_from_matrix(self.g.value)
-            osigma_y = self.get_nparray_from_matrix(self.sigma_y.value)
-            #print(osigma_y)
-            ooutput_matrix = np.vstack((self.output_matrix_past.value, self.output_matrix_future.value))
-            predicted_outputs = np.concatenate((ox_normalized, oy_normalized, ov_normalized, oyaw_normalized, odelta_normalized))
-            predicted_outputs = predicted_outputs.reshape(self.config.TK+1, self.config.NXK, order='F')
+            odelta = self.get_nparray_from_matrix(self.uk.value[1, :])
+            predicted_outputs = np.concatenate((ox_normalized, oy_normalized))
+            predicted_outputs = predicted_outputs.reshape(
+                self.config.TK + 1, 2, order="F"
+            )
 
-            [ox, oy, ov, oyaw, odelta] = self.denormalize_trajectory([ox_normalized, oy_normalized, ov_normalized, oyaw_normalized, odelta_normalized], x0)
+            [ox, oy, ov, oyaw] = self.denormalize_trajectory(
+                [ox_normalized, oy_normalized, ov_normalized, oyaw_normalized],
+                x0,
+            )
 
             if self.config.DEBUG:
-                #dp.plot_output_matrix(ooutput_matrix)
-                self.plot_plan(np.array(initial_outputs_normalized), ref_traj_normalized, predicted_outputs, og,
-                               ooutput_matrix)
+                # dp.plot_output_matrix(ooutput_matrix)
+                # self.plot_plan(np.array(initial_outputs_normalized), ref_traj_normalized[0:2, :], predicted_outputs, og,
+                #               ooutput_matrix)
                 plt.show(block=False)
                 plt.pause(0.01)
                 plt.clf()
+                """
+                # Calculate a dynamic scaling factor based on the plot range
+                arrow_scale_original = max(max(initial_outputs[0]) - min(initial_outputs[0]),
+                                           max(initial_outputs[1]) - min(initial_outputs[1])) / 50
+                arrow_scale_normalized = max(max(initial_outputs_normalized[0]) - min(initial_outputs_normalized[0]),
+                                             max(initial_outputs_normalized[1]) - min(initial_outputs_normalized[1])) / 50
+
+                # Create a figure for the plots
+                plt.figure(figsize=(10, 12))
+
+                # Plot 1: Original trajectories with arrows
+                plt.subplot(2, 1, 1)
+                plt.plot(initial_outputs[0], initial_outputs[1], label="Initial Outputs")
+                plt.plot(ox, oy, label="Optimized Trajectory")
+                plt.plot(ref_traj[0], ref_traj[1], label="Reference Trajectory")
+                plt.title("Original Trajectories")
+                plt.xlabel("X Position")
+                plt.ylabel("Y Position")
+                plt.legend()
+                plt.grid(True)
+
+                # Add arrows to the original plot
+                for i in range(self.config.T_INI):
+                    plt.arrow(initial_outputs[0][i], initial_outputs[1][i],
+                              np.cos(initial_outputs[3][i]) * arrow_scale_original,
+                              np.sin(initial_outputs[3][i]) * arrow_scale_original,
+                              color='blue', head_width=arrow_scale_original / 5, length_includes_head=True)
+
+                for i in range(self.config.TK):
+                    plt.arrow(ox[i], oy[i],
+                              np.cos(oyaw[i]) * arrow_scale_original,
+                              np.sin(oyaw[i]) * arrow_scale_original,
+                              color=(
+                                  'red', head_width=(
+                                      arrow_scale_original / 5, length_includes_head=(
+                                          True)
+                                      )
+                                  )
+                              )
+
+                # Plot 2: Normalized trajectories with arrows
+                plt.subplot(2, 1, 2)
+                plt.plot(initial_outputs_normalized[0], initial_outputs_normalized[1], label="Normalized Initial Outputs")
+                plt.plot(ox_normalized, oy_normalized, label=(
+                    "Normalized Optimized Trajectory")
+                )
+                plt.plot(ref_traj_normalized[0], ref_traj_normalized[1], label=(
+                    "Normalized Reference Trajectory")
+                )
+                plt.title("Normalized Trajectories")
+                plt.xlabel("Normalized X Position")
+                plt.ylabel("Normalized Y Position")
+                plt.legend()
+                plt.grid(True)
+
+                # Add arrows to the normalized plot
+                for i in range(self.config.T_INI):
+                    plt.arrow(initial_outputs_normalized[0][i], initial_outputs_normalized[1][i],
+                              np.cos(initial_outputs_normalized[3][i]) * arrow_scale_normalized,
+                              np.sin(initial_outputs_normalized[3][i]) * arrow_scale_normalized,
+                              color='blue', head_width=arrow_scale_normalized / 5, length_includes_head=True)
+
+                for i in range(self.config.TK):
+                    plt.arrow(ox_normalized[i], oy_normalized[i],
+                              np.cos(oyaw_normalized[i]) * arrow_scale_normalized,
+                              np.sin(oyaw_normalized[i]) * arrow_scale_normalized,
+                              color='red', head_width=arrow_scale_normalized / 5, length_includes_head=True)
+
+                # Adjust layout and display the plots
+                plt.tight_layout()
+                plt.show()
+                """
 
         else:
             print("Error: Cannot solve mpc..")
-            self.MPC_prob.solve(solver=cvxpy.OSQP, verbose=True, warm_start=True)
-            oa, odelta_v, ox, oy, ov, oyaw, odelta = None, None, None, None, None, None, None
-            output_matrix = np.concatenate((self.output_matrix_past.value, self.output_matrix_future.value), axis=0)
-            self.plot_plan(np.array(initial_outputs_normalized), ref_traj_normalized, np.array(0), np.ones(self.config.NUM_TRAJ),
-                           output_matrix)
-            plt.show()
+            oa, odelta, ox, oy, oyaw, ov = None, None, None, None, None, None
 
-
-        return oa, odelta_v, ox, oy, ov, oyaw, odelta
+        return oa, odelta, ox, oy, oyaw, ov
 
     # normalize trajectory
     def normalize_trajectory(self, trajectory, pose):
@@ -686,7 +674,9 @@ class DeePCPlannerSpeed:
         # Precompute rotation matrix for efficiency
         cos_angle = np.cos(-angle)
         sin_angle = np.sin(-angle)
-        rotation_matrix = np.array([[cos_angle, -sin_angle], [sin_angle, cos_angle]])
+        rotation_matrix = np.array(
+            [[cos_angle, -sin_angle], [sin_angle, cos_angle]]
+        )
 
         # Normalize position data (x, y) with translation and rotation
         positions = np.array([trajectory[0], trajectory[1]])  # shape: (2, n)
@@ -695,14 +685,16 @@ class DeePCPlannerSpeed:
 
         # Normalize the rest of the trajectory data
         angles = trajectory[3] - angle
-        for i in range(len(angles)):
-            if angles[i] > np.pi:
-                angles[i] = -2 * np.pi + angles[i]
-            elif angles[i] < -np.pi:
-                angles[i] = 2 * np.pi + angles[i]
+        for new_angle in angles:
+            if new_angle > np.pi:
+                new_angle = (-2 * np.pi) + new_angle
+            elif new_angle < -np.pi:
+                new_angle = 2 * np.pi + new_angle
+            else:
+                new_angle = new_angle
 
         # Return the normalized trajectory
-        return np.array([positions[0], positions[1], trajectory[2], angles, trajectory[4]])
+        return np.array([positions[0], positions[1], trajectory[2], angles])
 
     # reverse normalization
     def denormalize_trajectory(self, trajectory, pose):
@@ -713,7 +705,9 @@ class DeePCPlannerSpeed:
         # Precompute rotation matrix for efficiency
         cos_angle = np.cos(angle)
         sin_angle = np.sin(angle)
-        rotation_matrix = np.array([[cos_angle, -sin_angle], [sin_angle, cos_angle]])
+        rotation_matrix = np.array(
+            [[cos_angle, -sin_angle], [sin_angle, cos_angle]]
+        )
 
         # Normalize position data (x, y) with translation and rotation
         positions = np.array([trajectory[0], trajectory[1]])  # shape: (2, n)
@@ -724,9 +718,9 @@ class DeePCPlannerSpeed:
         angles = trajectory[3] + angle
 
         # Return the normalized trajectory
-        return np.array([positions[0], positions[1], trajectory[2], angles, trajectory[4]])
+        return np.array([positions[0], positions[1], trajectory[2], angles])
 
-    def linear_mpc_control_kinematic(self, ref_path, x0, oa, od, initial_inputs, initial_outputs):
+    def linear_mpc_control_kinematic(self, ref_path, x0, oa, od):
         """
         MPC contorl with updating operational point iteraitvely
         :param ref_path: reference trajectory in T steps
@@ -745,13 +739,13 @@ class DeePCPlannerSpeed:
         poa, pod = oa[:], od[:]
 
         # Run the MPC optimization: Create and solve the optimization problem
-        mpc_a, mpc_delta_v, mpc_x, mpc_y, mpc_v, mpc_yaw, mpc_delta = self.mpc_prob_solve_kinematic(
-            ref_path, path_predict, x0, initial_inputs, initial_outputs
+        mpc_a, mpc_delta, mpc_x, mpc_y, mpc_yaw, mpc_v = (
+            self.mpc_prob_solve_kinematic(ref_path, path_predict, x0)
         )
 
-        return mpc_a, mpc_delta_v, mpc_x, mpc_y, mpc_v, mpc_yaw, mpc_delta, path_predict
+        return mpc_a, mpc_delta, mpc_x, mpc_y, mpc_yaw, mpc_v, path_predict
 
-    def MPC_Control_kinematic(self, vehicle_state, path, initial_inputs, initial_outputs):
+    def MPC_Control_kinematic(self, vehicle_state, path):
         # Extract information about the trajectory that needs to be followed
         cx = path[0]  # Trajectory x-Position
         cy = path[1]  # Trajectory y-Position
@@ -763,7 +757,12 @@ class DeePCPlannerSpeed:
             vehicle_state, cx, cy, cyaw, sp
         )
         # Create state vector based on current vehicle state: x-position, y-position,  velocity, heading
-        x0 = [vehicle_state.x, vehicle_state.y, vehicle_state.v, vehicle_state.yaw, vehicle_state.delta]
+        x0 = [
+            vehicle_state.x,
+            vehicle_state.y,
+            vehicle_state.v,
+            vehicle_state.yaw,
+        ]
 
         # Solve the Linear MPC Control problem
         (
@@ -771,18 +770,19 @@ class DeePCPlannerSpeed:
             self.odelta_v,
             self.ox,
             self.oy,
-            ov,
             oyaw,
-            odelta,
+            ov,
             state_predict,
-        ) = self.linear_mpc_control_kinematic(self.ref_path, x0, self.oa, self.odelta, initial_inputs, initial_outputs)
+        ) = self.linear_mpc_control_kinematic(
+            self.ref_path, x0, self.oa, self.odelta_v
+        )
 
         if self.odelta_v is not None:
             di, ai = self.odelta_v[0], self.oa[0]
 
         accl_output = self.oa[0]
-        #sv_output = (self.odelta_v[0] - vehicle_state.delta) / self.config.DTK
-        sv_output = self.odelta_v[0]
+        sv_output = (self.odelta_v[0] - vehicle_state.delta) / self.config.DTK
+        # sv_output = self.odelta_v[0]
 
         if self.debug:
             plt.cla()
@@ -850,11 +850,11 @@ class DeePCPlannerSpeed:
         data_matrix = []
 
         # Open the CSV file
-        with open(filename, 'r') as csvfile:
-            csvreader = csv.reader(csvfile, delimiter=' ')
+        with open(filename, "r") as csvfile:
+            csvreader = csv.reader(csvfile, delimiter=" ")
 
             # Read the first row to get the parameter value
-            #sample_time = next(csvreader)[0]
+            # sample_time = next(csvreader)[0]
 
             # Iterate over the remaining rows and append them to the data matrix
             for row in csvreader:
@@ -864,33 +864,50 @@ class DeePCPlannerSpeed:
 
         return data_matrix
 
-    def make_input_output_matrices(self, data_matrix, estimation_horizon, prediction_horizon):
+    def make_input_output_matrices(
+        self, data_matrix, estimation_horizon, prediction_horizon
+    ):
         # parameters
         number_of_inputs = 2
-        number_of_outputs = 5
+        number_of_outputs = 4
 
         # split data into inputs and outputs
-        input_matrix = data_matrix[:,:number_of_inputs]
-        output_matrix = data_matrix[:,number_of_inputs:]
+        input_matrix = data_matrix[:, :number_of_inputs]
+        output_matrix = data_matrix[:, number_of_inputs:]
 
         subtrajectory_length = estimation_horizon + prediction_horizon
 
-        input_hankel_matrix = self.make_hankel_matrix(input_matrix, subtrajectory_length)
-        output_hankel_matrix = self.make_hankel_matrix(output_matrix, subtrajectory_length)
+        input_hankel_matrix = self.make_hankel_matrix(
+            input_matrix, subtrajectory_length
+        )
+        output_hankel_matrix = self.make_hankel_matrix(
+            output_matrix, subtrajectory_length
+        )
 
         return input_hankel_matrix, output_hankel_matrix
 
     def make_hankel_matrix(self, trajectory, subtrajectory_length):
         # Define parameters
         trajectory_length = trajectory.shape[0]  # Length of long trajectory
-        number_of_values_per_timestep = trajectory.shape[1] # number of values per timestep, e.g. number of inputs and outputs
-        number_of_subtrajectories = trajectory_length - subtrajectory_length + 1
+        number_of_values_per_timestep = trajectory.shape[
+            1
+        ]  # number of values per timestep, e.g. number of inputs and outputs
+        number_of_subtrajectories = (
+            trajectory_length - subtrajectory_length + 1
+        )
 
         # Create an empty matrix to hold subtrajectories
-        hankel_matrix = np.zeros((subtrajectory_length*number_of_values_per_timestep, number_of_subtrajectories))
+        hankel_matrix = np.zeros(
+            (
+                subtrajectory_length * number_of_values_per_timestep,
+                number_of_subtrajectories,
+            )
+        )
 
         for i in range(number_of_subtrajectories):
-            hankel_matrix[:, i] = trajectory[i:i+subtrajectory_length, :].flatten('C')
+            hankel_matrix[:, i] = trajectory[
+                i : i + subtrajectory_length, :
+            ].flatten("C")
 
         return hankel_matrix
 
@@ -898,64 +915,77 @@ class DeePCPlannerSpeed:
         number_of_trajectories = output_matrix.shape[1]
 
         for i in range(number_of_trajectories):
-            trajectory = output_matrix[:,i]
-            #print("before")
-            #print(trajectory)
-            reference_x_position = copy.copy(trajectory[((self.config.NXK-1)*self.config.T_INI)])
-            reference_y_position = copy.copy(trajectory[((self.config.NXK-1)*self.config.T_INI) + 1])
+            trajectory = output_matrix[:, i]
+            # print("before")
+            # print(trajectory)
+            reference_x_position = copy.copy(trajectory[16])
+            reference_y_position = copy.copy(trajectory[17])
 
-            for j in range(int(len(trajectory)/self.config.NXK)):
-                trajectory[j*self.config.NXK] = trajectory[j*self.config.NXK] - reference_x_position
-                trajectory[j*self.config.NXK+1] = trajectory[j*self.config.NXK+1] - reference_y_position
-            #print("after")
-            #print(trajectory)
+            for j in range(int(len(trajectory) / 4)):
+                trajectory[j * 4] = trajectory[j * 4] - reference_x_position
+                trajectory[j * 4 + 1] = (
+                    trajectory[j * 4 + 1] - reference_y_position
+                )
+            # print("after")
+            # print(trajectory)
 
         return output_matrix
 
-
     def normalize_heading_angle(self, output_matrix):
         number_of_trajectories = output_matrix.shape[1]
-        #fig, ax = plt.subplots()
+        # fig, ax = plt.subplots()
 
         for i in range(number_of_trajectories):
-            trajectory = output_matrix[:,i]
-            #print("before")
-            #print(output_matrix[:,i])
-            #ax.plot(trajectory[0::4], trajectory[1::4],label="before")
-            #plt.arrow(trajectory[16], trajectory[17], np.cos(trajectory[19])/10, np.sin(trajectory[19])/10)
-            #print("before")
-            #print(trajectory)
-            #reference_heading_angle = copy.copy(trajectory[19])
-            reference_heading_angle = copy.copy(trajectory[((self.config.NXK-1)*self.config.T_INI) + 3])
-            reference_x_position = copy.copy(trajectory[((self.config.NXK-1)*self.config.T_INI)])
-            reference_y_position = copy.copy(trajectory[((self.config.NXK-1)*self.config.T_INI) + 1])
+            trajectory = output_matrix[:, i]
+            # print("before")
+            # print(output_matrix[:,i])
+            # ax.plot(trajectory[0::4], trajectory[1::4],label="before")
+            # plt.arrow(trajectory[16], trajectory[17], np.cos(trajectory[19])/10, np.sin(trajectory[19])/10)
+            # print("before")
+            # print(trajectory)
+            # reference_heading_angle = copy.copy(trajectory[19])
+            reference_heading_angle = copy.copy(trajectory[19])
+            reference_x_position = copy.copy(trajectory[16])
+            reference_y_position = copy.copy(trajectory[17])
 
-            for j in range(int(len(trajectory)/self.config.NXK)):
-                x_position = copy.copy(trajectory[j*self.config.NXK])
-                y_position = copy.copy(trajectory[j*self.config.NXK+1])
+            for j in range(int(len(trajectory) / 4)):
+                x_position = copy.copy(trajectory[j * 4])
+                y_position = copy.copy(trajectory[j * 4 + 1])
                 # rotate around origin by heading angle
-                trajectory[j*self.config.NXK] = (x_position-reference_x_position)*np.cos(-reference_heading_angle) - (y_position-reference_y_position)*np.sin(-reference_heading_angle) + reference_x_position
-                trajectory[j*self.config.NXK+1] = (y_position-reference_y_position)*np.cos(-reference_heading_angle) + (x_position-reference_x_position)*np.sin(-reference_heading_angle) + reference_y_position
+                trajectory[j * 4] = (
+                    (x_position - reference_x_position)
+                    * np.cos(-reference_heading_angle)
+                    - (y_position - reference_y_position)
+                    * np.sin(-reference_heading_angle)
+                    + reference_x_position
+                )
+                trajectory[j * 4 + 1] = (
+                    (y_position - reference_y_position)
+                    * np.cos(-reference_heading_angle)
+                    + (x_position - reference_x_position)
+                    * np.sin(-reference_heading_angle)
+                    + reference_y_position
+                )
                 # normalize heading angle
-                new_heading = (trajectory[j*self.config.NXK+3]-reference_heading_angle)
+                new_heading = trajectory[j * 4 + 3] - reference_heading_angle
                 if new_heading > np.pi:
-                    trajectory[j*self.config.NXK+3] = -2*np.pi + new_heading
-                    #trajectory[j*4+3] = -(new_heading%np.pi)
+                    trajectory[j * 4 + 3] = -2 * np.pi + new_heading
+                    # trajectory[j*4+3] = -(new_heading%np.pi)
                 elif new_heading < -np.pi:
-                    trajectory[j*self.config.NXK+3] = 2*np.pi + new_heading
+                    trajectory[j * 4 + 3] = 2 * np.pi + new_heading
                 else:
-                    trajectory[j*self.config.NXK+3] = new_heading
-            #print("after")
-            #print(output_matrix[:,i])
-            #ax.plot(trajectory[0::4], trajectory[1::4], label="after")
-            #plt.arrow(trajectory[16], trajectory[17], np.cos(trajectory[19])/10, np.sin(trajectory[19])/10)
-            #print("after")
-            #print(trajectory)
-            #plt.legend(loc="upper left")
-            #plt.show(block=False)
-            #plt.pause(0.2)
+                    trajectory[j * 4 + 3] = new_heading
+            # print("after")
+            # print(output_matrix[:,i])
+            # ax.plot(trajectory[0::4], trajectory[1::4], label="after")
+            # plt.arrow(trajectory[16], trajectory[17], np.cos(trajectory[19])/10, np.sin(trajectory[19])/10)
+            # print("after")
+            # print(trajectory)
+            # plt.legend(loc="upper left")
+            # plt.show(block=False)
+            # plt.pause(0.2)
 
-            #plt.cla()
+            # plt.cla()
 
         return output_matrix
 
@@ -963,15 +993,17 @@ class DeePCPlannerSpeed:
         self,
         input_matrix: NDArray[np.float64],
         output_matrix: NDArray[np.float64],
-        num_columns_to_sample: int
+        num_columns_to_sample: int,
     ) -> Tuple[NDArray[np.float64], NDArray[np.float64]]:
         """
-        Perform leverage score sampling to select a subset of columns from input_matrix and output_matrix
+        Perform leverage score sampling to select a subset of columns from
+        input_matrix and output_matrix
         based on leverage scores calculated from the output_matrix.
 
         Parameters:
             input_matrix (NDArray[np.float64]): The input matrix from which corresponding columns are sampled.
-            output_matrix (NDArray[np.float64]): The output matrix used to calculate leverage scores for sampling.
+            output_matrix (NDArray[np.float64]): The output matrix used to
+            calculate leverage scores for sampling.
             num_columns_to_sample (int): The number of columns to sample from the matrices.
 
         Returns:
@@ -979,23 +1011,35 @@ class DeePCPlannerSpeed:
         """
         # Check if both matrices have the same number of columns
         if input_matrix.shape[1] != output_matrix.shape[1]:
-            raise ValueError("Input and output matrices must have the same number of columns.")
+            raise ValueError(
+                "Input and output matrices must have the same number of columns."
+            )
 
         # Check if num_columns_to_sample is valid
         if num_columns_to_sample > output_matrix.shape[1]:
-            raise ValueError("num_columns_to_sample cannot be greater than the number of columns in the matrices.")
+            raise ValueError(
+                "num_columns_to_sample cannot be greater than the number of columns in the matrices."
+            )
 
         # Step 1: Compute leverage scores using SVD on the output_matrix
         U, s, Vt = np.linalg.svd(output_matrix, full_matrices=False)
-        leverage_scores = np.sum(Vt**2, axis=0)  # Sum of squared rows of Vt for leverage scores
+        leverage_scores = np.sum(
+            Vt**2, axis=0
+        )  # Sum of squared rows of Vt for leverage scores
 
         # Step 2: Normalize leverage scores to form a probability distribution
         probabilities = leverage_scores / np.sum(leverage_scores)
 
         # Step 3: Sample indices based on leverage scores
-        selected_indices = np.random.choice(output_matrix.shape[1], size=num_columns_to_sample, replace=False, p=probabilities)
+        selected_indices = np.random.choice(
+            output_matrix.shape[1],
+            size=num_columns_to_sample,
+            replace=False,
+            p=probabilities,
+        )
 
-        # Step 4: Select the same columns from both matrices based on sampled indices
+        # Step 4: Select the same columns from both matrices based on sampled
+        indices
         reduced_input_matrix = input_matrix[:, selected_indices]
         reduced_output_matrix = output_matrix[:, selected_indices]
 
@@ -1005,7 +1049,7 @@ class DeePCPlannerSpeed:
         self,
         input_matrix: NDArray[np.float64],
         output_matrix: NDArray[np.float64],
-        num_columns_to_sample: int
+        num_columns_to_sample: int,
     ) -> Tuple[NDArray[np.float64], NDArray[np.float64]]:
         """
         Perform deterministic leverage score sampling by selecting the top columns based on leverage scores.
@@ -1020,10 +1064,14 @@ class DeePCPlannerSpeed:
         """
         # Check if both matrices have the same number of columns
         if input_matrix.shape[1] != output_matrix.shape[1]:
-            raise ValueError("Input and output matrices must have the same number of columns.")
+            raise ValueError(
+                "Input and output matrices must have the same number of columns."
+            )
 
         if num_columns_to_sample > output_matrix.shape[1]:
-            raise ValueError("num_columns_to_sample cannot be greater than the number of columns in the matrices.")
+            raise ValueError(
+                "num_columns_to_sample cannot be greater than the number of columns in the matrices."
+            )
 
         # Compute leverage scores using SVD on the output matrix
         U, s, Vt = np.linalg.svd(output_matrix, full_matrices=False)
@@ -1042,7 +1090,7 @@ class DeePCPlannerSpeed:
         self,
         input_matrix: NDArray[np.float64],
         output_matrix: NDArray[np.float64],
-        num_columns_to_sample: int
+        num_columns_to_sample: int,
     ) -> Tuple[NDArray[np.float64], NDArray[np.float64]]:
         """
         Perform random sampling to select a subset of columns from input_matrix and output_matrix.
@@ -1057,13 +1105,19 @@ class DeePCPlannerSpeed:
         """
         # Check if both matrices have the same number of columns
         if input_matrix.shape[1] != output_matrix.shape[1]:
-            raise ValueError("Input and output matrices must have the same number of columns.")
+            raise ValueError(
+                "Input and output matrices must have the same number of columns."
+            )
 
         if num_columns_to_sample > output_matrix.shape[1]:
-            raise ValueError("num_columns_to_sample cannot be greater than the number of columns in the matrices.")
+            raise ValueError(
+                "num_columns_to_sample cannot be greater than the number of columns in the matrices."
+            )
 
         # Randomly select indices without leverage scores
-        selected_indices = np.random.choice(output_matrix.shape[1], size=num_columns_to_sample, replace=False)
+        selected_indices = np.random.choice(
+            output_matrix.shape[1], size=num_columns_to_sample, replace=False
+        )
 
         # Select the same columns from both matrices
         reduced_input_matrix = input_matrix[:, selected_indices]
@@ -1071,69 +1125,45 @@ class DeePCPlannerSpeed:
 
         return reduced_input_matrix, reduced_output_matrix
 
-    def plot_plan(self, initial_outputs, reference_outputs, predicted_outputs, g, output_matrix):
-        """
-        Plots the training trajectories, initial outputs, reference outputs, and predicted outputs.
-        Also overlays heading direction as arrows for each trajectory at each timestep.
+    def plot_plan(
+        self,
+        initial_outputs,
+        reference_outputs,
+        predicted_outputs,
+        g,
+        output_matrix,
+    ):
 
-        Args:
-            initial_outputs (np.ndarray): Initial outputs (shape: (4, T_ini)).
-            reference_outputs (np.ndarray): Reference outputs (shape: (4, T_ref)).
-            predicted_outputs (np.ndarray): Predicted outputs (shape: (T_pred, 4)).
-            g (np.ndarray): Optimization variable weights for training data.
-            output_matrix (np.ndarray): Matrix containing past output trajectories (shape: (4*T, N)).
-        """
 
-        # Normalize g for transparency scaling
         g_plot = np.abs(g)
-        g_plot = g_plot / np.max(g_plot) if np.max(g_plot) > 0 else g_plot
-
-        # Plot each training trajectory with transparency based on g
-        for idx in range(output_matrix.shape[1]):  # Loop through each trajectory
-            if g_plot[idx] > 0.0:
-                plt.plot(
-                    output_matrix[0::self.config.NXK, idx],  # X-coordinates for trajectory
-                    output_matrix[1::self.config.NXK, idx],  # Y-coordinates for trajectory
-                    color="gray",
-                    alpha=g_plot[idx],  # Use the normalized g value as the alpha for this trajectory
-                    linewidth=0.8,
-                    label="Training Trajectory" if idx == 0 else None  # Add legend only once
-                )
-
-        # Plot trajectories
-        plt.plot(initial_outputs[0, :], initial_outputs[1, :], label="y_ini")
-        plt.plot(reference_outputs[0, :], reference_outputs[1, :], label="y_ref")
-        if predicted_outputs.any():
-            plt.plot(predicted_outputs[:, 0], predicted_outputs[:, 1], label="y_predicted", linestyle="dashed")
-
-        # Add heading arrows at each timestep
-        arrow_scale = 0.2  # Adjust arrow size
-
-        # Plot arrows for initial outputs
-        plt.quiver(
-            initial_outputs[0, :], initial_outputs[1, :],
-            np.cos(initial_outputs[3, :]) * arrow_scale, np.sin(initial_outputs[3, :]) * arrow_scale,
-            angles='xy', scale_units='xy', scale=1, color='blue', label="y_ini heading"
-        )
-
-        # Plot arrows for reference outputs
-        plt.quiver(
-            reference_outputs[0, :], reference_outputs[1, :],
-            np.cos(reference_outputs[3, :]) * arrow_scale, np.sin(reference_outputs[3, :]) * arrow_scale,
-            angles='xy', scale_units='xy', scale=1, color='green', label="y_ref heading"
-        )
-
-        # Plot arrows for predicted outputs
-        if predicted_outputs.any():
-            plt.quiver(
-                predicted_outputs[:, 0], predicted_outputs[:, 1],
-                np.cos(predicted_outputs[:, 3]) * arrow_scale, np.sin(predicted_outputs[:, 3]) * arrow_scale,
-                angles='xy', scale_units='xy', scale=1, color='red', label="y_predicted heading"
+        g_plot = g_plot / np.max(g_plot)
+        # Plot each training trajectory individually with its corresponding alpha value
+        for idx in range(
+            output_matrix.shape[1]
+        ):  # Loop through each trajectory
+            # if g_plot[idx] > 0.0:
+            plt.plot(
+                output_matrix[0::4, idx],  # X-coordinates for trajectory
+                output_matrix[1::4, idx],  # Y-coordinates for trajectory
+                color="gray",
+                alpha=0.5,
+                linewidth=0.8,
+                label=(
+                    "Training Trajectory" if idx == 0 else None
+                ),  # Add legend only once
             )
 
-        # Add legend and display
+        plt.plot(initial_outputs[0, :], initial_outputs[1, :], label="y_ini")
+        plt.plot(
+            reference_outputs[0, :], reference_outputs[1, :], label="y_ref"
+        )
+        plt.plot(
+            predicted_outputs[:, 0],
+            predicted_outputs[:, 1],
+            label="y_predicted",
+            linestyle="dashed",
+        )
+
+        # plt.xlim(initial_outputs_augmented[-4]-1, initial_outputs_augmented[-4]+1)
+        # plt.ylim(initial_outputs_augmented[-3]-1, initial_outputs_augmented[-3]+1)
         plt.legend(loc="upper left")
-        plt.xlabel("X Position")
-        plt.ylabel("Y Position")
-        plt.axis("equal")  # Ensures equal scaling for x and y axes
-        plt.show(block=False)
