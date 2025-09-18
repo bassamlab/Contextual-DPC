@@ -15,6 +15,7 @@ class drone_dpc_config:
         3  # number of past inputs and outputs used for implicit state
            # estimation
     )
+    DTK = 1/25
     # NUM_TRAJ =
     # INITIALIZATION_HORIZON * NUM_INPUTS + (PREDICTION_HORIZON + INITIALIZATION_HORIZON)*NUM_INPUTS
     NUM_TRAJ = 200  # number of trajectories to sample from the data matrix
