@@ -89,7 +89,7 @@ def compute_state_space_distance(
         np.sum(
             (
                 (trajectory_matrix - trajectory[:, np.newaxis])
-                / std_dev[:, np.newaxis]
+                / (std_dev[:, np.newaxis]  + 1e-8)
             )
             ** 2,
             axis=0,
@@ -349,8 +349,8 @@ def contextual_sampling(
     dists_f = np.linalg.norm(diffs_f, axis=0)
 
     # Combine metrics: normalized, then sum
-    dists_p_norm = dists_p / (np.max(dists_p) + 1e-8)
-    dists_f_norm = dists_f / (np.max(dists_f) + 1e-8)
+    dists_p_norm = (dists_p - np.mean(dists_p)) / (np.std(dists_p) + 1e-8)
+    dists_f_norm = (dists_f - np.mean(dists_f)) / (np.std(dists_f) + 1e-8)
     combined = dists_p_norm + dists_f_norm
 
     indices = np.argsort(combined)[:num_samples]
@@ -405,7 +405,7 @@ def leverage_score_sampling(
     )  # Sum of squared rows of Vt for leverage scores
 
     # Step 2: Normalize leverage scores to form a probability distribution
-    probabilities = leverage_scores / np.sum(leverage_scores)
+    probabilities = leverage_scores / (np.sum(leverage_scores) + 1e-8)
 
     # Step 3: Sample indices based on leverage scores
     selected_indices = np.random.choice(
@@ -806,13 +806,13 @@ def normalize_data(
         input_std[i] = np.std(input_matrix[i::num_inputs, :])
         input_matrix[i::num_inputs, :] = (
             input_matrix[i::num_inputs, :] - input_mean[i]
-        ) / input_std[i]
+        ) / (input_std[i] + 1e-8)
     for i in range(num_outputs):
         output_mean[i] = np.mean(output_matrix[i::num_outputs, :])
         output_std[i] = np.std(output_matrix[i::num_outputs, :])
         output_matrix[i::num_outputs, :] = (
             output_matrix[i::num_outputs, :] - output_mean[i]
-        ) / output_std[i]
+        ) / (output_std[i] + 1e-8)
 
     return (
         input_matrix,
@@ -841,13 +841,13 @@ def normalize_affine_data(
         )
         input_matrix[i::num_inputs, :] = (
             input_matrix[i::num_inputs, :] - input_mean[i]
-        ) / input_std[i]
+        ) / (input_std[i] + 1e-8)
     for i in range(num_outputs):
         output_mean[i] = np.mean(output_matrix[i::num_outputs, :])
         output_std[i] = np.std(output_matrix[i::num_outputs, :])
         output_matrix[i::num_outputs, :] = (
             output_matrix[i::num_outputs, :] - output_mean[i]
-        ) / output_std[i]
+        ) / (output_std[i] + 1e-8)
 
     return (
         input_matrix,
@@ -861,14 +861,14 @@ def normalize_affine_data(
 
 def normalize_inputs(inputs, mean, std, num_inputs):
     for i in range(num_inputs):
-        inputs[i::num_inputs] = (inputs[i::num_inputs] - mean[i]) / std[i]
+        inputs[i::num_inputs] = (inputs[i::num_inputs] - mean[i]) / (std[i] + 1e-8)
     return inputs
 
 
 def normalize_outputs(outputs, mean, std, num_outputs):
     # Normalize position data (x, y) with translation and rotation
     for i in range(num_outputs):
-        outputs[i] = (outputs[i] - mean[i]) / std[i]
+        outputs[i] = (outputs[i] - mean[i]) / (std[i] + 1e-8)
 
     # Return the normalized trajectory
     return outputs
