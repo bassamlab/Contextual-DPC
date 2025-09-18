@@ -16,6 +16,8 @@ class drone_dpc_config:
            # estimation
     )
     DTK = 1/25
+    # NUM_TRAJ =
+    # INITIALIZATION_HORIZON * NUM_INPUTS + (PREDICTION_HORIZON + INITIALIZATION_HORIZON)*NUM_INPUTS
     NUM_TRAJ = 200  # number of trajectories to sample from the data matrix
     R_K: list = field(
         default_factory=lambda: np.diag([0.1, 0.1, 0.1, 0.0])
