@@ -12,143 +12,97 @@ from gym_pybullet_drones.utils.Logger import Logger
 from gym_pybullet_drones.utils.enums import DroneModel, Physics
 from gym_pybullet_drones.utils.utils import sync, str2bool
 
+from scenario.drone.figure_8 import figure_8
+from simulation.drone.pybullet_drone_config import PybulletDroneConfig
 from controller.data_processing import read_data
-from controller.drone.configs import drone_dpc_config
+from controller.drone.configs import DroneDPCConfig
 from controller.drone.drone_attitude_controller import DroneAttitudeController
 from controller.drone.drone_dpc import DroneDPC
 from controller.drone.drone_position_controller import DronePositionController
 
-DEFAULT_DRONES = DroneModel("cf2x")
-DEFAULT_NUM_DRONES = 1
-DEFAULT_PHYSICS = Physics("pyb_gnd_drag_dw")
-DEFAULT_GUI = True
-DEFAULT_RECORD_VISION = False
-DEFAULT_PLOT = True
-DEFAULT_USER_DEBUG_GUI = False
-DEFAULT_OBSTACLES = False
-DEFAULT_SIMULATION_FREQ_HZ = 250
-DEFAULT_CONTROL_FREQ_HZ = 250
-DEFAULT_PLANNER_FREQ_HZ = 25
-DEFAULT_DURATION_SEC = 20
-DEFAULT_OUTPUT_FOLDER = 'results/drone'
-DEFAULT_COLAB = False
-DEFAULT_LOGGING = True
+def run(sim_config=PybulletDroneConfig(), planner_config=DroneDPCConfig()):
+    duration_sec = sim_config.duration_sec
+    drone = sim_config.drone_model
+    num_drones: int = sim_config.num_drones
+    sim_freq_hz: int = sim_config.sim_freq_hz
+    control_freq_hz = sim_config.control_freq_hz
+    plan_freq_hz = sim_config.planner_freq_hz
+    output_folder = sim_config.output_folder
+    colab = sim_config.colab
+    gui = sim_config.gui
+    initial_position = sim_config.initial_position
+    initial_orientation = sim_config.initial_orientation
+    planner = sim_config.planner
+    wind_noise = sim_config.wind_noise
 
-CONTROLLER = "dpc"
-
-PLOT_REF = True
-NOISE = False
-WIND = True
-
-position_noise = 0.0005
-orientation_noise = 0.002
-velocity_noise = 0.005
-
-wind_std = 0.01
-
-rng = np.random.default_rng(8314)
-
-
-def run(drone=DEFAULT_DRONES,
-        num_drones=DEFAULT_NUM_DRONES,
-        physics=DEFAULT_PHYSICS,
-        gui=DEFAULT_GUI,
-        record_video=DEFAULT_RECORD_VISION,
-        plot=DEFAULT_PLOT,
-        user_debug_gui=DEFAULT_USER_DEBUG_GUI,
-        obstacles=DEFAULT_OBSTACLES,
-        simulation_freq_hz=DEFAULT_SIMULATION_FREQ_HZ,
-        control_freq_hz=DEFAULT_CONTROL_FREQ_HZ,
-        duration_sec=DEFAULT_DURATION_SEC,
-        output_folder=DEFAULT_OUTPUT_FOLDER,
-        colab=DEFAULT_COLAB,
-        logging=DEFAULT_LOGGING,
-        config=None,
-        seed=None
-        ):
-    if seed is not None:
-        rng = np.random.default_rng(seed)
+    if sim_config.seed is not None:
+        rng = np.random.default_rng(sim_config.seed)
     else:
         rng = np.random.default_rng(0)
 
-    #### Initialize the simulation #############################
-    H = .6
-    H_STEP = .05
-    R = .3
-    INIT_XYZS = np.array(
-        [[R * np.cos((i / 6) * 2 * np.pi + np.pi / 2), R * np.sin((i / 6) * 2 * np.pi + np.pi / 2) - R, H + i * H_STEP]
-         for i in range(num_drones)])
-    INIT_RPYS = np.array([[0, 0, i * (np.pi / 2) / num_drones] for i in range(num_drones)])
-
-    #### Initialize a circular trajectory ######################
+    #### Initialize a trajectory ######################
     PERIOD = 1
-    NUM_WP = control_freq_hz * PERIOD
-    # Create a list of per-drone waypoint trajectories
-    TARGET_POS = []
+    NUM_WP = sim_config.control_freq_hz * PERIOD
 
-    for j in range(num_drones):
-        drone_target_pos = np.zeros((NUM_WP, 3))
-        for i in range(NUM_WP):
-            t = (i / NUM_WP) * 2 * np.pi  # time parameter
-            phase_shift = 2 * np.pi * j / num_drones
+    waypoints = figure_8(NUM_WP)
+    wp_counter = 0
 
-            # 3D figure-8
-            drone_target_pos[i, 0] = R * np.sin(t + phase_shift) + INIT_XYZS[j, 0]  # X
-            drone_target_pos[i, 1] = R * np.sin(t + phase_shift) * np.cos(t + phase_shift) + INIT_XYZS[j, 1]  # Y
-            drone_target_pos[i, 2] = INIT_XYZS[j, 2] + 0.2 * np.sin(2 * (t + phase_shift))  # Z wiggle
-            #drone_target_pos[i, 2] = 0.6
-
-        TARGET_POS.append(drone_target_pos)
-
-    wp_counters = np.array([int((i * NUM_WP / 6) % NUM_WP) for i in range(num_drones)])
-
+    # Read data
     numbers_filenames = [int(''.join(filter(str.isdigit, f))) for f in os.listdir('data/drone')
                          if f.startswith('inputs_outputs') and f.endswith('.csv')]
     data = read_data(f'data/drone/inputs_outputs{max(numbers_filenames)}.csv')
 
-    if config is None:
-        config = drone_dpc_config()
-    planner = DroneDPC(TARGET_POS[0], data, config)
+    # Initialize planner
+    if planner == "dpc":
+        planner = DroneDPC(waypoints, data, planner_config)
 
+    num_inputs = planner_config.NUM_INPUTS
+    num_outputs = planner_config.NUM_OUTPUTS
+    initialization_horizon = planner_config.INITIALIZATION_HORIZON
+    control_affine = planner_config.CONTROL_AFFINE
+
+    # Initialize initial inputs and outputs
     initial_inputs = []
     initial_outputs = []
     last_two_inputs = []
-    for i in range(config.NUM_INPUTS):
-        initial_inputs.append(deque(maxlen=config.INITIALIZATION_HORIZON))
-    for i in range(config.NUM_OUTPUTS):
-        initial_outputs.append(deque(maxlen=config.INITIALIZATION_HORIZON))
-    for i in range(config.NUM_INPUTS):
+    for i in range(num_inputs):
+        initial_inputs.append(deque(maxlen=initialization_horizon))
+    for i in range(num_outputs):
+        initial_outputs.append(deque(maxlen=initialization_horizon))
+    for i in range(num_inputs):
         last_two_inputs.append(deque(maxlen=2))
 
+
     #### Create the environment ################################
-    env = CtrlAviary(drone_model=drone,
-                     num_drones=num_drones,
-                     initial_xyzs=INIT_XYZS,
-                     initial_rpys=INIT_RPYS,
-                     physics=physics,
+    env = CtrlAviary(drone_model=sim_config.drone_model,
+                     num_drones=sim_config.num_drones,
+                     initial_xyzs=sim_config.initial_position,
+                     initial_rpys=sim_config.initial_orientation,
+                     physics=sim_config.physics,
                      neighbourhood_radius=10,
-                     pyb_freq=simulation_freq_hz,
-                     ctrl_freq=control_freq_hz,
-                     gui=gui,
-                     record=record_video,
-                     obstacles=obstacles,
-                     user_debug_gui=user_debug_gui
+                     pyb_freq=sim_config.sim_freq_hz,
+                     ctrl_freq=sim_config.control_freq_hz,
+                     gui=sim_config.gui,
+                     record=sim_config.record_vision,
+                     obstacles=sim_config.obstacles,
+                     user_debug_gui=sim_config.user_debug_gui
                      )
 
     #### Obtain the PyBullet Client ID from the environment ####
     PYB_CLIENT = env.getPyBulletClient()
 
+    # Obtain drone id
+    drone_ids = getattr(env, 'DRONE_IDS', None) or getattr(env, '_drone_ids', None)
+    if drone_ids is None:
+        raise AttributeError("Drone ID list not found—inspect env.__dict__")
+
     #### Initialize the logger #################################
-    if logging:
+    if sim_config.logging:
         logger = Logger(logging_freq_hz=control_freq_hz,
                         num_drones=num_drones,
                         output_folder=output_folder,
                         colab=colab
                         )
-
-    drone_ids = getattr(env, 'DRONE_IDS', None) or getattr(env, '_drone_ids', None)
-    if drone_ids is None:
-        raise AttributeError("Drone ID list not found—inspect env.__dict__")
 
     #### Initialize the controller ############################
     if drone in [DroneModel.CF2X, DroneModel.CF2P]:
@@ -167,35 +121,32 @@ def run(drone=DEFAULT_DRONES,
 
     for i in range(0, int(duration_sec * env.CTRL_FREQ)):
 
-        #### Make it rain rubber ducks #############################
-        # if i/env.SIM_FREQ>5 and i%10==0 and i/env.SIM_FREQ<10: p.loadURDF("duck_vhacd.urdf", [0+random.gauss(0, 0.3),-0.5+random.gauss(0, 0.3),3], p.getQuaternionFromEuler([random.randint(0,360),random.randint(0,360),random.randint(0,360)]), physicsClientId=PYB_CLIENT)
-
         for j in range(num_drones):
             # '''
-            if i % (DEFAULT_CONTROL_FREQ_HZ / DEFAULT_PLANNER_FREQ_HZ) == 0:
+            if i % (control_freq_hz / plan_freq_hz) == 0:
                 #### Compute control for the current way point #############
-                target_rpy = np.zeros((DEFAULT_NUM_DRONES, 3))
-                target_thrust = np.zeros((DEFAULT_NUM_DRONES,))
+                target_rpy = np.zeros((num_drones, 3))
+                target_thrust = np.zeros((num_drones,))
 
-                if len(initial_inputs[0]) < config.INITIALIZATION_HORIZON:
+                if len(initial_inputs[0]) < initialization_horizon:
                     target_rpy[j], target_thrust[j] = position_ctrl[j].computeRPYandThrust(
                         control_timestep=env.CTRL_TIMESTEP,
                         cur_pos=obs[j][0:3],
                         cur_quat=obs[j][3:7],
                         cur_vel=obs[j][10:13],
-                        target_pos=TARGET_POS[j][wp_counters[j], :],
-                        # target_pos=INIT_XYZS[j, :] + TARGET_POS[wp_counters[j], :],
-                        target_rpy=INIT_RPYS[j, :]
+                        target_pos=waypoints[wp_counter],
+                        target_rpy=initial_orientation[0]
                     )
                 else:
                     start_measurement = True
-                    match CONTROLLER:
+                    match sim_config.planner:
                         case "dpc":
                             roll, pitch, yaw, thrust, pred_x, pred_y, pred_z = planner.plan(obs[j], initial_inputs,
                                                                                             initial_outputs)
                             target_rpy[j] = [roll[0], pitch[0], yaw[0]]
                             target_thrust[j] = thrust[0]
-                            if PLOT_REF:
+                            # plot prediction
+                            if sim_config.plot_ref:
                                 for t in range(2):#range(len(pred_x) - 1):
                                     p.addUserDebugLine(
                                         lineFromXYZ=[pred_x[t], pred_y[t], pred_z[t]],
@@ -214,45 +165,34 @@ def run(drone=DEFAULT_DRONES,
                                 cur_pos=obs[j][0:3],
                                 cur_quat=obs[j][3:7],
                                 cur_vel=obs[j][10:13],
-                                target_pos=TARGET_POS[j][wp_counters[j], :],
-                                # target_pos=INIT_XYZS[j, :] + TARGET_POS[wp_counters[j], :],
-                                target_rpy=INIT_RPYS[j, :]
+                                target_pos=waypoints[wp_counter],
+                                target_rpy=initial_orientation
                             )
-                            references[0].append(TARGET_POS[j][planner.waypoint_counter, 0])
-                            references[1].append(TARGET_POS[j][planner.waypoint_counter, 1])
-                            references[2].append(TARGET_POS[j][planner.waypoint_counter, 2])
 
             action[j, :] = attitude_ctrl[j].computeRPM(control_timestep=env.CTRL_TIMESTEP,
                                                        cur_quat=obs[j][3:7],
                                                        thrust=target_thrust[j],
                                                        target_rpy=target_rpy[j],
                                                        )
-            # '''
-            '''
-            action[j,:], _, _ = ctrl[j].computeControlFromState(control_timestep=env.CTRL_TIMESTEP,
-                                                                state=obs[j],
-                                                                target_pos=np.hstack([TARGET_POS[wp_counters[j], 0:2], INIT_XYZS[j, 2]]),
-            )
-            '''
 
         #### Step the simulation ###################################
         true_obs, reward, terminated, truncated, info = env.step(action)
 
         obs = deepcopy(true_obs)
 
-        if NOISE:
+        if sim_config.sensor_noise:
             for j in range(num_drones):
-                obs[j][0:3] += rng.normal(0, position_noise, 3)
+                obs[j][0:3] += rng.normal(0, sim_config.position_noise_std, 3)
                 current_euler = p.getEulerFromQuaternion(true_obs[j][3:7])
-                noisy_euler = current_euler + rng.normal(0, orientation_noise, 3)
+                noisy_euler = current_euler + rng.normal(0, sim_config.orientation_noise_std, 3)
                 obs[j][3:7] = p.getQuaternionFromEuler(noisy_euler)
-                obs[j][10:13] += rng.normal(0, velocity_noise, 3)
+                obs[j][10:13] += rng.normal(0, sim_config.velocity_noise_std, 3)
 
-        if WIND:
+        if wind_noise:
             for j in range(num_drones):
                 drone_uid = drone_ids[j]  # pick your drone index
-                Fx = rng.normal(0, wind_std)
-                Fy = rng.normal(0, wind_std)
+                Fx = rng.normal(0, sim_config.wind_noise_std)
+                Fy = rng.normal(0, sim_config.wind_noise_std)
                 p.applyExternalForce(
                     objectUniqueId=drone_uid,
                     linkIndex=-1,
@@ -262,8 +202,11 @@ def run(drone=DEFAULT_DRONES,
                     physicsClientId=PYB_CLIENT
                 )
 
-        if i % (DEFAULT_CONTROL_FREQ_HZ / DEFAULT_PLANNER_FREQ_HZ) == 0:
-            if config.CONTROL_AFFINE:
+        # Append last input and output to initial inputs and outputs
+        if i % (sim_config.control_freq_hz / sim_config.planner_freq_hz) == 0:
+            if control_affine:
+                # If we use the incremental input trick to make system control affine, append inputs to outputs and
+                # calculate delta of the inputs as our new inputs
                 initial_outputs[0].append(obs[j][0])
                 initial_outputs[1].append(obs[j][1])
                 initial_outputs[2].append(obs[j][2])
@@ -290,52 +233,27 @@ def run(drone=DEFAULT_DRONES,
                 initial_outputs[1].append(obs[j][1])
                 initial_outputs[2].append(obs[j][2])
 
-            # initial_outputs[3].append(p.getEulerFromQuaternion(obs[j][3:7])[0])
-            # initial_outputs[4].append(p.getEulerFromQuaternion(obs[j][3:7])[1])
-            # initial_outputs[5].append(p.getEulerFromQuaternion(obs[j][3:7])[2])
             if start_measurement:
                 measurements[0].append(true_obs[j][0])
                 measurements[1].append(true_obs[j][1])
                 measurements[2].append(true_obs[j][2])
 
             #### Go to the next way point and loop #####################
-            for j in range(num_drones):
-                wp_counters[j] = wp_counters[j] + 1 if wp_counters[j] < (NUM_WP - 1) else 0
-                if PLOT_REF:
-                    # p.addUserDebugText(
-                    #     text="X",
-                    #     textPosition=TARGET_POS[j][planner.waypoint_counter, :],
-                    #     textColorRGB=[1, 0, 0],
-                    #     textSize=1.5,
-                    #     lifeTime=1,
-                    #     physicsClientId=PYB_CLIENT
-                    # )
-                    if planner.ref_path is not None:
-                        ref_traj = planner.ref_path  # shape (7, T)
-                        for t in range(2):#range(ref_traj.shape[1] - 1):
-                            p.addUserDebugLine(
-                                lineFromXYZ=ref_traj[0:3, t].tolist(),
-                                lineToXYZ=ref_traj[0:3, t + 1].tolist(),
-                                lineColorRGB=[1, 0, 0],
-                                lineWidth=2,
-                                lifeTime=100,
-                                physicsClientId=PYB_CLIENT,
-                            )
+            wp_counter = wp_counter + 1 if wp_counter < (NUM_WP - 1) else 0
 
-        #### Log the simulation ####################################
-        if i%DEFAULT_SIMULATION_FREQ_HZ == 0:
-            for j in range(num_drones):
-                if logging:
-                    logger.log(drone=j,
-                               timestamp=i / env.CTRL_FREQ,
-                               state=obs[j],
-                               control=np.hstack(
-                                   [TARGET_POS[j][wp_counters[j], 0:2], INIT_XYZS[j, 2], INIT_RPYS[j, :], np.zeros(6)])
-                               # control=np.hstack([INIT_XYZS[j, :]+TARGET_POS[wp_counters[j], :], INIT_RPYS[j, :], np.zeros(6)])
-                               )
-
-            #### Printout ##############################################
-            #env.render()
+            # Plot reference
+            if sim_config.plot_ref:
+                if planner.ref_path is not None:
+                    ref_traj = planner.ref_path  # shape (7, T)
+                    for t in range(2):#range(ref_traj.shape[1] - 1):
+                        p.addUserDebugLine(
+                            lineFromXYZ=ref_traj[0:3, t].tolist(),
+                            lineToXYZ=ref_traj[0:3, t + 1].tolist(),
+                            lineColorRGB=[1, 0, 0],
+                            lineWidth=2,
+                            lifeTime=100,
+                            physicsClientId=PYB_CLIENT,
+                        )
 
         #### Sync the simulation ###################################
         if gui:
@@ -359,44 +277,5 @@ def run(drone=DEFAULT_DRONES,
     return rmse
 
 
-    #### Save the simulation results ###########################
-    # logger.save()
-    # logger.save_as_csv("dpc")  # Optional CSV save
-
-    #### Plot the simulation results ###########################
-    if plot:
-        logger.plot()
-
-
 if __name__ == "__main__":
-    #### Define and parse (optional) arguments for the script ##
-    parser = argparse.ArgumentParser(description='Helix flight script using CtrlAviary and DSLPIDControl')
-    parser.add_argument('--drone', default=DEFAULT_DRONES, type=DroneModel, help='Drone model (default: CF2X)',
-                        metavar='', choices=DroneModel)
-    parser.add_argument('--num_drones', default=DEFAULT_NUM_DRONES, type=int, help='Number of drones (default: 3)',
-                        metavar='')
-    parser.add_argument('--physics', default=DEFAULT_PHYSICS, type=Physics, help='Physics updates (default: PYB)',
-                        metavar='', choices=Physics)
-    parser.add_argument('--gui', default=DEFAULT_GUI, type=str2bool, help='Whether to use PyBullet GUI (default: True)',
-                        metavar='')
-    parser.add_argument('--record_video', default=DEFAULT_RECORD_VISION, type=str2bool,
-                        help='Whether to record a video (default: False)', metavar='')
-    parser.add_argument('--plot', default=DEFAULT_PLOT, type=str2bool,
-                        help='Whether to plot the simulation results (default: True)', metavar='')
-    parser.add_argument('--user_debug_gui', default=DEFAULT_USER_DEBUG_GUI, type=str2bool,
-                        help='Whether to add debug lines and parameters to the GUI (default: False)', metavar='')
-    parser.add_argument('--obstacles', default=DEFAULT_OBSTACLES, type=str2bool,
-                        help='Whether to add obstacles to the environment (default: True)', metavar='')
-    parser.add_argument('--simulation_freq_hz', default=DEFAULT_SIMULATION_FREQ_HZ, type=int,
-                        help='Simulation frequency in Hz (default: 240)', metavar='')
-    parser.add_argument('--control_freq_hz', default=DEFAULT_CONTROL_FREQ_HZ, type=int,
-                        help='Control frequency in Hz (default: 48)', metavar='')
-    parser.add_argument('--duration_sec', default=DEFAULT_DURATION_SEC, type=int,
-                        help='Duration of the simulation in seconds (default: 5)', metavar='')
-    parser.add_argument('--output_folder', default=DEFAULT_OUTPUT_FOLDER, type=str,
-                        help='Folder where to save logs (default: "results")', metavar='')
-    parser.add_argument('--colab', default=DEFAULT_COLAB, type=bool,
-                        help='Whether example is being run by a notebook (default: "False")', metavar='')
-    ARGS = parser.parse_args()
-
-    run(**vars(ARGS))
+    run()

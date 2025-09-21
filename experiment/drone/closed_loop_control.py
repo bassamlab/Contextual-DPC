@@ -6,16 +6,15 @@ from collections import deque
 import numpy as np
 from gym_pybullet_drones.utils.enums import DroneModel, Physics
 from gym_pybullet_drones.envs.CtrlAviary import CtrlAviary
-#from gym_pybullet_drones.control.DSLPIDControl import DSLPIDControl
+from gym_pybullet_drones.control.DSLPIDControl import DSLPIDControl
 from gym_pybullet_drones.utils.Logger import Logger
 from gym_pybullet_drones.utils.utils import sync, str2bool
 from pybullet import addUserDebugText, addUserDebugLine
 
 
 from controller.data_processing import read_data
-from controller.drone.configs import drone_dpc_config
+from controller.drone.configs import DroneDPCConfig
 from controller.drone.drone_dpc import DroneDPC
-from controller.drone.DSLPIDControl import DSLPIDControl
 from controller.drone.drone_position_controller import DronePositionController
 from controller.drone.drone_attitude_controller import DroneAttitudeController
 
@@ -31,7 +30,7 @@ DEFAULT_SIMULATION_FREQ_HZ = 250
 DEFAULT_CONTROL_FREQ_HZ = 250
 DEFAULT_PLANNER_FREQ_HZ = 25
 DEFAULT_DURATION_SEC = 60
-DEFAULT_OUTPUT_FOLDER = 'results/drone'
+DEFAULT_OUTPUT_FOLDER = 'result/drone'
 DEFAULT_COLAB = False
 
 def run(drone=DEFAULT_DRONES,
@@ -80,7 +79,7 @@ def run(drone=DEFAULT_DRONES,
                          if f.startswith('inputs_outputs') and f.endswith('.csv')]
     data = read_data(f'data/drone/inputs_outputs{max(numbers_filenames)}.csv')
 
-    config = drone_dpc_config()
+    config = DroneDPCConfig()
     planner = DroneDPC(TARGET_POS[0], data, config)
 
     initial_inputs = []
@@ -139,6 +138,7 @@ def run(drone=DEFAULT_DRONES,
                 target_thrust = np.zeros((DEFAULT_NUM_DRONES,))
 
                 if True: #len(initial_inputs[0]) < config.INITIALIZATION_HORIZON:
+                    print(TARGET_POS[j][wp_counters[j], :])
                     target_rpy[j], target_thrust[j] = position_ctrl[j].computeRPYandThrust(
                         control_timestep=env.CTRL_TIMESTEP,
                         cur_pos=obs[j][0:3],
