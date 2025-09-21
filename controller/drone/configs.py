@@ -3,16 +3,16 @@ import numpy as np
 
 
 @dataclass
-class drone_dpc_config:
+class DroneDPCConfig:
     NUM_OUTPUTS: int = (
         3  # length of kinematic state vector: z = [x, y, v, yaw]
     )
     NUM_INPUTS: int = (
         4  # length of input vector: u = = [steering speed, acceleration]
     )
-    PREDICTION_HORIZON: int = 6  # finite time horizon length kinematic
+    PREDICTION_HORIZON: int = 15  # finite time horizon length kinematic
     INITIALIZATION_HORIZON: int = (
-        3  # number of past inputs and outputs used for implicit state
+        5  # number of past inputs and outputs used for implicit state
            # estimation
     )
     DTK = 1/25
@@ -31,7 +31,7 @@ class drone_dpc_config:
     Q_FK: list = field(
         default_factory=lambda: np.diag([1, 1, 1])
     )  # final state error matrix, penalty for the final state constraints: [x, y, z]
-    LAMBDA_G: float = 10.1  # Weight for regularization of g
+    LAMBDA_G: float = 0.1  # Weight for regularization of g
     LAMBDA_SIGMA: float = 1000000  # Weight for slack variable sigma
     # FILEPATH = "data/paper/inputs_outputs1.csv"
     SAMPLING = "contextual"
