@@ -5,12 +5,12 @@ from math import floor
 import numpy as np
 from matplotlib import pyplot as plt
 
-from controllers.base.dpc import dpc_data
-from controllers.base. dpc_predictor import DPCPredictor
-from controllers.vehicle.configs import vehicle_dpc_config
-from controllers.vehicle.vehicle_data_processing import align_vehicle_data, normalize_heading_angle, \
+from controller.base.dpc import dpc_data
+from controller.base. dpc_predictor import DPCPredictor
+from controller.vehicle.configs import vehicle_dpc_config
+from controller.vehicle.vehicle_data_processing import align_vehicle_data, normalize_heading_angle, \
     unalign_vehicle_outputs, align_vehicle_outputs
-from controllers.data_processing import make_input_output_matrices, read_data
+from controller.data_processing import make_input_output_matrices, read_data
 
 
 def main():

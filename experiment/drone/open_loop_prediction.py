@@ -5,12 +5,12 @@ from math import floor
 import numpy as np
 from matplotlib import pyplot as plt
 
-from controllers.base.dpc import dpc_data
-from controllers.base. dpc_predictor import DPCPredictor
-from controllers.data_processing import contextual_sampling, random_sampling, make_input_output_matrices, read_data, \
+from controller.base.dpc import dpc_data
+from controller.base. dpc_predictor import DPCPredictor
+from controller.data_processing import contextual_sampling, random_sampling, make_input_output_matrices, read_data, \
     normalize_data, normalize_inputs, normalize_outputs, denormalize_outputs
-from controllers.drone.configs import drone_dpc_config
-from controllers.drone.drone_data_processing import align_drone_output_matrix, align_drone_outputs, \
+from controller.drone.configs import drone_dpc_config
+from controller.drone.drone_data_processing import align_drone_output_matrix, align_drone_outputs, \
     unalign_drone_outputs
 
 

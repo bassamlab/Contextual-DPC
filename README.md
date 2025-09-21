@@ -92,7 +92,7 @@ Note: This will install all required packages, including `f1tenth_gym` directly 
 From the project root, use:
 
 ```bash
-python -m experiments.deepc
+python -m experiment.deepc
 ```
 
 This ensures Python finds the correct project modules like `controllers` or `scenarios`.

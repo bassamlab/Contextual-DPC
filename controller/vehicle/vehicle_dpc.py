@@ -39,15 +39,15 @@ import numpy as np
 from copy import deepcopy
 
 # Internal
-from controllers.base.dpc import DPC, dpc_data
-from controllers.vehicle.configs import vehicle_dpc_config
-from controllers.vehicle.vehicle_data_processing import (
+from controller.base.dpc import DPC, dpc_data
+from controller.vehicle.configs import vehicle_dpc_config
+from controller.vehicle.vehicle_data_processing import (
     align_vehicle_data,
     unalign_vehicle_outputs,
     align_vehicle_outputs,
     wrap_heading_angle,
 )
-from controllers.data_processing import (
+from controller.data_processing import (
     get_nparray_from_matrix,
     normalize_data,
     normalize_inputs,
@@ -58,9 +58,9 @@ from controllers.data_processing import (
     make_input_output_matrices,
     normalize_affine_data,
 )
-from controllers.vehicle.vehicle_plots import plot_output_matrix
-from utils.utils import nearest_point
-from utils.visualize import plot_plan
+from controller.vehicle.vehicle_plots import plot_output_matrix
+from util.utils import nearest_point
+from util.visualize import plot_plan
 
 
 @dataclass

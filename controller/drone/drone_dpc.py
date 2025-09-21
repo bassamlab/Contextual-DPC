@@ -3,8 +3,8 @@ from copy import deepcopy
 import numpy as np
 from matplotlib import pyplot as plt, cm
 
-from controllers.base.dpc import DPC, dpc_data
-from controllers.data_processing import (
+from controller.base.dpc import DPC, dpc_data
+from controller.data_processing import (
     make_input_output_matrices,
     get_nparray_from_matrix,
     make_control_affine_input_output_matrices,
@@ -15,7 +15,7 @@ from controllers.data_processing import (
     denormalize_inputs,
     denormalize_outputs,
 )
-from controllers.drone.drone_data_processing import (
+from controller.drone.drone_data_processing import (
     align_drone_outputs,
     unalign_drone_outputs,
     align_drone_data,

@@ -34,8 +34,8 @@ from gym_pybullet_drones.control.DSLPIDControl import DSLPIDControl
 from gym_pybullet_drones.utils.Logger import Logger
 from gym_pybullet_drones.utils.utils import sync, str2bool
 
-from controllers.drone.drone_position_controller import DronePositionController
-from controllers.drone.drone_attitude_controller import DroneAttitudeController
+from controller.drone.drone_position_controller import DronePositionController
+from controller.drone.drone_attitude_controller import DroneAttitudeController
 
 DEFAULT_DRONES = DroneModel("cf2x")
 DEFAULT_NUM_DRONES = 1
@@ -188,7 +188,7 @@ def run(
     if drone_ids is None:
         raise AttributeError("Drone ID list not found—inspect env.__dict__")
 
-    #### Initialize the controllers ############################
+    #### Initialize the controller ############################
     if drone in [DroneModel.CF2X, DroneModel.CF2P]:
         ctrl = [DSLPIDControl(drone_model=drone) for i in range(num_drones)]
         position_ctrl = [DronePositionController(drone_model=drone) for i in range(num_drones)]

@@ -36,12 +36,12 @@ import numpy as np
 from scipy.sparse import block_diag
 
 # Internal
-from controllers.data_processing import (
+from controller.data_processing import (
     contextual_sampling,
     random_sampling,
     deterministic_leverage_score_sampling,
 )
-from controllers.vehicle.configs import vehicle_dpc_config
+from controller.vehicle.configs import vehicle_dpc_config
 
 
 @dataclass
