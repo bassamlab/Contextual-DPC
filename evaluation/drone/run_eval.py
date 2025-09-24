@@ -62,16 +62,21 @@ def run_eval(num_traj_list, sampling_list, n_runs=3, seeds=None, max_workers=Non
     results = []
     with ProcessPoolExecutor(max_workers=max_workers) as ex:
         futmap = {ex.submit(evaluate_one, *job): job for job in jobs}
+        total = len(jobs)
+        completed = 0
         for fut in as_completed(futmap):
             num_traj, sampling, seed = futmap[fut]
             try:
                 res = fut.result()
                 errors = np.asarray(res['errors'], dtype=float)
                 rmse = float(np.sqrt(np.mean(errors ** 2))) if errors.size else float("nan")
-                print(f"done: sampling={sampling}, num_traj={num_traj}, seed={seed}, rmse={rmse:.4f}")
+                completed += 1
+                print(
+                    f"[{completed}/{total}] done: sampling={sampling}, num_traj={num_traj}, seed={seed}, rmse={rmse:.4f}")
                 results.append(res)
             except Exception as e:
-                print(f"FAILED: sampling={sampling}, num_traj={num_traj}, seed={seed} -> {e}")
+                completed += 1
+                print(f"[{completed}/{total}] FAILED: sampling={sampling}, num_traj={num_traj}, seed={seed} -> {e}")
 
     return results
 
