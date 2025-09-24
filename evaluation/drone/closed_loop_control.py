@@ -21,30 +21,42 @@ from controller.drone.drone_dpc import DroneDPC
 from controller.drone.drone_position_controller import DronePositionController
 
 def run(sim_config=PybulletDroneConfig(), planner_config=DroneDPCConfig()):
+    # read config
     duration_sec = sim_config.duration_sec
+    seed = sim_config.seed
+    colab = sim_config.colab
+    output_folder = sim_config.output_folder
+
     drone = sim_config.drone_model
     num_drones: int = sim_config.num_drones
+    physics = sim_config.physics
+    initial_position = sim_config.initial_position
+    initial_orientation = sim_config.initial_orientation
+    obstacles = sim_config.obstacles
+
     sim_freq_hz: int = sim_config.sim_freq_hz
     control_freq_hz = sim_config.control_freq_hz
     plan_freq_hz = sim_config.planner_freq_hz
-    output_folder = sim_config.output_folder
-    colab = sim_config.colab
-    gui = sim_config.gui
-    initial_position = sim_config.initial_position
-    initial_orientation = sim_config.initial_orientation
-    planner = sim_config.planner
-    wind_noise = sim_config.wind_noise
 
-    if sim_config.seed is not None:
-        rng = np.random.default_rng(sim_config.seed)
-    else:
-        rng = np.random.default_rng(0)
+    planner_type = sim_config.planner
+
+    gui = sim_config.gui
+    user_debug_gui = sim_config.user_debug_gui
+    record_vision = sim_config.record_vision
+    plot_ref = sim_config.plot_ref
+    logging = sim_config.logging
+
+    sensor_noise = sim_config.sensor_noise
+    wind_noise = sim_config.wind_noise
+    position_noise_std = sim_config.position_noise_std
+    orientation_noise_std = sim_config.orientation_noise_std
+    velocity_noise_std = sim_config.velocity_noise_std
+    wind_noise_std = sim_config.wind_noise_std
+
+    rng = np.random.default_rng(seed)
 
     #### Initialize a trajectory ######################
-    PERIOD = 1
-    NUM_WP = sim_config.control_freq_hz * PERIOD
-
-    waypoints = figure_8(NUM_WP)
+    waypoints = figure_8()
     wp_counter = 0
 
     # Read data
@@ -53,7 +65,7 @@ def run(sim_config=PybulletDroneConfig(), planner_config=DroneDPCConfig()):
     data = read_data(f'data/drone/inputs_outputs{max(numbers_filenames)}.csv')
 
     # Initialize planner
-    if planner == "dpc":
+    if planner_type == "dpc":
         planner = DroneDPC(waypoints, data, planner_config)
 
     num_inputs = planner_config.NUM_INPUTS
@@ -74,18 +86,18 @@ def run(sim_config=PybulletDroneConfig(), planner_config=DroneDPCConfig()):
 
 
     #### Create the environment ################################
-    env = CtrlAviary(drone_model=sim_config.drone_model,
-                     num_drones=sim_config.num_drones,
-                     initial_xyzs=sim_config.initial_position,
-                     initial_rpys=sim_config.initial_orientation,
-                     physics=sim_config.physics,
+    env = CtrlAviary(drone_model=drone,
+                     num_drones=num_drones,
+                     initial_xyzs=initial_position,
+                     initial_rpys=initial_orientation,
+                     physics=physics,
                      neighbourhood_radius=10,
-                     pyb_freq=sim_config.sim_freq_hz,
-                     ctrl_freq=sim_config.control_freq_hz,
-                     gui=sim_config.gui,
-                     record=sim_config.record_vision,
-                     obstacles=sim_config.obstacles,
-                     user_debug_gui=sim_config.user_debug_gui
+                     pyb_freq=sim_freq_hz,
+                     ctrl_freq=control_freq_hz,
+                     gui=gui,
+                     record=record_vision,
+                     obstacles=obstacles,
+                     user_debug_gui=user_debug_gui
                      )
 
     #### Obtain the PyBullet Client ID from the environment ####
@@ -97,7 +109,7 @@ def run(sim_config=PybulletDroneConfig(), planner_config=DroneDPCConfig()):
         raise AttributeError("Drone ID list not found—inspect env.__dict__")
 
     #### Initialize the logger #################################
-    if sim_config.logging:
+    if logging:
         logger = Logger(logging_freq_hz=control_freq_hz,
                         num_drones=num_drones,
                         output_folder=output_folder,
@@ -117,6 +129,7 @@ def run(sim_config=PybulletDroneConfig(), planner_config=DroneDPCConfig()):
 
     references = [[], [], []]
     measurements = [[], [], []]
+    comp_time = []
     start_measurement = False
 
     for i in range(0, int(duration_sec * env.CTRL_FREQ)):
@@ -139,14 +152,16 @@ def run(sim_config=PybulletDroneConfig(), planner_config=DroneDPCConfig()):
                     )
                 else:
                     start_measurement = True
-                    match sim_config.planner:
+                    match planner_type:
                         case "dpc":
+                            start_time = time.time()
                             roll, pitch, yaw, thrust, pred_x, pred_y, pred_z = planner.plan(obs[j], initial_inputs,
                                                                                             initial_outputs)
+                            comp_time.append(time.time() - start_time)
                             target_rpy[j] = [roll[0], pitch[0], yaw[0]]
                             target_thrust[j] = thrust[0]
                             # plot prediction
-                            if sim_config.plot_ref:
+                            if plot_ref:
                                 for t in range(2):#range(len(pred_x) - 1):
                                     p.addUserDebugLine(
                                         lineFromXYZ=[pred_x[t], pred_y[t], pred_z[t]],
@@ -180,19 +195,19 @@ def run(sim_config=PybulletDroneConfig(), planner_config=DroneDPCConfig()):
 
         obs = deepcopy(true_obs)
 
-        if sim_config.sensor_noise:
+        if sensor_noise:
             for j in range(num_drones):
-                obs[j][0:3] += rng.normal(0, sim_config.position_noise_std, 3)
+                obs[j][0:3] += rng.normal(0, position_noise_std, 3)
                 current_euler = p.getEulerFromQuaternion(true_obs[j][3:7])
-                noisy_euler = current_euler + rng.normal(0, sim_config.orientation_noise_std, 3)
+                noisy_euler = current_euler + rng.normal(0, orientation_noise_std, 3)
                 obs[j][3:7] = p.getQuaternionFromEuler(noisy_euler)
-                obs[j][10:13] += rng.normal(0, sim_config.velocity_noise_std, 3)
+                obs[j][10:13] += rng.normal(0, velocity_noise_std, 3)
 
         if wind_noise:
             for j in range(num_drones):
                 drone_uid = drone_ids[j]  # pick your drone index
-                Fx = rng.normal(0, sim_config.wind_noise_std)
-                Fy = rng.normal(0, sim_config.wind_noise_std)
+                Fx = rng.normal(0, wind_noise_std)
+                Fy = rng.normal(0, wind_noise_std)
                 p.applyExternalForce(
                     objectUniqueId=drone_uid,
                     linkIndex=-1,
@@ -203,7 +218,7 @@ def run(sim_config=PybulletDroneConfig(), planner_config=DroneDPCConfig()):
                 )
 
         # Append last input and output to initial inputs and outputs
-        if i % (sim_config.control_freq_hz / sim_config.planner_freq_hz) == 0:
+        if i % (control_freq_hz / plan_freq_hz) == 0:
             if control_affine:
                 # If we use the incremental input trick to make system control affine, append inputs to outputs and
                 # calculate delta of the inputs as our new inputs
@@ -239,10 +254,10 @@ def run(sim_config=PybulletDroneConfig(), planner_config=DroneDPCConfig()):
                 measurements[2].append(true_obs[j][2])
 
             #### Go to the next way point and loop #####################
-            wp_counter = wp_counter + 1 if wp_counter < (NUM_WP - 1) else 0
+            wp_counter = wp_counter + 1 if wp_counter < (len(waypoints) - 1) else 0
 
             # Plot reference
-            if sim_config.plot_ref:
+            if plot_ref:
                 if planner.ref_path is not None:
                     ref_traj = planner.ref_path  # shape (7, T)
                     for t in range(2):#range(ref_traj.shape[1] - 1):
@@ -260,8 +275,6 @@ def run(sim_config=PybulletDroneConfig(), planner_config=DroneDPCConfig()):
             sync(i, START, env.CTRL_TIMESTEP)
 
         if planner.total_loops > 0:
-            print(planner.waypoint_counter)
-            print(len(planner.waypoints))
             print("Reached goal!")
             break
     #### Close the environment #################################
@@ -270,11 +283,9 @@ def run(sim_config=PybulletDroneConfig(), planner_config=DroneDPCConfig()):
     ref = np.array(references).T
     meas = np.array(measurements).T
     err = meas - ref
-    norm_e = np.linalg.norm(err, axis=1)
-    rmse = np.sqrt(np.mean(norm_e**2))
-    print(f"RMSE: {rmse}")
+    err = np.linalg.norm(err, axis=1)
 
-    return rmse
+    return err, comp_time
 
 
 if __name__ == "__main__":
