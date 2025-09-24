@@ -1,9 +1,10 @@
 import numpy as np
 
-def figure_8(num_wp):
+def figure_8():
     #### Initialize the simulation #############################
     R = .3
     INIT_XYZ = [0, 0, 1]
+    num_wp = 250
 
     # Create a list of per-drone waypoint trajectories
     waypoints = np.zeros((num_wp, 3))
