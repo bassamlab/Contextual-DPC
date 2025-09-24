@@ -22,8 +22,11 @@ from controller.drone.drone_position_controller import DronePositionController
 
 def run(sim_config=PybulletDroneConfig(), planner_config=DroneDPCConfig()):
     # read config
-    duration_sec = sim_config.duration_sec
     seed = sim_config.seed
+    rng = np.random.default_rng(seed)
+    np.random.seed(seed)
+
+    duration_sec = sim_config.duration_sec
     colab = sim_config.colab
     output_folder = sim_config.output_folder
 
@@ -53,7 +56,13 @@ def run(sim_config=PybulletDroneConfig(), planner_config=DroneDPCConfig()):
     velocity_noise_std = sim_config.velocity_noise_std
     wind_noise_std = sim_config.wind_noise_std
 
-    rng = np.random.default_rng(seed)
+    # Centered at [0, 0, 1] with ±0.1m noise
+    initial_position = initial_position + np.random.uniform(-0.1, 0.1, size=(1, 3))
+
+    # Small rotational noise (±5 degrees = ~0.087 rad)
+    initial_orientation = initial_orientation + np.random.uniform(-0.0174533, 0.0174533, size=(1, 3))
+    initial_orientation[0,2] = 0
+
 
     #### Initialize a trajectory ######################
     waypoints = figure_8()
