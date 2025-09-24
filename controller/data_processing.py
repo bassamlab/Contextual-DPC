@@ -364,10 +364,117 @@ def contextual_sampling(
 
     return indices
 
+def probabilistic_contextual_sampling(
+    output_matrix_past: np.ndarray,
+    output_matrix_future: np.ndarray,
+    initial_outputs: np.ndarray,
+    reference_future: np.ndarray,
+    num_samples: int,
+    weight_matrix: np.ndarray = None,
+    debug: bool = False,
+) -> np.ndarray:
+    """
+    Probabilistic contextual sampling: low-distance trajectories have higher chance.
+
+    Args:
+      output_matrix_past: shape (m * T_ini, N), stacked past output segments
+      output_matrix_future: shape (m * Np, N), stacked future output segments
+      initial_outputs: shape (m * T_ini,), current history window
+      reference_future: shape (m * Np,), desired future trajectory
+      num_samples: number of trajectories to select
+      weight_matrix: (m, m) diagonal weight matrix for future outputs (optional)
+      debug: if True, optionally log details
+
+    Returns:
+      indices: array of length num_samples with selected trajectory indices
+    """
+    Dp, N = output_matrix_past.shape
+    Df, N2 = output_matrix_future.shape
+    assert N == N2, "Mismatched column count between past and future"
+    assert Dp % initial_outputs.shape[0] == 0, "Past-horizon mismatch"
+    assert Df % reference_future.shape[0] == 0, "Future-horizon mismatch"
+
+    # Past distances
+    diffs_p = output_matrix_past - initial_outputs[:, None]
+    dists_p = np.linalg.norm(diffs_p, axis=0)  # shape (N,)
+
+    # Future distances (weighted)
+    if weight_matrix is None:
+        weights = np.ones(Df)
+    else:
+        assert weight_matrix.shape[0] == weight_matrix.shape[1], "Weight matrix must be square"
+        channel_weights = np.diag(weight_matrix)
+        Tp = reference_future.shape[0] // channel_weights.shape[0]
+        weights = np.tile(channel_weights, Tp)  # shape (Df,)
+
+    diffs_f = (output_matrix_future - reference_future[:, None]) * weights[:, None]
+    dists_f = np.linalg.norm(diffs_f, axis=0)  # shape (N,)
+
+    # Normalize and combine
+    dists_p_norm = (dists_p - np.mean(dists_p)) / (np.std(dists_p) + 1e-8)
+    dists_f_norm = (dists_f - np.mean(dists_f)) / (np.std(dists_f) + 1e-8)
+    combined = dists_p_norm + dists_f_norm  # shape (N,)
+
+    # Convert distances to probabilities: softmin
+    temperature = 1.0
+    probs = np.exp(-combined / temperature)
+    probs /= np.sum(probs)
+
+    # Sample without replacement using the probabilities
+    indices = np.random.choice(N, size=num_samples, replace=False, p=probs)
+
+    if debug:
+        print(f"Probabilities (top 5): {np.sort(probs)[-5:]}")
+        print(f"Selected indices: {indices}")
+
+    return indices
 
 def leverage_score_sampling(
-    input_matrix: NDArray[np.float64],
-    output_matrix: NDArray[np.float64],
+    matrix: NDArray[np.float64],
+    num_columns_to_sample: int,
+) -> (list
+):
+    """
+    Performs deterministic leverage score sampling on the input and output matrices,
+    reducing their dimensions
+    by selecting columns with the largest leverage scores. Leverage scores are
+    computed using Singular Value
+    Decomposition (SVD). The selection process ensures that the most important
+    columns according to these scores
+    are retained.
+
+    Args:
+        input_matrix (NDArray[np.float64]): The input matrix with rows as
+        features and columns as samples.
+        output_matrix (NDArray[np.float64]): The output matrix with rows as
+        features and columns as samples,
+            aligned with the input_matrix by the number of respective columns.
+        num_columns_to_sample (int): The number of columns to be selected
+        based on leverage scores.
+
+    Returns:
+        Tuple[NDArray[np.float64], NDArray[np.float64]]: A tuple containing two matrices:
+            - The reduced input matrix consisting of the selected columns.
+            - The reduced output matrix consisting of the corresponding
+            selected columns.
+
+    Raises:
+        ValueError: If the input and output matrices do not have the same number of columns.
+        ValueError: If num_columns_to_sample exceeds the number of columns in the matrices.
+    """
+    # Compute leverage scores using SVD on the output matrix
+    U, s, Vt = np.linalg.svd(matrix, full_matrices=False)
+    leverage_scores = np.sum(Vt**2, axis=0)
+
+    # Select the indices of the top columns by leverage score
+    selected_indices = np.argsort(leverage_scores)[-num_columns_to_sample:]
+    selected_indices = np.sort(selected_indices)
+
+    return selected_indices
+
+
+def probabilistic_leverage_score_sampling(
+    matrix: NDArray[np.float64],
     num_columns_to_sample: int,
 ) -> Tuple[NDArray[np.float64], NDArray[np.float64]]:
     """
@@ -386,20 +493,9 @@ def leverage_score_sampling(
         Tuple[NDArray[np.float64], NDArray[np.float64]]: Reduced input and output matrices
         with the same sampled columns.
     """
-    # Check if both matrices have the same number of columns
-    if input_matrix.shape[1] != output_matrix.shape[1]:
-        raise ValueError(
-            "Input and output matrices must have the same number of columns."
-        )
-
-    # Check if num_columns_to_sample is valid
-    if num_columns_to_sample > output_matrix.shape[1]:
-        raise ValueError(
-            "num_columns_to_sample cannot be greater than the number of columns in the matrices."
-        )
 
     # Step 1: Compute leverage scores using SVD on the output_matrix
-    U, s, Vt = np.linalg.svd(output_matrix, full_matrices=False)
+    U, s, Vt = np.linalg.svd(matrix, full_matrices=False)
     leverage_scores = np.sum(
         Vt**2, axis=0
     )  # Sum of squared rows of Vt for leverage scores
@@ -409,17 +505,13 @@ def leverage_score_sampling(
 
     # Step 3: Sample indices based on leverage scores
     selected_indices = np.random.choice(
-        output_matrix.shape[1],
+        matrix.shape[1],
         size=num_columns_to_sample,
         replace=False,
         p=probabilities,
     )
 
-    # Step 4: Select the same columns from both matrices based on sampled indices
-    reduced_input_matrix = input_matrix[:, selected_indices]
-    reduced_output_matrix = output_matrix[:, selected_indices]
-
-    return reduced_input_matrix, reduced_output_matrix
+    return selected_indices
 
 
 def plot_output_matrix(output_matrix):
@@ -747,52 +839,6 @@ def random_sampling(
     return (
         selected_indices
     )
-
-
-def deterministic_leverage_score_sampling(
-    matrix: NDArray[np.float64],
-    num_columns_to_sample: int,
-) -> (
-    NDArray[np.float64],
-):
-    """
-    Performs deterministic leverage score sampling on the input and output matrices,
-    reducing their dimensions
-    by selecting columns with the largest leverage scores. Leverage scores are
-    computed using Singular Value
-    Decomposition (SVD). The selection process ensures that the most important
-    columns according to these scores
-    are retained.
-
-    Args:
-        input_matrix (NDArray[np.float64]): The input matrix with rows as
-        features and columns as samples.
-        output_matrix (NDArray[np.float64]): The output matrix with rows as
-        features and columns as samples,
-            aligned with the input_matrix by the number of respective columns.
-        num_columns_to_sample (int): The number of columns to be selected
-        based on leverage scores.
-
-    Returns:
-        Tuple[NDArray[np.float64], NDArray[np.float64]]: A tuple containing two matrices:
-            - The reduced input matrix consisting of the selected columns.
-            - The reduced output matrix consisting of the corresponding
-            selected columns.
-
-    Raises:
-        ValueError: If the input and output matrices do not have the same number of columns.
-        ValueError: If num_columns_to_sample exceeds the number of columns in the matrices.
-    """
-    # Compute leverage scores using SVD on the output matrix
-    U, s, Vt = np.linalg.svd(matrix, full_matrices=False)
-    leverage_scores = np.sum(Vt**2, axis=0)
-
-    # Select the indices of the top columns by leverage score
-    selected_indices = np.argsort(leverage_scores)[-num_columns_to_sample:]
-    selected_indices = np.sort(selected_indices)
-
-    return selected_indices
-
 
 def normalize_data(
     input_matrix, output_matrix, init_horizon, num_inputs, num_outputs

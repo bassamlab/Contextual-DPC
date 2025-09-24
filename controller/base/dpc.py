@@ -39,7 +39,9 @@ from scipy.sparse import block_diag
 from controller.data_processing import (
     contextual_sampling,
     random_sampling,
-    deterministic_leverage_score_sampling,
+    leverage_score_sampling,
+    probabilistic_leverage_score_sampling,
+    probabilistic_contextual_sampling
 )
 from controller.vehicle.configs import vehicle_dpc_config
 
@@ -361,7 +363,9 @@ class DPC:
         if self.config.PERSISTENTLY_EXCITING:
             self.config.NUM_BASE_TRAJ = (self.config.INITIALIZATION_HORIZON+self.config.PREDICTION_HORIZON)*self.config.NUM_INPUTS
             self.config.NUM_TRAJ = self.config.NUM_TRAJ - self.config.NUM_BASE_TRAJ
-            selected_indices = deterministic_leverage_score_sampling(np.vstack([self.full_input_matrix_past, self.full_input_matrix_future]), self.config.NUM_BASE_TRAJ)
+            #selected_indices = leverage_score_sampling(
+            #    np.vstack([self.full_input_matrix_past, self.full_input_matrix_future]), self.config.NUM_BASE_TRAJ)
+            selected_indices = probabilistic_leverage_score_sampling(np.vstack([self.full_input_matrix_past, self.full_input_matrix_future]), self.config.NUM_BASE_TRAJ)
             not_selected_indices = np.setdiff1d(np.arange(self.full_input_matrix_past.shape[1]), selected_indices)
             self.base_input_matrix_past = self.full_input_matrix_past[:, selected_indices]
             self.base_input_matrix_future = self.full_input_matrix_future[:, selected_indices]
@@ -386,7 +390,8 @@ class DPC:
         elif self.config.SAMPLING == "leverage":
             (
                 selected_indices
-            ) = deterministic_leverage_score_sampling(
+            #) = leverage_score_sampling(
+            ) = probabilistic_leverage_score_sampling(
                 np.vstack([self.full_input_matrix_past,
                 self.full_output_matrix_past,
                 self.full_input_matrix_future,
@@ -448,7 +453,8 @@ class DPC:
 
         # Apply contextual sampling or use initially sampled trajectories
         if self.config.SAMPLING == "contextual":
-            selected_indices = contextual_sampling(
+            #selected_indices = contextual_sampling(
+            selected_indices = probabilistic_contextual_sampling(
                 self.full_output_matrix_past,
                 self.full_output_matrix_future,
                 np.matrix.flatten(self.initial_outputs.value, order="F"),
