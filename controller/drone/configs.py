@@ -38,6 +38,6 @@ class DroneDPCConfig:
     NORMALIZATION = True
     ALIGNMENT = True
     CONTROL_AFFINE = True
-    PERSISTENTLY_EXCITING = True
+    PERSISTENTLY_EXCITING = False
     DEBUG = False
     VERBOSE = False
