@@ -220,7 +220,7 @@ class DroneDPC:
             self,
             reference_trajectory,           # Nx3 [[x,y,z], ...]
             *,
-            ref_speed_mps: float = 0.25,           # target cruise speed (m/s)
+            ref_speed_mps: float = 0.5,           # target cruise speed (m/s)
             accel_mps2: float = 2.0,        # linear acceleration (m/s^2) from standstill
             closed: bool = True,
             step_scale: float = 1.0,        # multiply dt to control sampling stride
