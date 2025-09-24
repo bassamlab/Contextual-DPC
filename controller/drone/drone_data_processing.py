@@ -13,7 +13,7 @@ def align_drone_data(input_matrix, output_matrix, init_horizon, num_outputs):
         trajectory[1::num_outputs] -= init_pos[1]  # y
         trajectory[2::num_outputs] -= init_pos[2] - 1  # z
 
-    plot_drone_trajectories(output_matrix, num_outputs)
+    #plot_drone_trajectories(output_matrix, num_outputs)
     return input_matrix, output_matrix
 
 
