@@ -62,7 +62,7 @@ def pooled_errors_by_config(runs, sampling_order=None):
 def plot_grouped_boxplots(json_path,
                           out_png="result/boxplot_errors_by_numtraj.png",
                           sampling_order=None,
-                          showfliers=True):
+                          showfliers=False):
     with open(json_path, "r") as f:
         data = json.load(f)
     runs = data["runs"]
