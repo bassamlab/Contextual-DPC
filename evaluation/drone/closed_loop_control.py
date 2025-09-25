@@ -284,7 +284,7 @@ def run(sim_config=PybulletDroneConfig(), planner_config=DroneDPCConfig()):
             sync(i, START, env.CTRL_TIMESTEP)
 
         if planner.total_loops > 0:
-            print("Reached goal!")
+            #print("Reached goal!")
             break
     #### Close the environment #################################
     env.close()
