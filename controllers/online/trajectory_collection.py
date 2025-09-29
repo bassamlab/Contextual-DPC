@@ -19,6 +19,7 @@ from sigmarl.deepc.vehicle_state import DPCVehicleState
 from sigmarl.scenarios.surface_traction import SurfaceFriction
 
 
+#TODO restructure code to have less nested if statements and define input outputs
 class TrajectoryCollection:
 
     def __init__(self, parameters, trajectories=None, training_trajectory=None, agent_idx=0, surface_friction_func=None):

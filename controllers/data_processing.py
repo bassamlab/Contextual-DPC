@@ -36,6 +36,7 @@ from numpy.typing import NDArray
 from typing import Tuple
 
 
+#TODO research of code and simplify imports and usage of this modele next to implementation general data_processing module
 def compute_state_space_distance(
     trajectory: np.ndarray,
     trajectory_matrix: np.ndarray,

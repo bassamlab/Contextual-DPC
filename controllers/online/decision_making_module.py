@@ -11,6 +11,10 @@ from torchrl.data import TensorSpec
 from torchrl.envs import VmasEnv
 from torchrl.modules import MultiAgentMLP, ProbabilisticActor, TanhNormal
 
+#TODO use deepc implementations
+#TODO reformat deepc implentations for more generality and clarity
+#TODO potentially create a seperate online_control in the base folder for clarity functional differces -> first need to see difference in implementation
+
 from sigmarl.constants import AGENTS
 from sigmarl.controllers.deepc import DeePCPlanner
 from sigmarl.controllers.dpc_interface import DPCInterface

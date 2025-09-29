@@ -1,6 +1,7 @@
 from dataclasses import dataclass, field
 import numpy as np
 
+#TODO impelment yaml run configurator
 
 @dataclass
 class drone_dpc_config:

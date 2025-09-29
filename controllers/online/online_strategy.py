@@ -45,6 +45,8 @@ class OnlineStrategy(ABC):
         pass
 
 
+#TODO restructure code to have less nested if-statements and more functional decomposition
+#TODO describe functions and input and outputs of the functions
 class OnlineFromParams(OnlineStrategy):
     def __init__(self, agent_idx: int, parameters):
         super().__init__(agent_idx, parameters)

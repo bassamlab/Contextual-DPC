@@ -23,7 +23,7 @@ from controllers.drone.drone_data_processing import (
     unalign_drone_inputs,
 )
 
-
+#TODO implement data module and describe input and outputs of functions
 class DroneDPC:
     def __init__(
         self,

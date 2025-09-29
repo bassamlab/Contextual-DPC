@@ -15,6 +15,10 @@ from controllers.data_processing import read_data, make_input_output_matrices
 from scenarios.vehicle.sao_paolo import SaoPaolo
 from utils.visualize import render_waypoints, render_local_plan, render_mpc_sol
 
+#TODO create a generalized script that has decomposed the running of experiments in various steps
+#this generalized script should be able to perform all tasks: data collectoin, deepc, dpc_pred by usign run configurations
+#With functions overides the specific implementatoins can be created
+#This way it is more clear which code builds further on other codes and the integration of the data_processing module will be better difined
 
 def main():
     # Configuration

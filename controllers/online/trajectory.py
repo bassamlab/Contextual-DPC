@@ -5,6 +5,8 @@ from typing import List
 import numpy as np
 import torch
 
+#This code is related to the data processing scripts in the controllers
+#TODO create a general data processing module that is used, make it more generalized for better code reussage
 from sigmarl.controllers.helpers import align_trajectory, align_single_trajectory
 from sigmarl.deepc.vehicle_state import DPCVehicleState
 from sigmarl.helper_training import Parameters

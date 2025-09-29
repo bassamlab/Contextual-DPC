@@ -1,3 +1,4 @@
+#TODO evaluate usage of utils and prevent duplicate code
 def load_params(default_params: dict, new_params: dict | str = None) -> dict:
     """
     Update a dictionary of default parameters with new parameters. from a dict or yaml file.

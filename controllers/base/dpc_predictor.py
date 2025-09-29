@@ -27,6 +27,7 @@ Author: Hongrui Zheng, Johannes Betz, Ahmad Amine, Julius Beerwerth
 Last Modified: 15/10/24
 """
 
+#TODO improve input output definition
 
 import cvxpy
 import matplotlib.pyplot as plt
