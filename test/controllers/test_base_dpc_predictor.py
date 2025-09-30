@@ -1,6 +1,6 @@
 import numpy as np
 import pytest
-from yourmodule.dpc_predictor import DPCPredictor, deepc_data
+from controllers.base.dpc_predictor import DPCPredictor, deepc_data
 
 class DummyConfig:
     NUM_INPUTS = 4
@@ -55,3 +55,4 @@ def test_predict_outputs_wrong_shape():
     # Should handle error or raise
     with pytest.raises(Exception):
         _ = predictor.predict_outputs(initial_inputs, normalized_outputs, future_inputs)
+

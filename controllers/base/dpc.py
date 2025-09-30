@@ -499,6 +499,9 @@ class DPC:
                 solver=cvxpy.OSQP, verbose=True, warm_start=True
             )
             future_inputs, future_ouputs = None, None
+            trajectory_weights = None
+            output_matrix_past = None
+            output_matrix_future = None
             # TODO add debug plot
 
         return (

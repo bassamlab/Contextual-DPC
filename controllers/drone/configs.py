@@ -5,38 +5,31 @@ import numpy as np
 
 @dataclass
 class drone_dpc_config:
-    NUM_OUTPUTS: int = (
-        3  # length of kinematic state vector: z = [x, y, v, yaw]
-    )
-    NUM_INPUTS: int = (
-        4  # length of input vector: u = = [steering speed, acceleration]
-    )
+    NUM_OUTPUTS: int = 3  # length of kinematic state vector: z = [x, y, v, yaw]
+    NUM_INPUTS: int = 4  # length of input vector: u = = [steering speed, acceleration]
     PREDICTION_HORIZON: int = 6  # finite time horizon length kinematic
-    INITIALIZATION_HORIZON: int = (
-        3  # number of past inputs and outputs used for implicit state
-           # estimation
-    )
-    DTK = 1/25
+    INITIALIZATION_HORIZON: int = 3  # number of past inputs and outputs used for implicit state estimation
+
+    DTK = 1/25 # Discretization time step
     # INITIALIZATION_HORIZON * NUM_INPUTS + (PREDICTION_HORIZON + INITIALIZATION_HORIZON)*NUM_INPUTS
     NUM_TRAJ = 200  # number of trajectories to sample from the data matrix
     R_K: list = field(
-        default_factory=lambda: np.diag([0.1, 0.1, 0.1, 0.0])
+        default_factory=lambda: np.diag([0.1, 0.1, 0.1, 0.0]) #(NUM_INPUTS x NUM_INPUTS)
     )  # input cost matrix, penalty for inputs - [roll, pitch, yaw, thrust]
     R_DK: list = field(
-        default_factory=lambda: np.diag([0.1, 0.1, 0.1, 0.0])
+        default_factory=lambda: np.diag([0.1, 0.1, 0.1, 0.0]) #(NUM_INPUTS x NUM_INPUTS)
     )  # input difference cost matrix, penalty for change of inputs - [roll, pitch, yaw, thrust]
     Q_K: list = field(
-        default_factory=lambda: np.diag([1, 1, 1])
+        default_factory=lambda: np.diag([1, 1, 1]) #(NUM_OUTPUTS x NUM_OUTPUTS)
     )  # state error cost matrix, for the next (T) prediction time steps [x, y, z]
     Q_FK: list = field(
-        default_factory=lambda: np.diag([1, 1, 1])
+        default_factory=lambda: np.diag([1, 1, 1]) #(NUM_OUTPUTS x NUM_OUTPUTS)
     )  # final state error matrix, penalty for the final state constraints: [x, y, z]
-    LAMBDA_G: float = 10.1  # Weight for regularization of g
-    LAMBDA_SIGMA: float = 1000000  # Weight for slack variable sigma
-    # FILEPATH = "data/paper/inputs_outputs1.csv"
-    SAMPLING = "contextual"
-    NORMALIZATION = True
-    ALIGNMENT = True
+    LAMBDA_G = 10.1  # Regularization weight for g
+    LAMBDA_SIGMA = 1e6  # Regularization weight for slack sigma
+    SAMPLING = "contextual"  # Data sampling method
+    NORMALIZATION = True  # Normalize data if True
+    ALIGNMENT = True      # Align outputs if True
     CONTROL_AFFINE = True
     PERSISTENTLY_EXCITING = True
     DEBUG = False
