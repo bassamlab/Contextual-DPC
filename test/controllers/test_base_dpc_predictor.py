@@ -1,6 +1,7 @@
 import numpy as np
 import pytest
-from controllers.base.dpc_predictor import DPCPredictor, deepc_data
+from controllers.base.dpc_predictor import DPCPredictor, DeepcData
+
 
 class DummyConfig:
     NUM_INPUTS = 4
@@ -12,8 +13,9 @@ class DummyConfig:
     NUM_TRAJ = 10
     DEBUG = False
 
+
 def test_predict_outputs_shape():
-    # Setup dummy matrices (sizes should match config and DeePC expectations)
+    # Set up fake matrices (sizes should match config and DeePC expectations)
     config = DummyConfig()
     N = 20  # Number of columns/trajectories
     input_matrix = np.random.randn(
@@ -22,7 +24,7 @@ def test_predict_outputs_shape():
     output_matrix = np.random.randn(
         config.NUM_OUTPUTS * (config.INITIALIZATION_HORIZON + config.PREDICTION_HORIZON), N
     )
-    data = deepc_data(input_matrix, output_matrix)
+    data = DeepcData(input_matrix, output_matrix)
     predictor = DPCPredictor(data, config)
 
     # Correctly shaped test inputs
@@ -35,6 +37,7 @@ def test_predict_outputs_shape():
     assert predicted_outputs.shape == (config.NUM_OUTPUTS, config.PREDICTION_HORIZON)
     assert g.shape[0] == input_matrix.shape[1]
 
+
 def test_predict_outputs_wrong_shape():
     config = DummyConfig()
     N = 20
@@ -44,7 +47,7 @@ def test_predict_outputs_wrong_shape():
     output_matrix = np.random.randn(
         config.NUM_OUTPUTS * (config.INITIALIZATION_HORIZON + config.PREDICTION_HORIZON), N
     )
-    data = deepc_data(input_matrix, output_matrix)
+    data = DeepcData(input_matrix, output_matrix)
     predictor = DPCPredictor(data, config)
 
     # Wrong initial_inputs shape
@@ -55,4 +58,3 @@ def test_predict_outputs_wrong_shape():
     # Should handle error or raise
     with pytest.raises(Exception):
         _ = predictor.predict_outputs(initial_inputs, normalized_outputs, future_inputs)
-

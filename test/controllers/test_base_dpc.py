@@ -1,10 +1,10 @@
 import numpy as np
 import pytest
-from types import SimpleNamespace
 
 from controllers.base.dpc import DPC, dpc_data
 
-# Dummy config for testing
+
+# Fake config for testing
 class DummyConfig:
     NUM_INPUTS = 2
     NUM_OUTPUTS = 3
@@ -22,10 +22,11 @@ class DummyConfig:
     VERBOSE = False
     DEBUG = False
 
+
 @pytest.fixture
 def dpc_controller():
     config = DummyConfig()
-    # Build dummy data matrices of correct shape
+    # Build fake data matrices of the correct shape
     input_matrix = np.random.randn(
         config.NUM_INPUTS * (config.INITIALIZATION_HORIZON + config.PREDICTION_HORIZON),
         config.NUM_TRAJ
@@ -37,15 +38,16 @@ def dpc_controller():
     data = dpc_data(input_matrix=input_matrix, output_matrix=output_matrix)
     return DPC(data, config=config, debug=False)
 
+
 def test_solve_dpc_problem_shapes(dpc_controller):
     config = dpc_controller.config
-    # Prepare dummy reference trajectory and initial conditions
+    # Prepare fake reference trajectory and initial conditions
     reference_trajectory = np.random.randn(config.NUM_OUTPUTS, config.PREDICTION_HORIZON)
     initial_inputs = np.random.randn(config.NUM_INPUTS, config.INITIALIZATION_HORIZON)
     initial_outputs = np.random.randn(config.NUM_OUTPUTS, config.INITIALIZATION_HORIZON)
 
-    future_inputs, future_outputs, trajectory_weights, output_matrix_past, output_matrix_future = dpc_controller.solve_dpc_problem(
-        reference_trajectory, initial_inputs, initial_outputs
+    future_inputs, future_outputs, trajectory_weights, output_matrix_past, output_matrix_future = (
+        dpc_controller.solve_dpc_problem(reference_trajectory, initial_inputs, initial_outputs)
     )
 
     # Check output shapes
@@ -54,6 +56,7 @@ def test_solve_dpc_problem_shapes(dpc_controller):
     assert trajectory_weights.shape[0] == config.NUM_TRAJ
     assert output_matrix_past.shape == (config.NUM_OUTPUTS * config.INITIALIZATION_HORIZON, config.NUM_TRAJ)
     assert output_matrix_future.shape == (config.NUM_OUTPUTS * config.PREDICTION_HORIZON, config.NUM_TRAJ)
+
 
 def test_solve_dpc_problem_returns_none_on_fail(monkeypatch, dpc_controller):
     # Patch 'solve' to do nothing
