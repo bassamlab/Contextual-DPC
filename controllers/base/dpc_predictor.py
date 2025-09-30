@@ -39,12 +39,37 @@ from dataclasses import dataclass
 
 @dataclass
 class deepc_data:
+    """
+    Data container for DeePC (Data-enabled Predictive Control) input and output Hankel matrices.
+
+    Attributes:
+        input_matrix (np.ndarray): Hankel matrix of past input trajectories.
+            Shape is (NUM_INPUTS * (INITIALIZATION_HORIZON + PREDICTION_HORIZON), N),
+            where N is the number of available trajectories.
+        output_matrix (np.ndarray): Hankel matrix of past output trajectories.
+            Shape is (NUM_OUTPUTS * (INITIALIZATION_HORIZON + PREDICTION_HORIZON), N),
+            where N is the number of available trajectories.
+    """
     input_matrix: np.ndarray
     output_matrix: np.ndarray
 
 
+#TODO investigate if a generalized state system can be created, or on that can easily be configured through parameters
+# * For a example a dictionary file might also be sufficient and more adaptable
 @dataclass
 class State:
+    """
+    Vehicle state container.
+
+    Attributes:
+        x (float): X position in the map frame.
+        y (float): Y position in the map frame.
+        delta (float): Steering angle [rad].
+        v (float): Longitudinal velocity [m/s].
+        yaw (float): Heading angle [rad].
+        yawrate (float): Yaw rate [rad/s].
+        beta (float): Sideslip angle [rad].
+    """
     x: float = 0.0
     y: float = 0.0
     delta: float = 0.0
@@ -61,8 +86,9 @@ class DPCPredictor:
     All vehicle pose used by the planner should be in the map frame.
 
     Args:
-        waypoints (numpy.ndarray [N x 4], optional): static waypoints to track
-        mass, l_f, l_r, h_CoG, c_f, c_r, Iz, mu
+        data: DeePC Hankel matrices for input and output.
+        config: Configuration object with required controller parameters.
+        debug: Enable debugging output/plotting if True.
 
     Attributes:
         waypoints (numpy.ndarray [N x 4]): static list of waypoints, columns
@@ -87,6 +113,8 @@ class DPCPredictor:
             deque(maxlen=self.config.INITIALIZATION_HORIZON),
             deque(maxlen=self.config.INITIALIZATION_HORIZON),
         ]
+
+        #TODO investigate configuration settings bellow
         self.last_accl = 0.0
         self.odelta_v = None
         self.oa = None
@@ -106,6 +134,31 @@ class DPCPredictor:
     def predict_outputs(
         self, initial_inputs, normalized_outputs, future_inputs
     ):
+
+        """
+        Args:
+            initial_inputs (np.ndarray):
+                1D array of past control inputs, flattened.
+                Shape: (NUM_INPUTS * INITIALIZATION_HORIZON,).
+                This should contain the most recent control input values, ordered by input dimension and time.
+                Example: [u1_t0, u2_t0, ..., uN_t0, u1_t1, u2_t1, ..., uN_tH]
+            normalized_outputs (np.ndarray):
+                2D array of past system outputs, normalized if applicable.
+                Shape: (NUM_OUTPUTS, INITIALIZATION_HORIZON).
+                Each column corresponds to a time step, each row to an output variable.
+                Example: for a drone, rows might be [x, y, z, yaw], columns are time steps.
+            future_inputs (np.ndarray):
+                1D array of planned future control inputs, flattened.
+                Shape: (NUM_INPUTS * PREDICTION_HORIZON,).
+                This should contain the sequence of control actions intended for the prediction horizon.
+
+        Returns:
+            predicted_outputs (np.ndarray or None):
+                Predicted future outputs over the prediction horizon,
+                shape (NUM_OUTPUTS, PREDICTION_HORIZON), or None if the optimization fails.
+            g (np.ndarray or None):
+                Solution vector for DeePC trajectory coefficients, or None if the optimization fails.
+        """
 
         # Define CVXPY Variables
         outputs = cvxpy.Variable(
@@ -197,4 +250,5 @@ class DPCPredictor:
         return predicted_outputs, g.value
 
     def get_nparray_from_matrix(self, x):
+        """Flatten input to a 1D numpy array."""
         return np.array(x).flatten()
