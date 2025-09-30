@@ -1,9 +1,9 @@
 import numpy as np
 import pytest
-from controllers.base.dpc_predictor import DPCPredictor, DeepcData
+from controllers.base.dpc_predictor import DPCPredictor, DeepcData,DPCConfig
 
 
-class DummyConfig:
+class DummyConfig(DPCConfig):
     NUM_INPUTS = 4
     NUM_OUTPUTS = 3
     INITIALIZATION_HORIZON = 2
