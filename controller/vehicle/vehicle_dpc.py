@@ -10,7 +10,7 @@
 # furnished to do so, subject to the following conditions:
 
 # The above copyright notice and this permission notice shall be included in
-all
+# all
 # copies or substantial portions of the Software.
 
 # THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
@@ -215,7 +215,7 @@ class VehicleDPC:
                 )
             )
 
-        plot_output_matrix(self.full_output_matrix, self.config.NUM_OUTPUTS)
+        #plot_output_matrix(self.full_output_matrix, self.config.NUM_OUTPUTS)
 
         if config.ALIGNMENT:
             self.full_output_matrix = align_vehicle_data(
@@ -224,7 +224,7 @@ class VehicleDPC:
                 self.config.NUM_OUTPUTS,
             )
 
-        plot_output_matrix(self.full_output_matrix, self.config.NUM_OUTPUTS)
+        #plot_output_matrix(self.full_output_matrix, self.config.NUM_OUTPUTS)
 
         if config.NORMALIZATION:
             if config.CONTROL_AFFINE:
@@ -401,7 +401,7 @@ class VehicleDPC:
                 if states["linear_vel_x"] < self.config.MIN_SPEED
                 else 0.0
             )
-            return 0.0, self.last_acceleration, None, None, None, None
+            return 0.0, self.last_acceleration, None, None, None, None, None, None, None, None
 
         # Check for the correct waypoint initialization
         if waypoints is not None:
@@ -544,7 +544,11 @@ class VehicleDPC:
         return (
             steering_vel,
             acceleration,
-            *reference_trajectory[:4],
+            *self.ref_path[:4],
+            self.predicted_x,
+            self.predicted_y,
+            deepc_vel,
+            predicted_yaw
         )
 
     def calc_ref_trajectory_kinematic(

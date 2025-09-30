@@ -370,6 +370,7 @@ def probabilistic_contextual_sampling(
     initial_outputs: np.ndarray,
     reference_future: np.ndarray,
     num_samples: int,
+    seed: int = 0,
     weight_matrix: np.ndarray = None,
     debug: bool = False,
 ) -> np.ndarray:
@@ -421,7 +422,8 @@ def probabilistic_contextual_sampling(
     probs /= np.sum(probs)
 
     # Sample without replacement using the probabilities
-    indices = np.random.choice(N, size=num_samples, replace=False, p=probs)
+    rng = np.random.default_rng(seed)  # you can pass a seed for reproducibility
+    indices = rng.choice(N, size=num_samples, replace=False, p=probs)
 
     if debug:
         print(f"Probabilities (top 5): {np.sort(probs)[-5:]}")
@@ -476,6 +478,7 @@ def leverage_score_sampling(
 def probabilistic_leverage_score_sampling(
     matrix: NDArray[np.float64],
     num_columns_to_sample: int,
+    seed: int = 0,
 ) -> Tuple[NDArray[np.float64], NDArray[np.float64]]:
     """
     Perform leverage score sampling to select a subset of columns from
@@ -493,6 +496,7 @@ def probabilistic_leverage_score_sampling(
         Tuple[NDArray[np.float64], NDArray[np.float64]]: Reduced input and output matrices
         with the same sampled columns.
     """
+    D, N = matrix.shape
 
     # Step 1: Compute leverage scores using SVD on the output_matrix
     U, s, Vt = np.linalg.svd(matrix, full_matrices=False)
@@ -504,14 +508,10 @@ def probabilistic_leverage_score_sampling(
     probabilities = leverage_scores / (np.sum(leverage_scores) + 1e-8)
 
     # Step 3: Sample indices based on leverage scores
-    selected_indices = np.random.choice(
-        matrix.shape[1],
-        size=num_columns_to_sample,
-        replace=False,
-        p=probabilities,
-    )
+    rng = np.random.default_rng(seed)  # you can pass a seed for reproducibility
+    indices = rng.choice(N, size=num_columns_to_sample, replace=False, p=probabilities)
 
-    return selected_indices
+    return indices
 
 
 def plot_output_matrix(output_matrix):
@@ -797,6 +797,7 @@ def get_nparray_from_matrix(x):
 def random_sampling(
     matrix: NDArray[np.float64],
     num_columns_to_sample: int,
+    seed: int = 0,
 ) -> (
     NDArray[np.float64],
 ):
@@ -832,12 +833,13 @@ def random_sampling(
     """
 
     # Randomly select indices without leverage scores
-    selected_indices = np.random.choice(
-        matrix.shape[1], size=num_columns_to_sample, replace=False
-    )
+    N = matrix.shape[1]
+
+    rng = np.random.default_rng(seed)  # you can pass a seed for reproducibility
+    indices = rng.choice(N, size=num_columns_to_sample, replace=False)
 
     return (
-        selected_indices
+        indices
     )
 
 def normalize_data(

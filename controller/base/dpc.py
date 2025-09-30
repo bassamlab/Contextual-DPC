@@ -365,7 +365,7 @@ class DPC:
             self.config.NUM_TRAJ = self.config.NUM_TRAJ - self.config.NUM_BASE_TRAJ
             #selected_indices = leverage_score_sampling(
             #    np.vstack([self.full_input_matrix_past, self.full_input_matrix_future]), self.config.NUM_BASE_TRAJ)
-            selected_indices = probabilistic_leverage_score_sampling(np.vstack([self.full_input_matrix_past, self.full_input_matrix_future]), self.config.NUM_BASE_TRAJ)
+            selected_indices = probabilistic_leverage_score_sampling(np.vstack([self.full_input_matrix_past, self.full_input_matrix_future]), self.config.NUM_BASE_TRAJ, seed=self.config.SEED)
             not_selected_indices = np.setdiff1d(np.arange(self.full_input_matrix_past.shape[1]), selected_indices)
             self.base_input_matrix_past = self.full_input_matrix_past[:, selected_indices]
             self.base_input_matrix_future = self.full_input_matrix_future[:, selected_indices]
@@ -386,17 +386,17 @@ class DPC:
                 self.full_input_matrix_future,
                 self.full_output_matrix_future]),
                 self.config.NUM_TRAJ,
+                seed=self.config.SEED,
             )
         elif self.config.SAMPLING == "leverage":
             (
                 selected_indices
             #) = leverage_score_sampling(
             ) = probabilistic_leverage_score_sampling(
-                np.vstack([self.full_input_matrix_past,
-                self.full_output_matrix_past,
-                self.full_input_matrix_future,
+                np.vstack([self.full_output_matrix_past,
                 self.full_output_matrix_future,]),
                 self.config.NUM_TRAJ,
+                seed=self.config.SEED,
             )
         else:
             selected_indices = np.arange(self.config.NUM_TRAJ)
@@ -460,6 +460,7 @@ class DPC:
                 np.matrix.flatten(self.initial_outputs.value, order="F"),
                 np.matrix.flatten(self.reference_trajectory.value, order="F"),
                 self.config.NUM_TRAJ,
+                self.config.SEED,
                 self.config.Q_K,
                 self.config.DEBUG)
 
