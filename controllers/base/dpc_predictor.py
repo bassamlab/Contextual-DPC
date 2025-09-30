@@ -30,10 +30,32 @@ Last Modified: 15/10/24
 import cvxpy
 import matplotlib.pyplot as plt
 import numpy as np
-from typing import Optional, Tuple
+from typing import Optional, Tuple, NamedTuple
 
 from collections import deque
 from dataclasses import dataclass
+
+
+@dataclass
+class DPCConfig:
+    """Configuration parameters for DPC predictor (constants in ALL_CAPS)."""
+    INITIALIZATION_HORIZON: int
+    PREDICTION_HORIZON: int
+    NUM_INPUTS: int
+    NUM_OUTPUTS: int
+    NUM_TRAJECTORIES: int
+    NUM_TRAJ: int
+    LAMBDA_G: float
+    LAMBDA_SIGMA: float
+    DEBUG: bool = False
+
+
+class OptimizationVars(NamedTuple):
+    """Container for optimization variables"""
+    outputs: cvxpy.Variable
+    g: cvxpy.Variable
+    sigma_y: cvxpy.Variable
+    sigma_u: cvxpy.Variable
 
 
 @dataclass
@@ -45,7 +67,7 @@ class DeepcData:
         input_matrix (np.ndarray): Hankel matrix of past input trajectories.
             Shape is (NUM_INPUTS * (INITIALIZATION_HORIZON + PREDICTION_HORIZON), N),
             where N is the number of available trajectories.
-        Output_matrix (np.ndarray): Hankel matrix of past output trajectories.
+        output_matrix (np.ndarray): Hankel matrix of past output trajectories.
             Shape is (NUM_OUTPUTS * (INITIALIZATION_HORIZON + PREDICTION_HORIZON), N),
             where N is the number of available trajectories.
     """
@@ -65,11 +87,11 @@ class State:
     Attributes:
         x (float): X position in the map frame.
         y (float): Y position in the map frame.
-        Delta (float): Steering angle [rad].
+        delta (float): Steering angle [rad].
         v (float): Longitudinal velocity [m/s].
-        Yaw (float): Heading angle [rad].
-        Yawrate (float): Yaw rate [rad/s].
-        Beta (float): Sideslip angle [rad].
+        yaw (float): Heading angle [rad].
+        yawrate (float): Yaw rate [rad/s].
+        beta (float): Sideslip angle [rad].
     """
     x: float = 0.0
     y: float = 0.0
@@ -78,6 +100,11 @@ class State:
     yaw: float = 0.0
     yawrate: float = 0.0
     beta: float = 0.0
+
+
+def get_nparray_from_matrix(x):
+    """Flatten input to a 1D numpy array."""
+    return np.array(x).flatten()
 
 
 class DPCPredictor:
@@ -96,41 +123,43 @@ class DPCPredictor:
         are [x, y, velocity, heading]
     """
 
-    def __init__(
-            self,
-            data,
-            config,
-            debug=False,
-    ):
+    def __init__(self, data: 'DeepcData', config: DPCConfig, debug: bool = False) -> None:
+        """Initialize the DPC predictor.
+
+        Args:
+            data: Hankel matrices for input and output
+            config: Controller configuration parameters
+            debug: Enable debug output
+        """
+
         self.data = data
         self.config = config
+        self.debug = debug
+
+        # Initialize state tracking
+        self._initialize_state_tracking()
+
+        # Initialize debug plotting if needed
+        if self.debug:
+            self.fig, self.ax = plt.subplots()
+
+    def _initialize_state_tracking(self) -> None:
+        """Initialize state tracking variables."""
         self.initial_inputs = [
-            deque(maxlen=self.config.INITIALIZATION_HORIZON),
-            deque(maxlen=self.config.INITIALIZATION_HORIZON),
+            deque(maxlen=self.config.INITIALIZATION_HORIZON) for _ in range(2)
         ]
         self.initial_outputs = [
-            deque(maxlen=self.config.INITIALIZATION_HORIZON),
-            deque(maxlen=self.config.INITIALIZATION_HORIZON),
-            deque(maxlen=self.config.INITIALIZATION_HORIZON),
-            deque(maxlen=self.config.INITIALIZATION_HORIZON),
+            deque(maxlen=self.config.INITIALIZATION_HORIZON) for _ in range(4)
         ]
-
-        #TODO investigate configuration settings bellow
-        self.last_accl = 0.0
-        self.odelta_v = None
-        self.oa = None
-        self.odelta = None
-        self.ref_path = None
-        self.ox = None
-        self.oy = None
-        self.init_flag = 0
-        self.debug = debug
-        # self.mpc_prob_init_kinematic()
-
+        self.last_acceleration = 0.0
+        self.steering_delta = None
+        self.acceleration = None
+        self.steering_angle = None
+        self.reference_path = None
+        self.position_x = None
+        self.position_y = None
+        self.initialization_complete = False
         self.drawn_waypoints = []
-
-        if self.config.DEBUG:
-            self.fig, self.ax = plt.subplots()
 
     def predict_outputs(
             self,
@@ -143,7 +172,7 @@ class DPCPredictor:
         Args:
             initial_inputs (np.ndarray):
                 1D array of past control inputs, flattened.
-                Shape: (NUM_INPUTS * INITIALIZATION_HORIZON, ).
+                Shape: (NUM_INPUTS * INITIALIZATION_HORIZON).
                 This should contain the most recent control input values, ordered by input dimension and time.
                 Example: [u1_t0, u2_t0, ..., uN_t0, u1_t1, u2_t1, ..., uN_tH]
             normalized_outputs (np.ndarray):
@@ -153,7 +182,7 @@ class DPCPredictor:
                 Example: for a drone, rows might be [x, y, z, yaw], columns are time steps.
             future_inputs (np.ndarray):
                 1D array of planned future control inputs, flattened.
-                Shape: (NUM_INPUTS * PREDICTION_HORIZON,).
+                Shape: (NUM_INPUTS * PREDICTION_HORIZON).
                 This should contain the sequence of control actions intended for the prediction horizon.
 
         Returns:
@@ -256,7 +285,3 @@ class DPCPredictor:
 
         print("Error: Cannot solve optimization problem...")
         return None
-
-    def get_nparray_from_matrix(self, x):
-        """Flatten input to a 1D numpy array."""
-        return np.array(x).flatten()

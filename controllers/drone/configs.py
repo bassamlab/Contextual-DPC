@@ -1,10 +1,10 @@
 from dataclasses import dataclass, field
 import numpy as np
-
+from controllers.base.dpc_predictor import DPCConfig
 #TODO impelment yaml run configurator
 
 @dataclass
-class drone_dpc_config:
+class drone_dpc_config(DPCConfig):
     NUM_OUTPUTS: int = 3  # length of kinematic state vector: z = [x, y, v, yaw]
     NUM_INPUTS: int = 4  # length of input vector: u = = [steering speed, acceleration]
     PREDICTION_HORIZON: int = 6  # finite time horizon length kinematic
