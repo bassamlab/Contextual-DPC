@@ -11,10 +11,7 @@ class BaseControl(object):
     Implements `__init__()`, `reset(), and interface
     `computeControlFromState()`,
     the main method `computeControl()` should be implemented by its subclasses.
-
     """
-
-    ################################################################################
 
     def __init__(self, drone_model: DroneModel, g: float = 9.8):
         """Common control classes __init__ method.
@@ -25,8 +22,8 @@ class BaseControl(object):
             The type of drone to control (detailed in an .urdf file in folder `assets`).
         g : float, optional
             The gravitational acceleration in m/s^2.
-
         """
+
         # Set general use constants #############################
         self.DRONE_MODEL = drone_model
         """DroneModel: The type of drone to control."""
@@ -61,7 +58,7 @@ class BaseControl(object):
     ):
         """Interface method using `computeControl`.
 
-        It can be used to compute a control action directly from the value of key "state"
+        It can be used to compute a control action directly from the value of a key "state"
         in the `obs` returned by a call to BaseAviary.step().
 
         Parameters

@@ -1,4 +1,5 @@
 from copy import deepcopy
+from typing import Optional, Tuple
 
 import numpy as np
 from matplotlib import pyplot as plt, cm
@@ -25,10 +26,17 @@ from controllers.drone.drone_data_processing import (
 
 #TODO implement data module and describe input and outputs of functions
 class DroneDPC:
+    """
+    High-level Data-enabled Predictive Control (DeePC) wrapper for drone trajectory tracking.
+
+    This class prepares input and output data, normalizes and aligns it, sets up DeePC,
+    and provides methods to plan future drone trajectories.
+    """
+
     def __init__(
         self,
-        waypoints,
-        data,
+        waypoints: np.ndarray,
+        data: np.ndarray,
         config,
     ):
         self.config = config
@@ -38,38 +46,26 @@ class DroneDPC:
         self.ref_time_s = 0.0
         self.ref_path = None
 
+        # Build input/output matrices, possibly for control-affine systems
         if self.config.CONTROL_AFFINE:
-            self.full_input_matrix, self.full_output_matrix = (
-                make_control_affine_input_output_matrices(
-                    data,
-                    self.config.INITIALIZATION_HORIZON,
-                    self.config.PREDICTION_HORIZON,
-                    self.config.NUM_INPUTS,
-                )
+            self.full_input_matrix, self.full_output_matrix = make_control_affine_input_output_matrices(
+                data,
+                self.config.INITIALIZATION_HORIZON,
+                self.config.PREDICTION_HORIZON,
+                self.config.NUM_INPUTS,
             )
-            self.config.NUM_OUTPUTS = (
-                self.config.NUM_OUTPUTS + self.config.NUM_INPUTS
-            )
-            self.config.Q_K = np.diag(
-                np.concatenate(
-                    (np.diag(self.config.Q_K), np.diag(self.config.R_K))
-                )
-            )
-            self.config.Q_FK = np.diag(
-                np.concatenate(
-                    (np.diag(self.config.Q_FK), np.diag(self.config.R_K))
-                )
-            )
+            # Expand outputs and cost matrices for control-affine
+            self.config.NUM_OUTPUTS = (self.config.NUM_OUTPUTS + self.config.NUM_INPUTS)
+            self.config.Q_K = np.diag(np.concatenate(np.diag(self.config.Q_K), np.diag(self.config.R_K)))
+            self.config.Q_FK = np.diag(np.concatenate(np.diag(self.config.Q_FK), np.diag(self.config.R_K)))
             self.config.R_K = self.config.R_DK
             self.config.R_DK = np.zeros_like(self.config.R_DK)
         else:
-            self.full_input_matrix, self.full_output_matrix = (
-                make_input_output_matrices(
-                    data,
-                    self.config.INITIALIZATION_HORIZON,
-                    self.config.PREDICTION_HORIZON,
-                    self.config.NUM_INPUTS,
-                )
+            self.full_input_matrix, self.full_output_matrix = make_input_output_matrices(
+                data,
+                self.config.INITIALIZATION_HORIZON,
+                self.config.PREDICTION_HORIZON,
+                self.config.NUM_INPUTS,
             )
 
         # DeePC Normalize initial positions to always be [0, 0]
@@ -80,6 +76,8 @@ class DroneDPC:
                 config.INITIALIZATION_HORIZON,
                 config.NUM_OUTPUTS,
             )
+
+        #matrice normalization
         if config.NORMALIZATION:
             if config.CONTROL_AFFINE:
                 (
@@ -121,13 +119,31 @@ class DroneDPC:
             constraint_callback=self.drone_constraints,
         )
 
-    def plan(self, state, initial_inputs, initial_outputs, reference_trajectory=None):
-        if reference_trajectory is not None:
-            reference_trajectory = reference_trajectory
-        else:
+    def plan(
+        self,
+        state: np.ndarray,
+        initial_inputs: np.ndarray,
+        initial_outputs: np.ndarray,
+        reference_trajectory: Optional[np.ndarray] = None,
+    ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        """
+        Plan the next drone trajectory using DeePC.
+
+        Args:
+            state (np.ndarray): Current state of the drone (not used here).
+            initial_inputs (np.ndarray): Past control input history (NUM_INPUTS x H_init).
+            initial_outputs (np.ndarray): Past system output history (NUM_OUTPUTS x H_init).
+            reference_trajectory (np.ndarray, optional): Explicit reference trajectory (NUM_OUTPUTS x T).
+
+        Returns:
+            Tuple of roll, pitch, yaw, thrust, x, y, z arrays for the prediction horizon.
+        """
+        # Prepare reference trajectory
+        if reference_trajectory is None:
             reference_trajectory = self.calc_ref_traj(self.waypoints)
         self.ref_path = deepcopy(reference_trajectory)
 
+        # Optionally align initial values and reference trajectory
         initial_inputs = np.array(initial_inputs)
         initial_outputs = np.array(initial_outputs)
         if self.config.ALIGNMENT:
@@ -141,6 +157,8 @@ class DroneDPC:
             reference_trajectory = align_drone_outputs(
                 reference_trajectory, u0, x0, self.config.NUM_OUTPUTS
             )
+
+        # Optionally normalize initial values and reference trajectory
         if self.config.NORMALIZATION:
             initial_inputs = normalize_inputs(
                 initial_inputs,
@@ -161,6 +179,7 @@ class DroneDPC:
                 self.config.NUM_OUTPUTS,
             )
 
+        # Solve DeePC optimization problem
         (
             inputs,
             outputs,
@@ -171,6 +190,7 @@ class DroneDPC:
             reference_trajectory, initial_inputs, initial_outputs
         )
 
+        # Optional debug visualiziation
         if self.config.DEBUG:
             self.debug_plot(
                 reference_trajectory,
@@ -183,22 +203,15 @@ class DroneDPC:
                 output_matrix_future,
             )
 
+        # Optionally denormalize and unalign final results
         if self.config.NORMALIZATION:
-            inputs = denormalize_inputs(
-                inputs, self.input_mean, self.input_std, self.config.NUM_INPUTS
-            )
-            outputs = denormalize_outputs(
-                outputs,
-                self.output_mean,
-                self.output_std,
-                self.config.NUM_OUTPUTS,
-            )
+            inputs = denormalize_inputs(inputs, self.input_mean, self.input_std, self.config.NUM_INPUTS)
+            outputs = denormalize_outputs(outputs, self.output_mean, self.output_std, self.config.NUM_OUTPUTS)
         if self.config.ALIGNMENT:
             inputs = unalign_drone_inputs(inputs, u0, x0)
-            outputs = unalign_drone_outputs(
-                outputs, u0, x0, self.config.NUM_OUTPUTS
-            )
+            outputs = unalign_drone_outputs(outputs, u0, x0, self.config.NUM_OUTPUTS)
 
+        # Unpack outputs and inputs for control-affine or direct mapping
         if self.config.CONTROL_AFFINE:
             roll = get_nparray_from_matrix(outputs[3, :])
             pitch = get_nparray_from_matrix(outputs[4, :])
@@ -226,15 +239,17 @@ class DroneDPC:
             step_scale: float = 1.0,        # multiply dt to control sampling stride
     ) -> np.ndarray:
         """
-        Build a (NUM_OUTPUTS, T) reference by moving along the path with:
-          - v(t) ramps linearly from 0 with accel_mps2 up to ref_speed_mps,
-          - then cruises at ref_speed_mps.
-        Sampling is based on the class's internal call counter (ignores drone state).
+        Build reference trajectory by traversing waypoints at desired speed and acceleration.
+
+        Args:
+            reference_trajectory (np.ndarray): Nx3 array of waypoint coordinates.
+            ref_speed_mps (float): Desired cruise speed (default 0.25 m/s).
+            accel_mps2 (float): Desired acceleration (default 2.0 m/s^2).
+            closed (bool): Whether to treat path as a closed loop.
+            step_scale (float): Scale factor for time step sampling.
 
         Returns:
-            np.ndarray with shape (self.config.NUM_OUTPUTS, T)
-              rows 0..2 : x_ref, y_ref, z_ref
-              rows 3..  : zeros
+            np.ndarray: Reference trajectory with shape (NUM_OUTPUTS, T).
         """
         # --- Validate inputs & coerce path ---
         path = np.asarray(reference_trajectory, dtype=float)
@@ -493,8 +508,16 @@ class DroneDPC:
         outputs,
     ):
         """
-        Default constraints if no system-specific constraints function is passed.
-        This can be as strict or relaxed as needed.
+        Default constraints for DeePC optimization (can be overridden for specific systems).
+
+        Args:
+            initial_incremental_inputs (np.ndarray): Initial incremental input sequence.
+            initial_extended_outputs (np.ndarray): Initial output sequence (may include inputs).
+            inputs (np.ndarray): Predicted incremental input sequence.
+            outputs (np.ndarray): Predicted output sequence.
+
+        Returns:
+            list: List of CVXPY constraint objects.
         """
         constraints = []
         horizon = inputs.shape[1]

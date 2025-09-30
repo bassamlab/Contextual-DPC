@@ -1,14 +1,32 @@
 import numpy as np
 from matplotlib import pyplot as plt
+from typing import Tuple
 
 
-def align_drone_data(input_matrix, output_matrix, init_horizon, num_outputs):
+def align_drone_data(
+    input_matrix: np.ndarray,
+    output_matrix: np.ndarray,
+    init_horizon: int,
+    num_outputs: int
+) -> Tuple[np.ndarray, np.ndarray]:
+    """
+    Aligns drone output trajectories so that the initial position becomes [0, 0, 1].
+
+    Args:
+        input_matrix (np.ndarray): Array of input trajectories, shape (num_inputs * T, N).
+        output_matrix (np.ndarray): Array of output trajectories, shape (num_outputs * T, N).
+        init_horizon (int): Number of initialization steps for each trajectory.
+        num_outputs (int): Number of output variables (e.g., x, y, z).
+
+    Returns:
+        Tuple[np.ndarray, np.ndarray]: Aligned input and output matrices.
+
+    Side effects:
+        Plots the aligned trajectories for visualization.
+    """
     for trajectory in output_matrix.T:
         # === Step 1: Translate so p[Tini] = [0, 0, 1] ===
-        init_pos = trajectory[
-            (init_horizon - 1) * num_outputs:(init_horizon) * num_outputs
-        ]
-
+        init_pos = trajectory[(init_horizon - 1) * num_outputs:(init_horizon) * num_outputs]
         trajectory[0::num_outputs] -= init_pos[0]  # x
         trajectory[1::num_outputs] -= init_pos[1]  # y
         trajectory[2::num_outputs] -= init_pos[2] - 1  # z
