@@ -1,0 +1,18 @@
+# conf/config.yaml
+
+# 1. Defaults list (order matters; first included configs can be overridden by later ones)
+defaults:
+  - experiments/base_drone_experiment  # points to your experiment config
+  - _self_  # ensures config.yaml is loaded last (can override previous configs)
+
+# 2. Global parameters
+output_folder: "results"
+logging:
+  level: "INFO"
+
+# 3. You can add other common settings here
+plot: true
+seed: 42 #add an option for random
+
+# 4. Experiment-specific overrides (if you want to set defaults for all experiments)
+duration_sec: 20

@@ -2,6 +2,8 @@ from experiments.base_experiment import BaseDroneExperiment
 import numpy as np
 from pybullet import addUserDebugText, addUserDebugLine
 
+
+#Based on the original file closed_loop_control.py
 class CircularTrajectoryExperiment(BaseDroneExperiment):
     def setup_waypoints(self):
         num_drones = self.args.num_drones
