@@ -39,14 +39,14 @@ from dataclasses import dataclass
 @dataclass
 class DPCConfig:
     """Configuration parameters for DPC predictor (constants in ALL_CAPS)."""
-    INITIALIZATION_HORIZON: int
-    PREDICTION_HORIZON: int
-    NUM_INPUTS: int
-    NUM_OUTPUTS: int
-    NUM_TRAJECTORIES: int
-    NUM_TRAJ: int
-    LAMBDA_G: float
-    LAMBDA_SIGMA: float
+    NUM_TRAJECTORIES: int = 1
+    NUM_TRAJ: int = 1  # You can set other defaults as needed
+    LAMBDA_G: float = 1.0
+    LAMBDA_SIGMA: float = 1.0
+    INITIALIZATION_HORIZON: int = 10
+    PREDICTION_HORIZON: int = 10
+    NUM_INPUTS: int = 4
+    NUM_OUTPUTS: int = 3
     DEBUG: bool = False
 
 

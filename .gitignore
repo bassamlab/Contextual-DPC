@@ -30,6 +30,7 @@ venv/
 *.npy
 *.npz
 data/
+results/
 !data/.gitkeep  # keep data folder structure, optional
 
 # OS

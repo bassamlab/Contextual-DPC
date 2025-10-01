@@ -5,6 +5,10 @@ from controllers.base.dpc_predictor import DPCConfig
 
 @dataclass
 class drone_dpc_config(DPCConfig):
+    NUM_TRAJECTORIES: int = 1
+    NUM_TRAJ: int = 1  # You can set other defaults as needed
+    LAMBDA_G: float = 1.0
+    LAMBDA_SIGMA: float = 1.0
     NUM_OUTPUTS: int = 3  # length of kinematic state vector: z = [x, y, v, yaw]
     NUM_INPUTS: int = 4  # length of input vector: u = = [steering speed, acceleration]
     PREDICTION_HORIZON: int = 6  # finite time horizon length kinematic
