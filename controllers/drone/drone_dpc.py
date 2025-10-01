@@ -56,8 +56,8 @@ class DroneDPC:
             )
             # Expand outputs and cost matrices for control-affine
             self.config.NUM_OUTPUTS = (self.config.NUM_OUTPUTS + self.config.NUM_INPUTS)
-            self.config.Q_K = np.diag(np.concatenate(np.diag(self.config.Q_K), np.diag(self.config.R_K)))
-            self.config.Q_FK = np.diag(np.concatenate(np.diag(self.config.Q_FK), np.diag(self.config.R_K)))
+            self.config.Q_K = np.diag(np.concatenate((np.diag(self.config.Q_K), np.diag(self.config.R_K))))
+            self.config.Q_FK = np.diag(np.concatenate((np.diag(self.config.Q_FK), np.diag(self.config.R_K))))
             self.config.R_K = self.config.R_DK
             self.config.R_DK = np.zeros_like(self.config.R_DK)
         else:
