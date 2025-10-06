@@ -29,7 +29,7 @@ class vehicle_dpc_config:
         default_factory=lambda: np.diag([1, 1, 0.1, 0.1])
     )  # final state error matrix, penalty  for the final state constraints: [x, y, v, yaw]
     LAMBDA_G: float = 0.1  # Weight for regularization of g
-    LAMBDA_SIGMA: float = 1000000  # Weight for slack variable sigma
+    LAMBDA_SIGMA: float = 1000  # Weight for slack variable sigma
     N_IND_SEARCH: int = 20  # Search index number
     DTK: float = 0.1  # time step [s] kinematic
     # DLK: float = 0.03  # dist step [m] kinematic

@@ -16,9 +16,9 @@ from evaluation.drone.closed_loop_control import run
 # -----------------------------
 # 1) Define your evaluation grid
 # -----------------------------
-NUM_TRAJ_LIST = [40, 60, 80, 100, 120, 140, 160, 180, 200]     # <- adjust as you like
+NUM_TRAJ_LIST = [80, 90, 100, 110, 120, 130, 140, 150]     # <- adjust as you like
 #NUM_TRAJ_LIST = [100]
-SAMPLING_LIST = ["contextual", "leverage", "random"]  # <- add/remove methods
+SAMPLING_LIST = ["contextual", "random"]  # <- add/remove methods
 N_RUNS = 10                                     # repeats per combo
 
 # Optional: a seed per run to help reproducibility if your code supports it

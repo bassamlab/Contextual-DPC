@@ -16,11 +16,11 @@ from simulation.vehicle.roboracer_config import RoboRacerConfig
 # -----------------------------
 # 1) Define your evaluation grid
 # -----------------------------
-NUM_TRAJ_LIST = [60, 80, 100, 120, 140, 160, 180, 200]     # <- adjust as you like
-NUM_TRAJ_LIST = [60, 80]
-SAMPLING_LIST = ["contextual", "leverage", "random"]  # <- add/remove methods
+NUM_TRAJ_LIST = [30, 40, 50, 60, 70, 80, 90, 100]     # <- adjust as you like
+#NUM_TRAJ_LIST = [100]
+SAMPLING_LIST = ["contextual", "random"]  # <- add/remove methods
 N_RUNS = 10                                   # repeats per combo
-N_RUNS = 2
+#N_RUNS = 10
 
 # Optional: a seed per run to help reproducibility if your code supports it
 SEEDS = list(range(0, 0 + N_RUNS))
@@ -41,7 +41,7 @@ def evaluate_one(num_traj, sampling, seed=None):
     sim_cfg.plot_ref = False
     sim_cfg.logging = False
 
-    err, weighted_error, comp_time = run(sim_config=sim_cfg, planner_config=cfg)
+    err, weighted_error, comp_time, laptime = run(sim_config=sim_cfg, planner_config=cfg)
 
     return {
         "num_traj": int(num_traj),
@@ -49,6 +49,7 @@ def evaluate_one(num_traj, sampling, seed=None):
         "errors": [float(x) for x in err],
         "weighted_errors": [float(x) for x in weighted_error],
         "comp_times": [float(x) for x in comp_time],
+        "laptime": laptime,
         "seed": int(seed) if seed is not None else None,
     }
 
@@ -75,7 +76,7 @@ def run_eval(num_traj_list, sampling_list, n_runs=3, seeds=None, max_workers=Non
                 rmse = float(np.sqrt(np.mean(errors ** 2))) if errors.size else float("nan")
                 completed += 1
                 print(
-                    f"[{completed}/{total}] done: sampling={sampling}, num_traj={num_traj}, seed={seed}, rmse={rmse:.4f}")
+                    f"[{completed}/{total}] done: sampling={sampling}, num_traj={num_traj}, seed={seed}, rmse={rmse:.4f}, laptime={res['laptime']:.2f}")
                 results.append(res)
             except Exception as e:
                 completed += 1

@@ -189,7 +189,7 @@ def main():
 
         i += 1
 
-        if laptime > 60:
+        if laptime > 300:
             done = True
 
     print("Sim elapsed time:", laptime, "Real elapsed time:", time.time() - start)

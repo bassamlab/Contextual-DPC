@@ -117,7 +117,7 @@ def run(sim_config=RoboRacerConfig, planner_config=vehicle_dpc_config()):
     weighted_error = np.linalg.norm(error @ planner_config.Q_K[:4,:4], axis=1)
     error = np.linalg.norm(error, axis=1)
 
-    return error, weighted_error, computation_time
+    return error, weighted_error, computation_time, laptime
 
 
 if __name__ == "__main__":

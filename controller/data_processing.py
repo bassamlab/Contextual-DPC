@@ -832,10 +832,10 @@ def random_sampling(
             columns in the matrices.
     """
 
-    # Randomly select indices without leverage scores
+    # Randomly select indices
     N = matrix.shape[1]
 
-    rng = np.random.default_rng(seed)  # you can pass a seed for reproducibility
+    rng = np.random.default_rng(seed)
     indices = rng.choice(N, size=num_columns_to_sample, replace=False)
 
     return (

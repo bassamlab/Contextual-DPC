@@ -37,7 +37,7 @@ class RoboRacerConfig:
     logging: bool = False
 
     # Noise
-    sensor_noise: bool = False
+    sensor_noise: bool = True
     position_noise_std = 0.05
     velocity_noise_std = 0.05
     heading_noise_std = 0.01

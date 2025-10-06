@@ -378,9 +378,7 @@ class DPC:
 
         # Sample trajectories or dont
         if self.config.SAMPLING == "random":
-            (
-                selected_indices
-            ) = random_sampling(
+            selected_indices = random_sampling(
                 np.vstack([self.full_input_matrix_past,
                 self.full_output_matrix_past,
                 self.full_input_matrix_future,
@@ -389,14 +387,17 @@ class DPC:
                 seed=self.config.SEED,
             )
         elif self.config.SAMPLING == "leverage":
-            (
-                selected_indices
-            #) = leverage_score_sampling(
-            ) = probabilistic_leverage_score_sampling(
+            selected_indices = probabilistic_leverage_score_sampling(
                 np.vstack([self.full_output_matrix_past,
                 self.full_output_matrix_future,]),
                 self.config.NUM_TRAJ,
                 seed=self.config.SEED,
+            )
+        elif self.config.SAMPLING == "deterministic_leverage":
+            selected_indices = leverage_score_sampling(
+                np.vstack([self.full_output_matrix_past,
+                           self.full_output_matrix_future, ]),
+                self.config.NUM_TRAJ,
             )
         else:
             selected_indices = np.arange(self.config.NUM_TRAJ)

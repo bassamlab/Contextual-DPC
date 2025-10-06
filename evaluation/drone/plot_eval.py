@@ -60,7 +60,7 @@ def pooled_errors_by_config(runs, sampling_order=None):
     return num_traj_values, sampling_order, pooled
 
 def plot_grouped_boxplots(json_path,
-                          out_png="result/boxplot_errors_by_numtraj.png",
+                          out_png="result/drone_boxplot_errors_by_numtraj.png",
                           sampling_order=None,
                           showfliers=False):
     with open(json_path, "r") as f:
@@ -125,10 +125,11 @@ def plot_grouped_boxplots(json_path,
             bp["medians"][bi].set_color("black")
 
     # X ticks
+    # plt.ylim(0, 0.5)
     plt.xticks(centers, xticklabels)
-    plt.xlabel("# trajectories (NUM_TRAJ)")
-    plt.ylabel("Error (all timesteps pooled)")
-    plt.title("Error distributions by NUM_TRAJ and sampling")
+    plt.xlabel("Number of trajectories")
+    plt.ylabel("Cumulative error")
+    #plt.title("Error distributions by NUM_TRAJ and sampling")
 
     # Legend
     legend_handles = [Patch(facecolor=color_map[s], edgecolor="black", label=s) for s in sampling_order]
@@ -144,5 +145,5 @@ if __name__ == "__main__":
     # Example usage:
     # python plot_boxplots.py
     # (edit the path below or make it a CLI arg if you prefer)
-    json_path = "result/drone/raw2.jsonl"   # <- your saved file from save_results(...)
-    plot_grouped_boxplots(json_path, out_png="result/drone/errors_by_numtraj.png")
+    json_path = "result/drone/raw4.jsonl"   # <- your saved file from save_results(...)
+    plot_grouped_boxplots(json_path, out_png="result/drone/drone_errors_by_numtraj.png")
