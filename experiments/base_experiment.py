@@ -24,7 +24,7 @@ from omegaconf import OmegaConf, DictConfig
 @hydra.main(config_path="config", config_name="config", version_base=None)
 def main(cfg: DictConfig) -> None:
     """
-    Loads configuration (merging dataclass, YAML, CLI), starts experiment.
+    Loads configuration, starts experiment.
     """
     experiment = BaseDroneExperiment(cfg)
     experiment.run()
@@ -56,9 +56,42 @@ class BaseDroneExperiment:
         self.planner: Optional[Any] = None
         self.initial_inputs: Optional[List[deque]] = None
         self.initial_outputs: Optional[List[deque]] = None
+
+        # Standardized data structures for logging and planner inputs
+        self.inputs: List = []
+        self.outputs: List = []
+        self.data: Optional[Any] = None
+        self.planner: Optional[Any] = None
+        self.initial_inputs: Optional[List[deque]] = None
+        self.initial_outputs: Optional[List[deque]] = None
+
         if self.verbose:
             print("[DEBUG] BaseDroneExperiment initialized with config:")
             print(self.cfg)
+
+    def run(self) -> None:
+        """
+        Main experiment loop. Sets up environment, controllers, planner, runs simulation, and handles logging.
+        """
+        if self.verbose: print("[DEBUG] Starting experiment run...")
+        self.setup_environment()
+        self.save_config()
+        self.setup_controllers()
+        self.setup_waypoints()
+        self.setup_data_and_planner()
+        action = np.zeros((self.cfg.experiments.num_drones, 4))
+        start_time = time.time()
+        obs, reward, terminated, truncated, info = self.env.step(action)
+        if self.verbose: print("[DEBUG] Entering main loop...")
+        for i in range(int(self.cfg.experiments.duration_sec * self.env.CTRL_FREQ)):
+            self.step_control(i, obs, action)
+            obs, reward, terminated, truncated, info = self.env.step(action)
+            self.log_step(i, obs)
+            self.render_step()
+            self.sync_step(i, start_time)
+        self.end_experiment()
+        if self.verbose: print("[DEBUG] Experiment finished.")
+
 
     def setup_environment(self) -> None:
         """
@@ -90,13 +123,23 @@ class BaseDroneExperiment:
             output_folder=self.cfg.experiments.output_folder,
             colab=self.cfg.experiments.colab
         )
-        if self.cfg.experiments.path_type == "circular":
-            self.path_function = DroneCircularPath(**self.cfg.experiments.path_params)
-        elif self.cfg.experiments.path_type == "stationary":
-            self.path_function = DroneStationaryPath(**self.cfg.experiments.path_params)
+        self.setup_path_function()
+
+    # ------------------ Setup Methods ------------------
+
+    def setup_path_function(self):
+        """
+        Instantiate the correct PathFunction subclass for waypoints.
+        Extend to support more path types.
+        """
+        path_type = getattr(self.cfg.experiments, "path_type", "circular")
+        params = getattr(self.cfg.experiments, "path_params", {})
+        if path_type == "circular":
+            self.path_function = DroneCircularPath(**params)
+        elif path_type == "stationary":
+            self.path_function = DroneStationaryPath(**params)
         else:
-            raise ValueError(f"Unknown path_type: {self.cfg.path_type}")
-        if self.verbose: print("[DEBUG] Environment and logger set up.")
+            raise ValueError(f"Unknown path_type: {path_type}")
 
     def save_config(self) -> None:
         if self.verbose: print("[DEBUG] Saving experiment configuration...")
@@ -164,22 +207,51 @@ class BaseDroneExperiment:
             for f in os.listdir('data/drone')
             if f.startswith('inputs_outputs') and f.endswith('.csv')
         ]
-        latest_data_file = f'data/drone/inputs_outputs{max(numbers_filenames)}.csv'
-        if self.verbose:
-            print(f"[DEBUG] Latest data file: {latest_data_file}")
-        self.data = read_data(latest_data_file)
-        planner_config = drone_dpc_config()
-        self.planner = DroneDPC(self.TARGET_POS[0], self.data, planner_config)
-        self.initial_inputs = [deque(maxlen=planner_config.INITIALIZATION_HORIZON) for _ in range(planner_config.NUM_INPUTS)]
-        self.initial_outputs = [deque(maxlen=planner_config.INITIALIZATION_HORIZON) for _ in range(planner_config.NUM_OUTPUTS)]
-        if self.verbose: print("[DEBUG] Data and planner set up.")
+        if numbers_filenames:
+            latest_data_file = f'data/drone/inputs_outputs{max(numbers_filenames)}.csv'
+            if self.verbose:
+                print(f"[DEBUG] Latest data file: {latest_data_file}")
+            self.data = read_data(latest_data_file)
+            planner_config = drone_dpc_config()
+            self.planner = DroneDPC(self.TARGET_POS[0], self.data, planner_config)
+            self.initial_inputs = [deque(maxlen=planner_config.INITIALIZATION_HORIZON) for _ in range(planner_config.NUM_INPUTS)]
+            self.initial_outputs = [deque(maxlen=planner_config.INITIALIZATION_HORIZON) for _ in range(planner_config.NUM_OUTPUTS)]
+        else:
+            if self.verbose: print("[DEBUG] No data found, initializing planner with zeros.")
+            self.data, self.planner, self.initial_inputs, self.initial_outputs = None, None, None, None
+
+    # ------------------ Control Step Methods ------------------
 
     def step_control(self, i: int, obs: Any, action: np.ndarray) -> None:
         """
-        Control logic executed each simulation step. Override in subclass.
+        Main control step template.
+        Calls overridable hooks for pre, main, and post step logic.
+        Subclasses should override these hooks, not this method.
         """
-        if self.verbose and i % 10 == 0:
-            print(f"[DEBUG] Step {i}: step_control called. obs: {obs}, action: {action}")
+        self.pre_step_control(i, obs, action)
+        self.main_step_control(i, obs, action)
+        self.post_step_control(i, obs, action)
+
+    def pre_step_control(self, i: int, obs: Any, action: np.ndarray) -> None:
+        """
+        Hook for pre-control logic (e.g., noise, wind).
+        Subclasses override as needed.
+        """
+        pass
+
+    def main_step_control(self, i: int, obs: Any, action: np.ndarray) -> None:
+        """
+        Main control logic.
+        Subclasses override to implement experiment-specific controllers/planners.
+        """
+        pass
+
+    def post_step_control(self, i: int, obs: Any, action: np.ndarray) -> None:
+        """
+        Hook for post-control logic (e.g., logging, saving, data collection).
+        Subclasses override as needed.
+        """
+        pass
 
     def log_step(self, i: int, obs: Any) -> None:
         """
@@ -224,25 +296,3 @@ class BaseDroneExperiment:
             self.logger.plot()
         if self.verbose: print("[DEBUG] Experiment ended.")
 
-    def run(self) -> None:
-        """
-        Main experiment loop. Sets up environment, controllers, planner, runs simulation, and handles logging.
-        """
-        if self.verbose: print("[DEBUG] Starting experiment run...")
-        self.setup_environment()
-        self.save_config()
-        self.setup_controllers()
-        self.setup_waypoints()
-        self.setup_data_and_planner()
-        action = np.zeros((self.cfg.experiments.num_drones, 4))
-        start_time = time.time()
-        obs, reward, terminated, truncated, info = self.env.step(action)
-        if self.verbose: print("[DEBUG] Entering main loop...")
-        for i in range(int(self.cfg.experiments.duration_sec * self.env.CTRL_FREQ)):
-            self.step_control(i, obs, action)
-            obs, reward, terminated, truncated, info = self.env.step(action)
-            self.log_step(i, obs)
-            self.render_step()
-            self.sync_step(i, start_time)
-        self.end_experiment()
-        if self.verbose: print("[DEBUG] Experiment finished.")
