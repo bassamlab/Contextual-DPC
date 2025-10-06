@@ -17,44 +17,12 @@ from controllers.drone.drone_position_controller import DronePositionController
 from controllers.drone.drone_attitude_controller import DroneAttitudeController
 
 from experiments.paths import *
-from dataclasses import dataclass, field
+
 import hydra
-from hydra.core.config_store import ConfigStore
-from omegaconf import OmegaConf
-
-
-@dataclass
-class DroneExperimentConfig:
-    """
-    Configuration schema for drone experiments.
-    """
-    drone: str = "cf2x"
-    num_drones: int = 3
-    path_type: str = "circular"
-    path_params: dict = field(default_factory=lambda: {"radius": 1.0, "period": 2})
-    physics: str = "pyb"
-    simulation_freq_hz: int = 240
-    control_freq_hz: int = 48
-    gui: bool = True
-    record_video: bool = False
-    obstacles: bool = False
-    user_debug_gui: bool = False
-    output_folder: str = "results"
-    colab: bool = False
-    plot: bool = True
-    duration_sec: int = 10
-    initial_height: float = 0.6
-    initial_height_step: float = 0.05
-    initial_radius: float = 0.3
-    verbose: bool = False  # Added for debugging
-    logging: dict = field(default_factory=lambda: {"level": "INFO"})
-
-# Register the config with Hydra's ConfigStore for structured config usage.
-cs = ConfigStore.instance()
-cs.store(name="drone_experiment_config", node=DroneExperimentConfig)
+from omegaconf import OmegaConf, DictConfig
 
 @hydra.main(config_path="config", config_name="config", version_base=None)
-def main(cfg: DroneExperimentConfig) -> None:
+def main(cfg: DictConfig) -> None:
     """
     Loads configuration (merging dataclass, YAML, CLI), starts experiment.
     """
@@ -67,11 +35,11 @@ class BaseDroneExperiment:
     main experiment loop, logging, and configuration saving.
     """
 
-    def __init__(self, cfg: DroneExperimentConfig):
+    def __init__(self, cfg: DictConfig):
         """
         Initialize experiment with config.
         """
-        self.cfg: DroneExperimentConfig = cfg
+        self.cfg: DictConfig = cfg
         self.verbose: bool = getattr(cfg, "verbose", False)
         self.env: Optional[CtrlAviary] = None
         self.logger: Optional[Logger] = None
@@ -102,38 +70,38 @@ class BaseDroneExperiment:
             print(f"[DEBUG] Initial positions: {self.INIT_XYZS}")
             print(f"[DEBUG] Initial orientations: {self.INIT_RPYS}")
         self.env = CtrlAviary(
-            drone_model=DroneModel(self.cfg.drone),
-            num_drones=self.cfg.num_drones,
+            drone_model=DroneModel(self.cfg.experiments.drone),
+            num_drones=self.cfg.experiments.num_drones,
             initial_xyzs=self.INIT_XYZS,
             initial_rpys=self.INIT_RPYS,
-            physics=Physics(self.cfg.physics),
+            physics=Physics(self.cfg.experiments.physics),
             neighbourhood_radius=10,
-            pyb_freq=self.cfg.simulation_freq_hz,
-            ctrl_freq=self.cfg.control_freq_hz,
-            gui=self.cfg.gui,
-            record=self.cfg.record_video,
-            obstacles=self.cfg.obstacles,
-            user_debug_gui=self.cfg.user_debug_gui
+            pyb_freq=self.cfg.experiments.simulation_freq_hz,
+            ctrl_freq=self.cfg.experiments.control_freq_hz,
+            gui=self.cfg.experiments.gui,
+            record=self.cfg.experiments.record_video,
+            obstacles=self.cfg.experiments.obstacles,
+            user_debug_gui=self.cfg.experiments.user_debug_gui
         )
         self.PYB_CLIENT = self.env.getPyBulletClient()
         self.logger = Logger(
-            logging_freq_hz=self.cfg.control_freq_hz,
-            num_drones=self.cfg.num_drones,
-            output_folder=self.cfg.output_folder,
-            colab=self.cfg.colab
+            logging_freq_hz=self.cfg.experiments.control_freq_hz,
+            num_drones=self.cfg.experiments.num_drones,
+            output_folder=self.cfg.experiments.output_folder,
+            colab=self.cfg.experiments.colab
         )
-        if self.cfg.path_type == "circular":
-            self.path_function = DroneCircularPath(**self.cfg.path_params)
-        elif self.cfg.path_type == "stationary":
-            self.path_function = DroneStationaryPath(**self.cfg.path_params)
+        if self.cfg.experiments.path_type == "circular":
+            self.path_function = DroneCircularPath(**self.cfg.experiments.path_params)
+        elif self.cfg.experiments.path_type == "stationary":
+            self.path_function = DroneStationaryPath(**self.cfg.experiments.path_params)
         else:
             raise ValueError(f"Unknown path_type: {self.cfg.path_type}")
         if self.verbose: print("[DEBUG] Environment and logger set up.")
 
     def save_config(self) -> None:
         if self.verbose: print("[DEBUG] Saving experiment configuration...")
-        config_path = os.path.join(self.cfg.output_folder, "experiment_config.yaml")
-        os.makedirs(self.cfg.output_folder, exist_ok=True)
+        config_path = os.path.join(self.cfg.experiments.output_folder, "experiment_config.yaml")
+        os.makedirs(self.cfg.experiments.output_folder, exist_ok=True)
         OmegaConf.save(config=self.cfg, f=config_path)
         if self.verbose: print(f"[DEBUG] Configuration saved at {config_path}")
 
@@ -142,8 +110,8 @@ class BaseDroneExperiment:
         Initialize position and attitude controllers for each drone.
         """
         if self.verbose: print("[DEBUG] Initializing controllers...")
-        drone = DroneModel(self.cfg.drone)
-        num_drones = self.cfg.num_drones
+        drone = DroneModel(self.cfg.experiments.drone)
+        num_drones = self.cfg.experiments.num_drones
         self.position_ctrl = [DronePositionController(drone_model=drone) for _ in range(num_drones)]
         self.attitude_ctrl = [DroneAttitudeController(drone_model=drone) for _ in range(num_drones)]
         if self.verbose: print("[DEBUG] Controllers initialized.")
@@ -153,10 +121,10 @@ class BaseDroneExperiment:
         Generate initial positions and orientations for drones in a circle by default.
         """
         if self.verbose: print("[DEBUG] Making initial positions...")
-        H = self.cfg.initial_height
-        H_STEP = self.cfg.initial_height_step
-        R = self.cfg.initial_radius
-        num_drones = self.cfg.num_drones
+        H = self.cfg.experiments.initial_height
+        H_STEP = self.cfg.experiments.initial_height_step
+        R = self.cfg.experiments.initial_radius
+        num_drones = self.cfg.experiments.num_drones
         xyzs = np.array([
             [R*np.cos((i/6)*2*np.pi+np.pi/2), R*np.sin((i/6)*2*np.pi+np.pi/2)-R, H+i*H_STEP]
             for i in range(num_drones)
@@ -169,8 +137,8 @@ class BaseDroneExperiment:
 
     def setup_waypoints(self):
         if self.verbose: print("[DEBUG] Setting up waypoints...")
-        num_drones = self.cfg.num_drones
-        control_freq_hz = self.cfg.control_freq_hz
+        num_drones = self.cfg.experiments.num_drones
+        control_freq_hz = self.cfg.experiments.control_freq_hz
         PERIOD = getattr(self.cfg, "trajectory_period", 1)
         NUM_WP = int(control_freq_hz * PERIOD)
         TARGET_POS = []
@@ -219,7 +187,7 @@ class BaseDroneExperiment:
         """
         if self.verbose and i % 10 == 0:
             print(f"[DEBUG] Step {i}: log_step called. obs: {obs}")
-        for j in range(self.cfg.num_drones):
+        for j in range(self.cfg.experiments.num_drones):
             self.logger.log(
                 drone=j,
                 timestamp=i / self.env.CTRL_FREQ,
@@ -240,7 +208,7 @@ class BaseDroneExperiment:
         """
         Synchronize simulation step timing if GUI is enabled.
         """
-        if self.cfg.gui:
+        if self.cfg.experiments.gui:
             if self.verbose and i % 50 == 0:
                 print(f"[DEBUG] Syncing step {i} at {time.time()-start_time:.3f}s")
             sync(i, start_time, self.env.CTRL_TIMESTEP)
@@ -266,11 +234,11 @@ class BaseDroneExperiment:
         self.setup_controllers()
         self.setup_waypoints()
         self.setup_data_and_planner()
-        action = np.zeros((self.cfg.num_drones, 4))
+        action = np.zeros((self.cfg.experiments.num_drones, 4))
         start_time = time.time()
         obs, reward, terminated, truncated, info = self.env.step(action)
         if self.verbose: print("[DEBUG] Entering main loop...")
-        for i in range(int(self.cfg.duration_sec * self.env.CTRL_FREQ)):
+        for i in range(int(self.cfg.experiments.duration_sec * self.env.CTRL_FREQ)):
             self.step_control(i, obs, action)
             obs, reward, terminated, truncated, info = self.env.step(action)
             self.log_step(i, obs)

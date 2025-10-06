@@ -1,6 +1,4 @@
-import os
 import numpy as np
-import time
 from experiments.base_experiment import BaseDroneExperiment
 from gym_pybullet_drones.control.DSLPIDControl import DSLPIDControl
 from pybullet import applyExternalForce, getEulerFromQuaternion, getQuaternionFromEuler, LINK_FRAME
@@ -32,9 +30,9 @@ class CollectPEData(BaseDroneExperiment):
         """
         Generate random spherical reference path for each drone.
         """
-        num_drones = self.cfg.num_drones
-        control_freq_hz = self.cfg.control_freq_hz
-        duration_sec = self.cfg.duration_sec
+        num_drones = self.cfg.experiments.num_drones
+        control_freq_hz = self.cfg.experiments.control_freq_hz
+        duration_sec = self.cfg.experiments.duration_sec
         self.NUM_WP = int(control_freq_hz * duration_sec)
         self.TARGET_POS = []
         for j in range(num_drones):
@@ -43,22 +41,19 @@ class CollectPEData(BaseDroneExperiment):
             self.TARGET_POS.append(path)
         self.wp_counters = np.array([int((i*self.NUM_WP/6)%self.NUM_WP) for i in range(num_drones)])
 
-    def setup_controllers(self):
+    def setup_data_and_planner(self):
         """
-        Initialize PID, position and attitude controllers.
+        Function is not necessary as this function is used to generate data
+
         """
-        drone = self.env.DRONE_MODEL if hasattr(self.env, 'DRONE_MODEL') else self.cfg.drone
-        num_drones = self.cfg.num_drones
-        self.ctrl = [DSLPIDControl(drone_model=drone) for _ in range(num_drones)]
-        self.position_ctrl = [DronePositionController(drone_model=drone) for _ in range(num_drones)]
-        self.attitude_ctrl = [DroneAttitudeController(drone_model=drone) for _ in range(num_drones)]
+
 
     def step_control(self, i, obs, action):
         """
         Main control loop step for DSLPID.
         """
-        num_drones = self.cfg.num_drones
-        control_freq_hz = self.cfg.control_freq_hz
+        num_drones = self.cfg.experiments.num_drones
+        control_freq_hz = self.cfg.experiments.control_freq_hz
         planner_freq_hz = getattr(self.cfg, "planner_freq_hz", 25)
         for j in range(num_drones):
             if i % (control_freq_hz // planner_freq_hz) == 0:
@@ -113,10 +108,7 @@ class CollectPEData(BaseDroneExperiment):
 
     def end_experiment(self) -> None:
         super().end_experiment()
-        self.save_inputs_outputs()
-
-
-    def save_inputs_outputs(self):
+        #saving data files for other experiments
         folder = Path(self.DataDir)
         folder.mkdir(parents=True, exist_ok=True)
         base_filename = "inputs_outputs"
@@ -136,7 +128,6 @@ class CollectPEData(BaseDroneExperiment):
         np.savetxt(filename, array, delimiter=",")
         if self.verbose:
             print(f"[DEBUG] Saved inputs/outputs to {filename}")
-
 
     @staticmethod
     def random_spherical_path(duration_sec, ctrl_freq, center=(0.0, -0.3, 0.6), radius=0.10, surf_speed=1.5, tau=1.0, sigma=0.2, z_min=0.1, z_max=None, seed=None):

@@ -7,9 +7,9 @@ from pybullet import addUserDebugText, addUserDebugLine
 class ClosedLoopControl(BaseDroneExperiment):
 
     def step_control(self, i, obs, action):
-        DEFAULT_CONTROL_FREQ_HZ = self.cfg.control_freq_hz
-        DEFAULT_PLANNER_FREQ_HZ = 25  # You can use self.cfg.PLANNER_FREQ_HZ if you add it to cfg
-        num_drones = self.cfg.num_drones
+        DEFAULT_CONTROL_FREQ_HZ = self.cfg.experiments.control_freq_hz
+        DEFAULT_PLANNER_FREQ_HZ = 25  # You can use self.cfg.experiments.PLANNER_FREQ_HZ if you add it to cfg.experiments
+        num_drones = self.cfg.experiments.num_drones
         for j in range(num_drones):
             if i % (DEFAULT_CONTROL_FREQ_HZ / DEFAULT_PLANNER_FREQ_HZ) == 0:
                 target_rpy = np.zeros((num_drones, 3))

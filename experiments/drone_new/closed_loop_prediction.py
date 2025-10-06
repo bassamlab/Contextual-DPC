@@ -20,9 +20,9 @@ class ClosedLoopPrediction(BaseDroneExperiment):
         self.thrust = None
 
     def step_control(self, i, obs, action):
-        DEFAULT_CONTROL_FREQ_HZ = self.cfg.control_freq_hz
+        DEFAULT_CONTROL_FREQ_HZ = self.cfg.experiments.control_freq_hz
         DEFAULT_PLANNER_FREQ_HZ = getattr(self.cfg, "planner_freq_hz", 25)
-        num_drones = self.cfg.num_drones
+        num_drones = self.cfg.experiments.num_drones
         planner_config = self.planner.config
 
         for j in range(num_drones):
