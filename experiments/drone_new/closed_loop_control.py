@@ -5,26 +5,6 @@ from pybullet import addUserDebugText, addUserDebugLine
 
 #Based on the original file closed_loop_control.py
 class CircularTrajectoryExperiment(BaseDroneExperiment):
-    def setup_waypoints(self):
-        num_drones = self.args.num_drones
-        control_freq_hz = self.args.control_freq_hz
-        PERIOD = 1
-        R = .3
-        NUM_WP = control_freq_hz * PERIOD
-        TARGET_POS = []
-        for j in range(num_drones):
-            drone_target_pos = np.zeros((NUM_WP, 3))
-            for i in range(NUM_WP):
-                t = (i / NUM_WP) * 2 * np.pi
-                phase_shift = 2 * np.pi * j / num_drones
-                drone_target_pos[i, 0] = R * np.sin(t + phase_shift) + self.INIT_XYZS[j, 0]
-                drone_target_pos[i, 1] = R * np.sin(t + phase_shift) * np.cos(t + phase_shift) + self.INIT_XYZS[j, 1]
-                drone_target_pos[i, 2] = self.INIT_XYZS[j, 2] + 0.2 * np.sin(2 * (t + phase_shift))
-            TARGET_POS.append(drone_target_pos)
-        wp_counters = np.array([int((i * NUM_WP / 6) % NUM_WP) for i in range(num_drones)])
-        self.TARGET_POS = TARGET_POS
-        self.wp_counters = wp_counters
-        self.NUM_WP = NUM_WP
 
     def step_control(self, i, obs, action):
         DEFAULT_CONTROL_FREQ_HZ = self.args.control_freq_hz

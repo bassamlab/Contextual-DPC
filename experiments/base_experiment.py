@@ -15,7 +15,8 @@ from controllers.drone.drone_dpc import DroneDPC
 from controllers.drone.drone_position_controller import DronePositionController
 from controllers.drone.drone_attitude_controller import DroneAttitudeController
 
-from dataclasses import dataclass
+from experiments.paths import *
+from dataclasses import dataclass, field
 import hydra
 from hydra.core.config_store import ConfigStore
 
@@ -29,6 +30,8 @@ class DroneExperimentConfig:
     """
     drone: str = "cf2x"
     num_drones: int = 3
+    path_type: str = "circular"
+    path_params: dict = field(default_factory=lambda: {"radius": 1.0, "period": 2})
     physics: str = "pyb"
     simulation_freq_hz: int = 240
     control_freq_hz: int = 48
@@ -75,6 +78,7 @@ class BaseDroneExperiment:
         self.position_ctrl: Optional[List[DronePositionController]] = None
         self.attitude_ctrl: Optional[List[DroneAttitudeController]] = None
         self.PYB_CLIENT: Optional[Any] = None
+        self.path_function: PathFunction = None
         self.INIT_XYZS: Optional[np.ndarray] = None
         self.INIT_RPYS: Optional[np.ndarray] = None
         self.TARGET_POS: Optional[Any] = None
@@ -90,6 +94,7 @@ class BaseDroneExperiment:
         Set up the simulation environment and logger.
         """
         self.INIT_XYZS, self.INIT_RPYS = self.make_initial_positions()
+        #setting up control control environment
         self.env = CtrlAviary(
             drone_model=self.cfg.drone,
             num_drones=self.cfg.num_drones,
@@ -105,12 +110,22 @@ class BaseDroneExperiment:
             user_debug_gui=self.cfg.user_debug_gui
         )
         self.PYB_CLIENT = self.env.getPyBulletClient()
+
+        #setting up logger
         self.logger = Logger(
             logging_freq_hz=self.cfg.control_freq_hz,
             num_drones=self.cfg.num_drones,
             output_folder=self.cfg.output_folder,
             colab=self.cfg.colab
         )
+
+        #setting up path
+        if self.cfg.path_type == "circular":
+            self.path_function = DroneCircularPath(**self.cfg.path_params)
+        elif self.cfg.path_type == "stationary":
+            self.path_function = DroneStationaryPath(**self.cfg.path_params)
+        else:
+            raise ValueError(f"Unknown path_type: {self.cfg.path_type}")
 
     def save_config(self) -> None:
         """
@@ -146,15 +161,21 @@ class BaseDroneExperiment:
         rpys = np.array([[0, 0, i * (np.pi/2)/num_drones] for i in range(num_drones)])
         return xyzs, rpys
 
-    def setup_waypoints(self) -> None:
-        """
-        Placeholder for waypoint setup. Should be overridden in subclass if needed.
-        """
-        self.TARGET_POS = None
-        self.wp_counters = None
-        self.NUM_WP = None
+    def setup_waypoints(self):
+        num_drones = self.cfg.num_drones
+        control_freq_hz = self.cfg.control_freq_hz
+        PERIOD = getattr(self.cfg, "trajectory_period", 1)
+        NUM_WP = int(control_freq_hz * PERIOD)
+        TARGET_POS = []
+        for j in range(num_drones):
+            drone_target_pos = self.path_function.get_waypoints(NUM_WP, j, num_drones, self.INIT_XYZS[j])
+            TARGET_POS.append(drone_target_pos)
+        wp_counters = np.array([int((i * NUM_WP / 6) % NUM_WP) for i in range(num_drones)])
+        self.TARGET_POS = TARGET_POS
+        self.wp_counters = wp_counters
+        self.NUM_WP = NUM_WP
 
-    def setup_data_and_planner(self) -> None:
+    def setup_data_and_planner(self):
         """
         Loads the latest data and sets up the planner.
         """
@@ -163,8 +184,10 @@ class BaseDroneExperiment:
         self.data = read_data(f'data/drone/inputs_outputs{max(numbers_filenames)}.csv')
         planner_config = drone_dpc_config()
         self.planner = DroneDPC(self.TARGET_POS[0], self.data, planner_config)
-        self.initial_inputs = [deque(maxlen=planner_config.INITIALIZATION_HORIZON) for _ in range(planner_config.NUM_INPUTS)]
-        self.initial_outputs = [deque(maxlen=planner_config.INITIALIZATION_HORIZON) for _ in range(planner_config.NUM_OUTPUTS)]
+        self.initial_inputs = [deque(maxlen=planner_config.INITIALIZATION_HORIZON) for _ in
+                               range(planner_config.NUM_INPUTS)]
+        self.initial_outputs = [deque(maxlen=planner_config.INITIALIZATION_HORIZON) for _ in
+                                range(planner_config.NUM_OUTPUTS)]
 
     def step_control(self, i: int, obs: Any, action: np.ndarray) -> None:
         """

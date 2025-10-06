@@ -6,7 +6,7 @@ from collections import deque
 import numpy as np
 from gym_pybullet_drones.utils.enums import DroneModel, Physics
 from gym_pybullet_drones.envs.CtrlAviary import CtrlAviary
-#from gym_pybullet_drones.control.DSLPIDControl import DSLPIDControl
+from gym_pybullet_drones.control.DSLPIDControl import DSLPIDControl
 from gym_pybullet_drones.utils.Logger import Logger
 from gym_pybullet_drones.utils.utils import sync, str2bool
 from matplotlib import pyplot as plt
@@ -14,7 +14,6 @@ from matplotlib import pyplot as plt
 from controllers.data_processing import read_data
 from controllers.drone.configs import drone_dpc_config
 from controllers.drone.drone_dpc import DroneDPC
-from controllers.drone.DSLPIDControl import DSLPIDControl
 from controllers.drone.drone_position_controller import DronePositionController
 from controllers.drone.drone_attitude_controller import DroneAttitudeController
 
