@@ -4,12 +4,12 @@ from pybullet import addUserDebugText, addUserDebugLine
 
 
 #Based on the original file closed_loop_control.py
-class CircularTrajectoryExperiment(BaseDroneExperiment):
+class ClosedLoopControl(BaseDroneExperiment):
 
     def step_control(self, i, obs, action):
-        DEFAULT_CONTROL_FREQ_HZ = self.args.control_freq_hz
-        DEFAULT_PLANNER_FREQ_HZ = 25  # You can use self.args.PLANNER_FREQ_HZ if you add it to args
-        num_drones = self.args.num_drones
+        DEFAULT_CONTROL_FREQ_HZ = self.cfg.control_freq_hz
+        DEFAULT_PLANNER_FREQ_HZ = 25  # You can use self.cfg.PLANNER_FREQ_HZ if you add it to cfg
+        num_drones = self.cfg.num_drones
         for j in range(num_drones):
             if i % (DEFAULT_CONTROL_FREQ_HZ / DEFAULT_PLANNER_FREQ_HZ) == 0:
                 target_rpy = np.zeros((num_drones, 3))

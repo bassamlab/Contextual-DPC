@@ -31,6 +31,7 @@ venv/
 *.npz
 data/
 results/
+outputs/
 !data/.gitkeep  # keep data folder structure, optional
 
 # OS

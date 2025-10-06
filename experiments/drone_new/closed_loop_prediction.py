@@ -3,29 +3,36 @@ from controllers.drone.configs import drone_dpc_config
 import numpy as np
 from matplotlib import pyplot as plt
 
-
-class TrajectoryPredictionExperiment(BaseDroneExperiment):
+class ClosedLoopPrediction(BaseDroneExperiment):
 
     def setup_data_and_planner(self):
-        """ configures the extra attributes (counter, pred_x, pred_y, pred_z, predicted_outputs, measured_outputs)."""
+        """Configures extra attributes needed for prediction and comparison plots."""
         super().setup_data_and_planner()
         planner_config = drone_dpc_config()
-        self.counter = planner_config.PREDICTION_HORIZON
+        self.counter = 0  # Start at zero, increment as needed
         self.pred_x, self.pred_y, self.pred_z = None, None, None
         self.predicted_outputs = [[], [], []]
         self.measured_outputs = [[], [], []]
+        # Initialize roll, pitch, yaw, thrust as None to avoid UnboundLocalError
+        self.roll = None
+        self.pitch = None
+        self.yaw = None
+        self.thrust = None
 
     def step_control(self, i, obs, action):
         DEFAULT_CONTROL_FREQ_HZ = self.cfg.control_freq_hz
         DEFAULT_PLANNER_FREQ_HZ = getattr(self.cfg, "planner_freq_hz", 25)
         num_drones = self.cfg.num_drones
+        planner_config = self.planner.config
+
         for j in range(num_drones):
+            # Always initialize these for this step
+            target_rpy = np.zeros(3)
+            target_thrust = 0.0
+
             if i % (DEFAULT_CONTROL_FREQ_HZ / DEFAULT_PLANNER_FREQ_HZ) == 0:
-                target_rpy = np.zeros((num_drones, 3))
-                target_thrust = np.zeros((num_drones,))
-                config = self.planner.config
-                if len(self.initial_inputs[0]) < config.INITIALIZATION_HORIZON:
-                    target_rpy[j], target_thrust[j] = self.position_ctrl[j].computeRPYandThrust(
+                if len(self.initial_inputs[0]) < planner_config.INITIALIZATION_HORIZON:
+                    target_rpy, target_thrust = self.position_ctrl[j].computeRPYandThrust(
                         control_timestep=self.env.CTRL_TIMESTEP,
                         cur_pos=obs[j][0:3],
                         cur_quat=obs[j][3:7],
@@ -33,44 +40,49 @@ class TrajectoryPredictionExperiment(BaseDroneExperiment):
                         target_pos=self.TARGET_POS[j][self.wp_counters[j], :],
                         target_rpy=self.INIT_RPYS[j, :]
                     )
-                elif self.counter < config.PREDICTION_HORIZON - 1:
+                elif self.counter < planner_config.PREDICTION_HORIZON - 1 and self.roll is not None:
                     self.counter += 1
-                    target_rpy[j] = [self.roll[self.counter], self.pitch[self.counter], self.yaw[self.counter]]
-                    target_thrust[j] = self.thrust[self.counter]
+                    target_rpy = np.array([
+                        self.roll[self.counter], self.pitch[self.counter], self.yaw[self.counter]
+                    ])
+                    target_thrust = self.thrust[self.counter]
                 else:
-                    self.roll, self.pitch, self.yaw, self.thrust, self.pred_x, self.pred_y, self.pred_z = self.planner.plan(self.initial_inputs, self.initial_outputs)
-                    target_rpy[j] = [self.roll[0], self.pitch[0], self.yaw[0]]
-                    target_thrust[j] = self.thrust[0]
+                    # planner.plan() must return arrays for roll, pitch, yaw, thrust, pred_x, pred_y, pred_z
+                    self.roll, self.pitch, self.yaw, self.thrust, self.pred_x, self.pred_y, self.pred_z = self.planner.plan(
+                        self.initial_inputs, self.initial_outputs
+                    )
+                    target_rpy = np.array([self.roll[0], self.pitch[0], self.yaw[0]])
+                    target_thrust = self.thrust[0]
                     self.counter = 0
+
+                # Store predictions for plotting
                 if self.pred_x is not None:
                     self.predicted_outputs[0].append(self.pred_x[self.counter])
                     self.predicted_outputs[1].append(self.pred_y[self.counter])
                     self.predicted_outputs[2].append(self.pred_z[self.counter])
+
+            # Now, always safe to call computeRPM
             action[j, :] = self.attitude_ctrl[j].computeRPM(
                 control_timestep=self.env.CTRL_TIMESTEP,
                 cur_quat=obs[j][3:7],
-                thrust=target_thrust[j],
-                target_rpy=target_rpy[j],
+                thrust=target_thrust,
+                target_rpy=target_rpy,
             )
             self.wp_counters[j] = self.wp_counters[j] + 1 if self.wp_counters[j] < (self.NUM_WP - 1) else 0
 
+            # Store initial inputs/outputs for planner
             if i % (DEFAULT_CONTROL_FREQ_HZ / DEFAULT_PLANNER_FREQ_HZ) == 0:
-                self.initial_inputs[0].append(target_rpy[j][0])
-                self.initial_inputs[1].append(target_rpy[j][1])
-                self.initial_inputs[2].append(target_rpy[j][2])
-                self.initial_inputs[3].append(target_thrust[j])
+                self.initial_inputs[0].append(target_rpy[0])
+                self.initial_inputs[1].append(target_rpy[1])
+                self.initial_inputs[2].append(target_rpy[2])
+                self.initial_inputs[3].append(target_thrust)
                 self.initial_outputs[0].append(obs[j][0])
                 self.initial_outputs[1].append(obs[j][1])
                 self.initial_outputs[2].append(obs[j][2])
                 if self.pred_x is not None:
-                    self.measured_outputs[0].append(obs[0][0])
-                    self.measured_outputs[1].append(obs[0][1])
-                    self.measured_outputs[2].append(obs[0][2])
-
-    def end_experiment(self):
-        super().end_experiment()
-        if getattr(self.cfg, "trajectory_comparison_plot", True):
-            self.plot_trajectory_comparison(self.predicted_outputs, self.measured_outputs)
+                    self.measured_outputs[0].append(obs[j][0])
+                    self.measured_outputs[1].append(obs[j][1])
+                    self.measured_outputs[2].append(obs[j][2])
 
     #TODO creat a general plotting class and implement data augmentation
     @staticmethod
