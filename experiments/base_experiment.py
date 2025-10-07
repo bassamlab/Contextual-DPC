@@ -22,6 +22,9 @@ from experiments.paths import *
 import hydra
 from omegaconf import OmegaConf, DictConfig
 
+from experiments.paths import DroneRandomSphericalPath
+
+
 @hydra.main(config_path="config", config_name="config", version_base=None)
 def main(cfg: DictConfig) -> None:
     """
@@ -144,6 +147,8 @@ class BaseDroneExperiment:
             self.path_function = DroneCircularPath(**params)
         elif path_type == "stationary":
             self.path_function = DroneStationaryPath(**params)
+        elif path_type == "random_spherical":
+            self.path_function = DroneRandomSphericalPath(**params)
         else:
             raise ValueError(f"Unknown path_type: {path_type}")
 
@@ -239,11 +244,12 @@ class BaseDroneExperiment:
         for j in range(self.cfg.experiments.num_drones):
             target_rpy = np.zeros(3)
             target_thrust = 0.0
-            #determine if it s a control step
             self.pre_step_control(i, j, obs, action)
-            if i % self.control_step_interval== 0:
+            # determine if it s a control step
+            if i % self.control_step_interval == 0:
                 target_rpy, target_thrust = self.main_step_control(i, j, obs, action)
 
+            self.disturbance_step(j, obs, action)
             self.post_step_control(i, j, obs, action, target_thrust, target_rpy)
 
     def pre_step_control(self, i: int, j: int, obs: Any, action: np.ndarray) -> None:
@@ -261,6 +267,13 @@ class BaseDroneExperiment:
         target_rpy = np.zeros(3)
         target_thrust = 0.0
         return target_rpy, target_thrust
+
+    def disturbance_step(self, j: int, obs, action):
+        """"
+        Optional step to introduce disturbances (e.g., wind).
+        """
+
+        pass
 
 
     def post_step_control(self, i: int,  j: int, obs, action, target_thrust,target_rpy) -> None:

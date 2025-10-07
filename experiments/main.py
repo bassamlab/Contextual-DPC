@@ -10,7 +10,7 @@ def main(cfg: DictConfig) -> None:
     """
     Loads configuration (merging dataclass, YAML, CLI), starts experiment.
     """
-    experiment = ClosedLoopControl(cfg)
+    experiment = CollectPEData(cfg)
     experiment.run()
 
 if __name__ == "__main__":

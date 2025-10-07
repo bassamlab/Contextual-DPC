@@ -1,0 +1,29 @@
+path_type: "random_spherical"
+path_params:
+  center: [0.0, -0.3, 0.6]
+  radius: 0.10
+  surf_speed: 1.5
+  tau: 1.0
+  sigma: 0.2
+  z_min: 0.1
+  z_max: null
+  seed: 1234
+
+#simulation parameters
+NOISE: false
+WIND: true
+position_noise: 0.0005
+orientation_noise: 0.002
+velocity_noise: 0.005
+wind_std: 0.01
+DataDir: "data/drone"
+columns:
+  - "timestamp"
+  - "drone_index"
+  - "target_roll"
+  - "target_pitch"
+  - "target_yaw"
+  - "target_thrust"
+  - "pos_x"
+  - "pos_y"
+  - "pos_z"

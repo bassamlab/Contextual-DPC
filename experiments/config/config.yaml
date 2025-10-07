@@ -2,6 +2,7 @@
 
 # 1. Defaults list (order matters; first included configs can be overridden by later ones)
 defaults:
+  - collect_data/default
   - experiments/base_drone_experiment  # points to your experiment config which overrides the above configuration
   - _self_  # ensures config.yaml is loaded last (can override previous configs)
 
