@@ -194,11 +194,11 @@ class BaseDroneExperiment:
         if self.verbose: print("[DEBUG] Setting up waypoints...")
         num_drones = self.cfg.experiments.num_drones
         control_freq_hz = self.cfg.experiments.control_freq_hz
-        PERIOD = getattr(self.cfg, "trajectory_period", 1)
+        PERIOD = getattr(self.cfg, "trajectory_period", 10)
         NUM_WP = int(control_freq_hz * PERIOD)
         TARGET_POS = []
         for j in range(num_drones):
-            drone_target_pos = self.path_function.get_waypoints(NUM_WP, j, num_drones, self.INIT_XYZS[j])
+            drone_target_pos = self.path_function.get_waypoints(NUM_WP, j, num_drones, self.INIT_XYZS[j], self.cfg)
             TARGET_POS.append(drone_target_pos)
         wp_counters = np.array([int((i * NUM_WP / 6) % NUM_WP) for i in range(num_drones)])
         self.TARGET_POS = TARGET_POS

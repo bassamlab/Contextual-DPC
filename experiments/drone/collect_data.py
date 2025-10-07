@@ -133,7 +133,7 @@ def run(
         TARGET_POS.append(drone_target_pos)
 
     #ref_pos = random_sine_superposition_path(duration_sec, control_freq_hz, seed=1234)
-    ref_pos = random_spherical_path(300, control_freq_hz, seed=1234)
+    ref_pos = random_spherical_path(10, control_freq_hz, seed=1234)
     #ref_pos = ou_velocity_path(300, 1/control_freq_hz, center=(0,0,0.6), bounds=((-0.8,0.8),(-0.8,0.8),(0.3,1.0)), seed=1234)
     wp_counters = np.array([int((i*NUM_WP/6)%NUM_WP) for i in range(num_drones)])
     wp_counters = np.array([int((i*NUM_WP/6)%NUM_WP) for i in range(num_drones)])

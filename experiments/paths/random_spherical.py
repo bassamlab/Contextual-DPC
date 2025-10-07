@@ -12,11 +12,10 @@ class DroneRandomSphericalPath(PathFunction):
         self.z_max = z_max
         self.seed = seed
 
-    def get_waypoints(self, num_wp, drone_idx, num_drones, init_xyz):
+    def get_waypoints(self, num_wp, drone_idx, num_drones, init_xyz, cfg):
         # Use init_xyz as center if you want to customize per drone
-        duration_sec = num_wp / 1.0  # assumes control_freq_hz = 1.0 for duration, adjust as needed!
-        ctrl_freq = num_wp / duration_sec if duration_sec > 0 else 1.0
-
+        duration_sec = cfg.experiments.duration_sec  # assumes control_freq_hz = 1.0 for duration, adjust as needed!
+        ctrl_freq = cfg.experiments.control_freq_hz
         return self.random_spherical_path(duration_sec, ctrl_freq, center=self.center, radius=self.radius, 
                                           surf_speed=self.surf_speed, tau=self.tau, sigma=self.sigma,
                                           z_min=self.z_min, z_max=self.z_max, seed=self.seed)

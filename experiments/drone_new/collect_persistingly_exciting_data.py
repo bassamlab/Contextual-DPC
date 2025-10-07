@@ -67,11 +67,11 @@ class CollectPEData(BaseDroneExperiment):
                     physicsClientId=self.PYB_CLIENT
                 )
 
-    def post_step_control(self, i: int, j: int, obs: Any, action: np.ndarray, target_thrust, target_rpy) -> None:
-        super().post_step_control(i, j, obs, action, target_thrust, target_rpy)
+    def post_step_control(self, i: int, j: int, obs: Any, action: np.ndarray) -> None:
+        super().post_step_control(i, j, obs, action)
         timestamp = i * self.env.CTRL_TIMESTEP
         drone_index = j
-        input_row = list(map(float, target_rpy)) + [float(target_thrust)]
+        input_row = list(map(float, self.target_rpy)) + [float(self.target_thrust)]
         output_row = list(map(float, obs[j][0:3]))
         row = [timestamp, drone_index] + input_row + output_row
         self.data_rows.append(row)
