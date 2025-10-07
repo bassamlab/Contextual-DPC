@@ -218,8 +218,7 @@ class BaseDroneExperiment:
             if self.verbose:
                 print(f"[DEBUG] Latest data file: {latest_data_file}")
             self.data = read_data(latest_data_file)
-            self.data = self.data[:, 1:] #removing time column
-            print(self.data)
+            self.data = self.data[:, 2:] #removing time and drone index column for compatibility #todo make data processing compatible with multiple drones
             planner_config = drone_dpc_config()
             self.planner = DroneDPC(self.TARGET_POS[0], self.data, planner_config)
             self.initial_inputs = [deque(maxlen=planner_config.INITIALIZATION_HORIZON) for _ in range(planner_config.NUM_INPUTS)]
