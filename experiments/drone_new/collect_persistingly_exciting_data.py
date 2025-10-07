@@ -20,11 +20,15 @@ class CollectPEData(BaseDroneExperiment):
     velocity_noise = 0.005
     wind_std = 0.01
     DataDir = "data/drone"
+    columns = [
+        "timestamp", "drone_index",
+        "target_roll", "target_pitch", "target_yaw", "target_thrust",
+        "pos_x", "pos_y", "pos_z"
+    ]
 
     def __init__(self, cfg):
         super().__init__(cfg)
-        self.inputs = []
-        self.outputs = []
+        self.data_rows = []
 
     def setup_waypoints(self):
         """
@@ -44,7 +48,6 @@ class CollectPEData(BaseDroneExperiment):
     def setup_data_and_planner(self):
         """
         Function is not necessary as this function is used to generate data
-
         """
 
 
@@ -54,14 +57,15 @@ class CollectPEData(BaseDroneExperiment):
         """
         num_drones = self.cfg.experiments.num_drones
         control_freq_hz = self.cfg.experiments.control_freq_hz
-        planner_freq_hz = getattr(self.cfg, "planner_freq_hz", 25)
+        planner_freq_hz = getattr(self.cfg, "planner_freq_hz", 25)  #todo explore this way of retrieving data
+        ctrl_timestep = self.env.CTRL_TIMESTEP
         for j in range(num_drones):
             if i % (control_freq_hz // planner_freq_hz) == 0:
                 target_rpy = np.zeros((num_drones, 3))
                 target_thrust = np.zeros((num_drones,))
                 # Use position controller for initialization, or direct reference position
                 target_rpy[j], target_thrust[j] = self.position_ctrl[j].computeRPYandThrust(
-                    control_timestep=self.env.CTRL_TIMESTEP,
+                    control_timestep=ctrl_timestep,
                     cur_pos=obs[j][0:3],
                     cur_quat=obs[j][3:7],
                     cur_vel=obs[j][10:13],
@@ -69,7 +73,7 @@ class CollectPEData(BaseDroneExperiment):
                     target_rpy=self.INIT_RPYS[j, :]
                 )
                 action[j, :] = self.attitude_ctrl[j].computeRPM(
-                    control_timestep=self.env.CTRL_TIMESTEP,
+                    control_timestep=ctrl_timestep,
                     cur_quat=obs[j][3:7],
                     thrust=target_thrust[j],
                     target_rpy=target_rpy[j],
@@ -97,18 +101,20 @@ class CollectPEData(BaseDroneExperiment):
                     flags=LINK_FRAME,
                     physicsClientId=self.PYB_CLIENT
                 )
-        # Update waypoint counters
+        # Update waypoint counters and save output data
         for j in range(num_drones):
             self.wp_counters[j] = self.wp_counters[j] + 1 if self.wp_counters[j] < (self.NUM_WP-1) else 0
-
-            #saving output data
             if i % (control_freq_hz // planner_freq_hz) == 0:
-                self.inputs.append(list(target_rpy[j]) + [target_thrust[j]])
-                self.outputs.append(obs[j][0:3])
+                timestamp = i * ctrl_timestep
+                drone_index = j
+                input_row = list(map(float, target_rpy[j])) + [float(target_thrust[j])]
+                output_row = list(map(float, obs[j][0:3]))
+                row = [timestamp, drone_index] + input_row + output_row
+                self.data_rows.append(row)
+                print(f"[DEBUG] Step {i}, Drone {j}: row={row}")
 
     def end_experiment(self) -> None:
         super().end_experiment()
-        #saving data files for other experiments
         folder = Path(self.DataDir)
         folder.mkdir(parents=True, exist_ok=True)
         base_filename = "inputs_outputs"
@@ -123,11 +129,19 @@ class CollectPEData(BaseDroneExperiment):
         else:
             counter = 1
         filename = folder / f"{base_filename}{counter}{extension}"
-        # Concatenate and save
-        array = np.concatenate([np.array(self.inputs), np.array(self.outputs)], axis=1)
-        np.savetxt(filename, array, delimiter=",")
+
+        array = np.array(self.data_rows)
         if self.verbose:
-            print(f"[DEBUG] Saved inputs/outputs to {filename}")
+            print(f"[DEBUG] Final array shape: {array.shape}, dtype: {array.dtype}")
+            print(f"[DEBUG] First array row: {array[0] if len(array) > 0 else 'EMPTY'}")
+
+        with open(filename, "w") as f:
+            # Write the header
+            f.write(",".join(self.columns) + "\n")
+            # Write the data
+            np.savetxt(f, array, delimiter=",")
+        if self.verbose:
+            print(f"[DEBUG] Saved inputs/outputs with headers to {filename}")
 
     @staticmethod
     def random_spherical_path(duration_sec, ctrl_freq, center=(0.0, -0.3, 0.6), radius=0.10, surf_speed=1.5, tau=1.0, sigma=0.2, z_min=0.1, z_max=None, seed=None):

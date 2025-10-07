@@ -652,36 +652,37 @@ def make_control_affine_input_output_matrices(
     return incremental_input_hankel_matrix, extended_output_hankel_matrix
 
 
-def read_data(filename):
+def read_data(filename, drone_indexes=[0]):
     """
-    Reads data from a CSV file and returns it as a NumPy array. The function assumes the file uses
-    a space (' ') as the delimiter and ignores the first row, which is
-    intended to hold a parameter.
+    Reads drone data from a CSV file with header.
+    Returns a single array for default drone (index 0), or a list of arrays for multiple indexes.
 
     Args:
-        filename (str): The path to the CSV file to be read.
+        filename (str): Path to the CSV file.
+        drone_indexes (list of int, optional): List of drone indexes to select. Default is [0].
 
     Returns:
-        np.ndarray: A NumPy array containing the data from the file, with each row
-        representing a line
-        in the file.
+        np.ndarray or list of np.ndarray: If one drone index, returns one array (rows for that drone).
+                                         If multiple drone indexes, returns a list of arrays, one for each index.
     """
-    # Initialize variables to store parameter value and data matrix
-    data_matrix = []
-
-    # Open the CSV file
+    data_rows = []
     with open(filename, "r") as csvfile:
-        csvreader = csv.reader(csvfile, delimiter=" ")
-
-        # Read the first row to get the parameter value
-
-        # Iterate over the remaining rows and append them to the data matrix
+        csvreader = csv.reader(csvfile, delimiter=",")
+        header = next(csvreader)  # skip header row
         for row in csvreader:
-            data_matrix.append(row)
+            # ignore empty lines
+            if row and any(cell.strip() for cell in row):
+                data_rows.append(row)
+    data_matrix = np.array(data_rows, dtype=float)
 
-        data_matrix = np.array(data_matrix, dtype=float)
-
-    return data_matrix
+    results = []
+    for idx in drone_indexes:
+        drone_data = data_matrix[data_matrix[:, 1] == idx]
+        results.append(drone_data)
+    if len(results) == 1:
+        return results[0]
+    else:
+        return results
 
 
 def get_nparray_from_matrix(x):

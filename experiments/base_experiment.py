@@ -65,6 +65,7 @@ class BaseDroneExperiment:
         self.initial_inputs: Optional[List[deque]] = None
         self.initial_outputs: Optional[List[deque]] = None
 
+        self.verbose = cfg.experiments.verbose
         if self.verbose:
             print("[DEBUG] BaseDroneExperiment initialized with config:")
             print(self.cfg)
@@ -74,14 +75,18 @@ class BaseDroneExperiment:
         Main experiment loop. Sets up environment, controllers, planner, runs simulation, and handles logging.
         """
         if self.verbose: print("[DEBUG] Starting experiment run...")
+        #experiment setup
         self.setup_environment()
         self.save_config()
         self.setup_controllers()
         self.setup_waypoints()
         self.setup_data_and_planner()
+
+        #initial step
         action = np.zeros((self.cfg.experiments.num_drones, 4))
         start_time = time.time()
         obs, reward, terminated, truncated, info = self.env.step(action)
+
         if self.verbose: print("[DEBUG] Entering main loop...")
         for i in range(int(self.cfg.experiments.duration_sec * self.env.CTRL_FREQ)):
             self.step_control(i, obs, action)
@@ -92,6 +97,7 @@ class BaseDroneExperiment:
         self.end_experiment()
         if self.verbose: print("[DEBUG] Experiment finished.")
 
+    # ------------------ Setup Methods ------------------
 
     def setup_environment(self) -> None:
         """
@@ -125,7 +131,6 @@ class BaseDroneExperiment:
         )
         self.setup_path_function()
 
-    # ------------------ Setup Methods ------------------
 
     def setup_path_function(self):
         """
@@ -159,6 +164,7 @@ class BaseDroneExperiment:
         self.attitude_ctrl = [DroneAttitudeController(drone_model=drone) for _ in range(num_drones)]
         if self.verbose: print("[DEBUG] Controllers initialized.")
 
+#todo add feature to use a seed for experiment consistency
     def make_initial_positions(self) -> Tuple[np.ndarray, np.ndarray]:
         """
         Generate initial positions and orientations for drones in a circle by default.
@@ -212,6 +218,8 @@ class BaseDroneExperiment:
             if self.verbose:
                 print(f"[DEBUG] Latest data file: {latest_data_file}")
             self.data = read_data(latest_data_file)
+            self.data = self.data[:, 1:] #removing time column
+            print(self.data)
             planner_config = drone_dpc_config()
             self.planner = DroneDPC(self.TARGET_POS[0], self.data, planner_config)
             self.initial_inputs = [deque(maxlen=planner_config.INITIALIZATION_HORIZON) for _ in range(planner_config.NUM_INPUTS)]
