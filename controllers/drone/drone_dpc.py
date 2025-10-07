@@ -229,6 +229,23 @@ class DroneDPC:
 
         return roll, pitch, yaw, thrust, x, y, z
 
+    def deques_to_padded_array(deques, pad_value=0.0):
+        # Find the intended length (horizon) from non-empty deques, or set explicitly
+        horizon = max((len(dq) for dq in deques), default=0)
+        if horizon == 0:
+            # fallback: use your config value, e.g., INITIALIZATION_HORIZON
+            horizon = 3  # Set as needed
+
+        # Pad each deque/list to the same length
+        out = []
+        for dq in deques:
+            lst = list(dq)
+            # Pad at the front (older values first) so newest values at the end
+            if len(lst) < horizon:
+                lst = ([pad_value] * (horizon - len(lst))) + lst
+            out.append(lst)
+        return np.array(out)
+
     def calc_ref_traj(
             self,
             reference_trajectory,           # Nx3 [[x,y,z], ...]
@@ -642,3 +659,5 @@ class DroneDPC:
         ax.legend()
         plt.tight_layout()
         plt.show()
+
+

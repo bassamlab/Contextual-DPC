@@ -8,8 +8,8 @@ class ClosedLoopPrediction(BaseDroneExperiment):
     def setup_data_and_planner(self):
         """Configures extra attributes needed for prediction and comparison plots."""
         super().setup_data_and_planner()
-        planner_config = drone_dpc_config()
-        self.counter = 0  # Start at zero, increment as needed
+        self.planner_config = drone_dpc_config()
+        self.counter = self.planner_config.INITIALIZATION_HORIZON  # Start at zero, increment as needed
         self.pred_x, self.pred_y, self.pred_z = None, None, None
         self.predicted_outputs = [[], [], []]
         self.measured_outputs = [[], [], []]
@@ -41,8 +41,12 @@ class ClosedLoopPrediction(BaseDroneExperiment):
             target_thrust = self.thrust[self.counter]
         else:
             # planner.plan() must return arrays for roll, pitch, yaw, thrust, pred_x, pred_y, pred_z
+            outputs_array = deques_to_padded_array(self.initial_outputs)
+            inputs_array = deques_to_padded_array(self.initial_inputs)
             self.roll, self.pitch, self.yaw, self.thrust, self.pred_x, self.pred_y, self.pred_z = self.planner.plan(
-                self.initial_inputs, self.initial_outputs
+                state = [],
+                initial_inputs = inputs_array,
+                initial_outputs = outputs_array,
             )
             target_rpy = np.array([self.roll[0], self.pitch[0], self.yaw[0]])
             target_thrust = self.thrust[0]
@@ -137,3 +141,22 @@ class ClosedLoopPrediction(BaseDroneExperiment):
         print(f"Mean Y error: {np.mean(np.abs(error_y)):.4f}")
         print(f"Mean Z error: {np.mean(np.abs(error_z)):.4f}")
         plt.show()
+
+
+
+def deques_to_padded_array(deques, pad_value=0.0):
+    # Find the intended length (horizon) from non-empty deques, or set explicitly
+    horizon = max((len(dq) for dq in deques), default=0)
+    if horizon == 0:
+        # fallback: use your config value, e.g., INITIALIZATION_HORIZON
+        horizon = 3  # Set as needed
+
+    # Pad each deque/list to the same length
+    out = []
+    for dq in deques:
+        lst = list(dq)
+        # Pad at the front (older values first) so newest values at the end
+        if len(lst) < horizon:
+            lst = ([pad_value] * (horizon - len(lst))) + lst
+        out.append(lst)
+    return np.array(out)

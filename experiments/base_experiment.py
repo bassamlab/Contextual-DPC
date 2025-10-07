@@ -9,7 +9,6 @@ from gym_pybullet_drones.utils.enums import DroneModel, Physics
 from gym_pybullet_drones.envs.CtrlAviary import CtrlAviary
 from gym_pybullet_drones.utils.Logger import Logger
 from gym_pybullet_drones.utils.utils import sync
-from pybullet import addUserDebugText, addUserDebugLine
 
 from controllers.data_processing import read_data
 from controllers.drone.configs import drone_dpc_config
@@ -58,16 +57,14 @@ class BaseDroneExperiment:
         self.NUM_WP: Optional[Any] = None
         self.data: Optional[Any] = None
         self.planner: Optional[Any] = None
-        self.initial_inputs: Optional[List[deque]] = None
-        self.initial_outputs: Optional[List[deque]] = None
 
         # Standardized data structures for logging and planner inputs
         self.inputs: List = []
         self.outputs: List = []
         self.data: Optional[Any] = None
         self.planner: Optional[Any] = None
-        self.initial_inputs: Optional[List[deque]] = None
-        self.initial_outputs: Optional[List[deque]] = None
+        self.initial_inputs: Optional[List[deque]] = []
+        self.initial_outputs: Optional[List[deque]] = []
 
         self.verbose = cfg.experiments.verbose
         if self.verbose:
@@ -205,7 +202,7 @@ class BaseDroneExperiment:
         self.wp_counters = wp_counters
         self.NUM_WP = NUM_WP
         if self.verbose:
-            print(f"[DEBUG] Waypoints (TARGET_POS): {self.TARGET_POS}")
+            #print(f"[DEBUG] Waypoints (TARGET_POS): {self.TARGET_POS}")
             print(f"[DEBUG] Waypoint counters: {self.wp_counters}")
             print(f"[DEBUG] NUM_WP: {self.NUM_WP}")
 
@@ -233,6 +230,7 @@ class BaseDroneExperiment:
             if self.verbose: print("[DEBUG] No data found, initializing planner with zeros.")
             self.data, self.planner, self.initial_inputs, self.initial_outputs = None, None, None, None
 
+        print(self.initial_outputs)
     # ------------------ Control Step Methods ------------------
 
     def step_control(self, i: int, obs: Any, action: np.ndarray) -> None:
@@ -249,8 +247,18 @@ class BaseDroneExperiment:
             self.disturbance_step(j, obs, action)
             if i % self.control_step_interval == 0: # determine if it s a control step
                 target_rpy, target_thrust = self.main_step_control(i, j, obs, action)
-                self.post_step_control(i, j, obs, action, target_thrust, target_rpy)
 
+            # Now, always safe to call computeRPM
+            action[j, :] = self.attitude_ctrl[j].computeRPM(
+                control_timestep=self.env.CTRL_TIMESTEP,
+                cur_quat=obs[j][3:7],
+                thrust=target_thrust,
+                target_rpy=target_rpy,
+            )
+            #### Go to the next way point and loop #####################
+            self.wp_counters[j] = self.wp_counters[j] + 1 if self.wp_counters[j] < (self.NUM_WP - 1) else 0
+
+        self.post_step_control(i, j, obs, action, target_thrust, target_rpy)
 
     def pre_step_control(self, i: int, j: int, obs: Any, action: np.ndarray) -> None:
         """
@@ -269,32 +277,11 @@ class BaseDroneExperiment:
         return target_rpy, target_thrust
 
 
-
-
     def post_step_control(self, i: int,  j: int, obs, action, target_thrust,target_rpy) -> None:
         """
         Hook for post-control logic (e.g., logging, saving, data collection).
         Subclasses override as needed.
         """
-        # Now, always safe to call computeRPM
-        action[j, :] = self.attitude_ctrl[j].computeRPM(
-            control_timestep=self.env.CTRL_TIMESTEP,
-            cur_quat=obs[j][3:7],
-            thrust=target_thrust,
-            target_rpy=target_rpy,
-        )
-
-        #updating counter
-        self.wp_counters[j] = self.wp_counters[j] + 1 if self.wp_counters[j] < (self.NUM_WP - 1) else 0
-        addUserDebugText(
-            text="X",
-            textPosition=self.TARGET_POS[j][self.wp_counters[j], :],
-            textColorRGB=[1, 0, 0],
-            textSize=1.5,
-            lifeTime=1,
-            physicsClientId=self.PYB_CLIENT
-        )
-
         # Store initial inputs/outputs for planner
         if i % self.control_step_interval == 0:
             self.initial_inputs[0].append(target_rpy[0])

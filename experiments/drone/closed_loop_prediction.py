@@ -76,7 +76,8 @@ def run(drone=DEFAULT_DRONES,
     numbers_filenames = [int(''.join(filter(str.isdigit, f))) for f in os.listdir('data/drone')
                          if f.startswith('inputs_outputs') and f.endswith('.csv')]
     #data = read_data(f'data/drone/inputs_outputs{max(numbers_filenames)}.csv')
-    data = read_data(f'data/drone/inputs_outputs12.csv')
+    data = read_data(f'data/drone/inputs_outputs8.csv')
+    data = data[:,2:]
 
     config = drone_dpc_config()
     planner = DroneDPC(TARGET_POS[0], data, config)
@@ -156,7 +157,7 @@ def run(drone=DEFAULT_DRONES,
                     target_rpy[j] = [roll[counter], pitch[counter], yaw[counter]]
                     target_thrust[j] = thrust[counter]
                 else:
-                    roll, pitch, yaw, thrust, pred_x, pred_y, pred_z = planner.plan(initial_inputs, initial_outputs)
+                    roll, pitch, yaw, thrust, pred_x, pred_y, pred_z = planner.plan([], initial_inputs, initial_outputs)
                     target_rpy[j] = [roll[0], pitch[0], yaw[0]]
                     target_thrust[j] = thrust[0]
                     counter = 0
