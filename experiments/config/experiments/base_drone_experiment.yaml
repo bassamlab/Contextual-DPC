@@ -5,6 +5,7 @@ num_drones: 3
 physics: "pyb"
 simulation_freq_hz: 240
 control_freq_hz: 48
+planner_freq_hz: 25
 gui: false
 record_video: false
 obstacles: false

@@ -19,70 +19,52 @@ class ClosedLoopPrediction(BaseDroneExperiment):
         self.yaw = None
         self.thrust = None
 
-    def step_control(self, i, obs, action):
-        DEFAULT_CONTROL_FREQ_HZ = self.cfg.experiments.control_freq_hz
-        DEFAULT_PLANNER_FREQ_HZ = getattr(self.cfg, "planner_freq_hz", 25)
-        num_drones = self.cfg.experiments.num_drones
-        planner_config = self.planner.config
-
-        for j in range(num_drones):
-            # Always initialize these for this step
-            target_rpy = np.zeros(3)
-            target_thrust = 0.0
-
-            if i % (DEFAULT_CONTROL_FREQ_HZ / DEFAULT_PLANNER_FREQ_HZ) == 0:
-                if len(self.initial_inputs[0]) < planner_config.INITIALIZATION_HORIZON:
-                    target_rpy, target_thrust = self.position_ctrl[j].computeRPYandThrust(
-                        control_timestep=self.env.CTRL_TIMESTEP,
-                        cur_pos=obs[j][0:3],
-                        cur_quat=obs[j][3:7],
-                        cur_vel=obs[j][10:13],
-                        target_pos=self.TARGET_POS[j][self.wp_counters[j], :],
-                        target_rpy=self.INIT_RPYS[j, :]
-                    )
-                elif self.counter < planner_config.PREDICTION_HORIZON - 1 and self.roll is not None:
-                    self.counter += 1
-                    target_rpy = np.array([
-                        self.roll[self.counter], self.pitch[self.counter], self.yaw[self.counter]
-                    ])
-                    target_thrust = self.thrust[self.counter]
-                else:
-                    # planner.plan() must return arrays for roll, pitch, yaw, thrust, pred_x, pred_y, pred_z
-                    self.roll, self.pitch, self.yaw, self.thrust, self.pred_x, self.pred_y, self.pred_z = self.planner.plan(
-                        self.initial_inputs, self.initial_outputs
-                    )
-                    target_rpy = np.array([self.roll[0], self.pitch[0], self.yaw[0]])
-                    target_thrust = self.thrust[0]
-                    self.counter = 0
-
-                # Store predictions for plotting
-                if self.pred_x is not None:
-                    self.predicted_outputs[0].append(self.pred_x[self.counter])
-                    self.predicted_outputs[1].append(self.pred_y[self.counter])
-                    self.predicted_outputs[2].append(self.pred_z[self.counter])
-
-            # Now, always safe to call computeRPM
-            action[j, :] = self.attitude_ctrl[j].computeRPM(
+    def main_step_control(self, i: int, j: int, obs, action: np.ndarray) -> None:
+        """
+        Main control logic.
+        Subclasses override to implement experiment-specific controllers/planners.
+        """
+        if len(self.initial_inputs[0]) < self.planner_config.INITIALIZATION_HORIZON:
+            target_rpy, target_thrust = self.position_ctrl[j].computeRPYandThrust(
                 control_timestep=self.env.CTRL_TIMESTEP,
+                cur_pos=obs[j][0:3],
                 cur_quat=obs[j][3:7],
-                thrust=target_thrust,
-                target_rpy=target_rpy,
+                cur_vel=obs[j][10:13],
+                target_pos=self.TARGET_POS[j][self.wp_counters[j], :],
+                target_rpy=self.INIT_RPYS[j, :]
             )
-            self.wp_counters[j] = self.wp_counters[j] + 1 if self.wp_counters[j] < (self.NUM_WP - 1) else 0
+        elif self.counter < self.planner_config.PREDICTION_HORIZON - 1 and self.roll is not None:
+            self.counter += 1
+            target_rpy = np.array([
+                self.roll[self.counter], self.pitch[self.counter], self.yaw[self.counter]
+            ])
+            target_thrust = self.thrust[self.counter]
+        else:
+            # planner.plan() must return arrays for roll, pitch, yaw, thrust, pred_x, pred_y, pred_z
+            self.roll, self.pitch, self.yaw, self.thrust, self.pred_x, self.pred_y, self.pred_z = self.planner.plan(
+                self.initial_inputs, self.initial_outputs
+            )
+            target_rpy = np.array([self.roll[0], self.pitch[0], self.yaw[0]])
+            target_thrust = self.thrust[0]
+            self.counter = 0
 
-            # Store initial inputs/outputs for planner
-            if i % (DEFAULT_CONTROL_FREQ_HZ / DEFAULT_PLANNER_FREQ_HZ) == 0:
-                self.initial_inputs[0].append(target_rpy[0])
-                self.initial_inputs[1].append(target_rpy[1])
-                self.initial_inputs[2].append(target_rpy[2])
-                self.initial_inputs[3].append(target_thrust)
-                self.initial_outputs[0].append(obs[j][0])
-                self.initial_outputs[1].append(obs[j][1])
-                self.initial_outputs[2].append(obs[j][2])
-                if self.pred_x is not None:
-                    self.measured_outputs[0].append(obs[j][0])
-                    self.measured_outputs[1].append(obs[j][1])
-                    self.measured_outputs[2].append(obs[j][2])
+        # Store predictions for plotting
+        if self.pred_x is not None:
+            self.predicted_outputs[0].append(self.pred_x[self.counter])
+            self.predicted_outputs[1].append(self.pred_y[self.counter])
+            self.predicted_outputs[2].append(self.pred_z[self.counter])
+
+        return target_rpy, target_thrust
+
+
+    def post_step_control(self, i: int,  j: int, obs, action, target_thrust,target_rpy) -> None:
+        super().post_step_control(i, j, obs, action, target_thrust,target_rpy)
+        if i % self.control_step_interval ==0:
+            if self.pred_x is not None:
+                #saving data for post analysis
+                self.measured_outputs[0].append(obs[j][0])
+                self.measured_outputs[1].append(obs[j][1])
+                self.measured_outputs[2].append(obs[j][2])
 
     #TODO creat a general plotting class and implement data augmentation
     @staticmethod

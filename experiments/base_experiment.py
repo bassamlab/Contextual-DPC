@@ -9,6 +9,7 @@ from gym_pybullet_drones.utils.enums import DroneModel, Physics
 from gym_pybullet_drones.envs.CtrlAviary import CtrlAviary
 from gym_pybullet_drones.utils.Logger import Logger
 from gym_pybullet_drones.utils.utils import sync
+from pybullet import addUserDebugText, addUserDebugLine
 
 from controllers.data_processing import read_data
 from controllers.drone.configs import drone_dpc_config
@@ -130,7 +131,7 @@ class BaseDroneExperiment:
             colab=self.cfg.experiments.colab
         )
         self.setup_path_function()
-
+        self.control_step_interval = self.cfg.experiments.control_freq_hz / self.cfg.experiments.planner_freq_hz
 
     def setup_path_function(self):
         """
@@ -235,30 +236,69 @@ class BaseDroneExperiment:
         Calls overridable hooks for pre, main, and post step logic.
         Subclasses should override these hooks, not this method.
         """
-        self.pre_step_control(i, obs, action)
-        self.main_step_control(i, obs, action)
-        self.post_step_control(i, obs, action)
+        for j in range(self.cfg.experiments.num_drones):
+            target_rpy = np.zeros(3)
+            target_thrust = 0.0
+            #determine if it s a control step
+            self.pre_step_control(i, j, obs, action)
+            if i % self.control_step_interval== 0:
+                target_rpy, target_thrust = self.main_step_control(i, j, obs, action)
 
-    def pre_step_control(self, i: int, obs: Any, action: np.ndarray) -> None:
+            self.post_step_control(i, j, obs, action, target_thrust, target_rpy)
+
+    def pre_step_control(self, i: int, j: int, obs: Any, action: np.ndarray) -> None:
         """
         Hook for pre-control logic (e.g., noise, wind).
         Subclasses override as needed.
         """
-        pass
+        self.planner_config = drone_dpc_config()
 
-    def main_step_control(self, i: int, obs: Any, action: np.ndarray) -> None:
+    def main_step_control(self, i: int, j: int, obs: Any, action: np.ndarray) -> None:
         """
         Main control logic.
         Subclasses override to implement experiment-specific controllers/planners.
         """
-        pass
+        target_rpy = np.zeros(3)
+        target_thrust = 0.0
+        return target_rpy, target_thrust
 
-    def post_step_control(self, i: int, obs: Any, action: np.ndarray) -> None:
+
+    def post_step_control(self, i: int,  j: int, obs, action, target_thrust,target_rpy) -> None:
         """
         Hook for post-control logic (e.g., logging, saving, data collection).
         Subclasses override as needed.
         """
-        pass
+        # Now, always safe to call computeRPM
+        action[j, :] = self.attitude_ctrl[j].computeRPM(
+            control_timestep=self.env.CTRL_TIMESTEP,
+            cur_quat=obs[j][3:7],
+            thrust=target_thrust,
+            target_rpy=target_rpy,
+        )
+
+        #updating counter
+        self.wp_counters[j] = self.wp_counters[j] + 1 if self.wp_counters[j] < (self.NUM_WP - 1) else 0
+        addUserDebugText(
+            text="X",
+            textPosition=self.TARGET_POS[j][self.wp_counters[j], :],
+            textColorRGB=[1, 0, 0],
+            textSize=1.5,
+            lifeTime=1,
+            physicsClientId=self.PYB_CLIENT
+        )
+
+        # Store initial inputs/outputs for planner
+        if i % self.control_step_interval == 0:
+            self.initial_inputs[0].append(target_rpy[0])
+            self.initial_inputs[1].append(target_rpy[1])
+            self.initial_inputs[2].append(target_rpy[2])
+            self.initial_inputs[3].append(target_thrust)
+            self.initial_outputs[0].append(obs[j][0])
+            self.initial_outputs[1].append(obs[j][1])
+            self.initial_outputs[2].append(obs[j][2])
+
+
+        return
 
     def log_step(self, i: int, obs: Any) -> None:
         """
