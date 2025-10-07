@@ -45,17 +45,16 @@ class CollectPEData(BaseDroneExperiment):
         )
         return target_rpy, target_thrust
 
-    def disturbance_step(self, j: int, obs, action):
-        if self.cfg.collect_data.NOISE:
-            for j in range(self.cfg.experiments.num_drones):
+    def disturbance_step(self, obs, action):
+        for j in range(self.cfg.experiments.num_drones):
+            if self.cfg.collect_data.NOISE:
                 obs[j][0:3] += np.random.normal(0, self.cfg.collect_data.position_noise, 3)
                 current_euler = getEulerFromQuaternion(obs[j][3:7])
                 noisy_euler = current_euler + np.random.normal(0, self.cfg.collect_data.orientation_noise, 3)
                 obs[j][3:7] = getQuaternionFromEuler(noisy_euler)
                 obs[j][10:13] += np.random.normal(0, self.cfg.collect_data.velocity_noise, 3)
-        # Add wind if enabled
-        if self.cfg.collect_data.WIND:
-            for j in range(self.cfg.experiments.num_drones):
+            # Add wind if enabled
+            if self.cfg.collect_data.WIND:
                 drone_uid = self.env.DRONE_IDS[j]
                 Fx = np.random.normal(0, self.cfg.collect_data.wind_std)
                 Fy = np.random.normal(0, self.cfg.collect_data.wind_std)

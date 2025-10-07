@@ -92,6 +92,7 @@ class BaseDroneExperiment:
         for i in range(int(self.cfg.experiments.duration_sec * self.env.CTRL_FREQ)):
             self.step_control(i, obs, action)
             obs, reward, terminated, truncated, info = self.env.step(action)
+            self.disturbance_step(obs, action)
             self.log_step(i, obs)
             self.render_step()
             self.sync_step(i, start_time)
@@ -177,6 +178,8 @@ class BaseDroneExperiment:
         H_STEP = self.cfg.experiments.initial_height_step
         R = self.cfg.experiments.initial_radius
         num_drones = self.cfg.experiments.num_drones
+        self.target_rpy = np.zeros(3)
+        self.target_thrust = 0.0
         xyzs = np.array([
             [R*np.cos((i/6)*2*np.pi+np.pi/2), R*np.sin((i/6)*2*np.pi+np.pi/2)-R, H+i*H_STEP]
             for i in range(num_drones)
@@ -240,25 +243,23 @@ class BaseDroneExperiment:
         Subclasses should override these hooks, not this method.
         """
         for j in range(self.cfg.experiments.num_drones):
-            target_rpy = np.zeros(3)
-            target_thrust = 0.0
             self.pre_step_control(i, j, obs, action)
-
-            self.disturbance_step(j, obs, action)
             if i % self.control_step_interval == 0: # determine if it s a control step
-                target_rpy, target_thrust = self.main_step_control(i, j, obs, action)
+                self.target_rpy, self.target_thrust = self.main_step_control(i, j, obs, action)
 
             # Now, always safe to call computeRPM
             action[j, :] = self.attitude_ctrl[j].computeRPM(
                 control_timestep=self.env.CTRL_TIMESTEP,
                 cur_quat=obs[j][3:7],
-                thrust=target_thrust,
-                target_rpy=target_rpy,
+                thrust=self.target_thrust,
+                target_rpy=self.target_rpy,
             )
             #### Go to the next way point and loop #####################
             self.wp_counters[j] = self.wp_counters[j] + 1 if self.wp_counters[j] < (self.NUM_WP - 1) else 0
 
-        self.post_step_control(i, j, obs, action, target_thrust, target_rpy)
+            if i % self.control_step_interval == 0:  # determine if it s a control step
+                self.post_step_control(i, j, obs, action)
+
 
     def pre_step_control(self, i: int, j: int, obs: Any, action: np.ndarray) -> None:
         """
@@ -277,23 +278,23 @@ class BaseDroneExperiment:
         return target_rpy, target_thrust
 
 
-    def post_step_control(self, i: int,  j: int, obs, action, target_thrust,target_rpy) -> None:
+    def post_step_control(self, i: int, j:int, obs, action) -> None:
         """
         Hook for post-control logic (e.g., logging, saving, data collection).
         Subclasses override as needed.
         """
-        # Store initial inputs/outputs for planner
         if i % self.control_step_interval == 0:
-            self.initial_inputs[0].append(target_rpy[0])
-            self.initial_inputs[1].append(target_rpy[1])
-            self.initial_inputs[2].append(target_rpy[2])
-            self.initial_inputs[3].append(target_thrust)
+            self.initial_inputs[0].append(self.target_rpy[0])
+            self.initial_inputs[1].append(self.target_rpy[1])
+            self.initial_inputs[2].append(self.target_rpy[2])
+            self.initial_inputs[3].append(self.target_thrust)
             self.initial_outputs[0].append(obs[j][0])
             self.initial_outputs[1].append(obs[j][1])
             self.initial_outputs[2].append(obs[j][2])
+
         return
 
-    def disturbance_step(self, j: int, obs, action):
+    def disturbance_step(self, obs, action):
         """"
         Optional step to introduce disturbances (e.g., wind).
         """
@@ -315,6 +316,7 @@ class BaseDroneExperiment:
                     [self.TARGET_POS[j][self.wp_counters[j], 0:2],
                      self.INIT_XYZS[j, 2], self.INIT_RPYS[j, :], np.zeros(6)])
             )
+
 
     def render_step(self) -> None:
         """

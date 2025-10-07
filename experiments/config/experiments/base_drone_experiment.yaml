@@ -1,7 +1,7 @@
 #Base_drone_experiment
 #These configuration parameters will override the dataclass inside the experiment script
 drone: "cf2x"
-num_drones: 3
+num_drones: 1
 physics: "pyb"
 simulation_freq_hz: 250
 control_freq_hz: 250
@@ -13,7 +13,7 @@ user_debug_gui: false
 output_folder: "results"
 colab: false
 plot: true
-duration_sec: 300
+duration_sec: 10
 initial_height: 0.6
 initial_height_step: 0.05
 initial_radius: 0.3
