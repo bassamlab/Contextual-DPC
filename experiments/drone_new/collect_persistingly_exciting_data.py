@@ -70,14 +70,13 @@ class CollectPEData(BaseDroneExperiment):
 
     def post_step_control(self, i: int, j: int, obs: Any, action: np.ndarray, target_thrust, target_rpy) -> None:
         super().post_step_control(i, j, obs, action, target_thrust, target_rpy)
-        if i % self.control_step_interval == 0:
-            timestamp = i * self.env.CTRL_TIMESTEP
-            drone_index = j
-            input_row = list(map(float, target_rpy)) + [float(target_thrust)]
-            output_row = list(map(float, obs[j][0:3]))
-            row = [timestamp, drone_index] + input_row + output_row
-            self.data_rows.append(row)
-            print(f"[DEBUG] Step {i}, Drone {j}: row={row}")
+        timestamp = i * self.env.CTRL_TIMESTEP
+        drone_index = j
+        input_row = list(map(float, target_rpy)) + [float(target_thrust)]
+        output_row = list(map(float, obs[j][0:3]))
+        row = [timestamp, drone_index] + input_row + output_row
+        self.data_rows.append(row)
+        print(f"[DEBUG] Step {i}, Drone {j}: row={row}")
 
     def end_experiment(self) -> None:
         super().end_experiment()
