@@ -76,7 +76,7 @@ def run(drone=DEFAULT_DRONES,
     numbers_filenames = [int(''.join(filter(str.isdigit, f))) for f in os.listdir('data/drone')
                          if f.startswith('inputs_outputs') and f.endswith('.csv')]
     #data = read_data(f'data/drone/inputs_outputs{max(numbers_filenames)}.csv')
-    data = read_data(f'data/drone/inputs_outputs8.csv')
+    data = read_data(f'data/drone/inputs_outputs19.csv')
     data = data[:,2:]
 
     config = drone_dpc_config()

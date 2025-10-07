@@ -6,7 +6,7 @@ class DroneCircularPath(PathFunction):
         self.radius = radius
         self.period = period
 
-    def get_waypoints(self, num_wp, drone_idx, num_drones, init_xyz):
+    def get_waypoints(self, num_wp, drone_idx, num_drones, init_xyz, cfg):
         waypoints = np.zeros((num_wp, 3))
         for i in range(num_wp):
             t = (i / num_wp) * 2 * np.pi

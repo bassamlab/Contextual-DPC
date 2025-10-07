@@ -29,7 +29,7 @@ DEFAULT_OBSTACLES = False
 DEFAULT_SIMULATION_FREQ_HZ = 250
 DEFAULT_CONTROL_FREQ_HZ = 250
 DEFAULT_PLANNER_FREQ_HZ = 25
-DEFAULT_DURATION_SEC = 60
+DEFAULT_DURATION_SEC = 10
 DEFAULT_OUTPUT_FOLDER = 'results/drone'
 DEFAULT_COLAB = False
 
@@ -78,7 +78,7 @@ def run(drone=DEFAULT_DRONES,
     numbers_filenames = [int(''.join(filter(str.isdigit, f))) for f in os.listdir('data/drone')
                          if f.startswith('inputs_outputs') and f.endswith('.csv')]
     data = read_data(f'data/drone/inputs_outputs{max(numbers_filenames)}.csv')
-
+    data = data[:, 2:]  # removing time and drone index column for compatibility
     config = drone_dpc_config()
     planner = DroneDPC(TARGET_POS[0], data, config)
 
