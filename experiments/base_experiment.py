@@ -168,7 +168,6 @@ class BaseDroneExperiment:
         self.attitude_ctrl = [DroneAttitudeController(drone_model=drone) for _ in range(num_drones)]
         if self.verbose: print("[DEBUG] Controllers initialized.")
 
-#todo add feature to use a seed for experiment consistency
     def make_initial_positions(self) -> Tuple[np.ndarray, np.ndarray]:
         """
         Generate initial positions and orientations for drones in a circle by default.
@@ -254,7 +253,7 @@ class BaseDroneExperiment:
                 thrust=self.target_thrust,
                 target_rpy=self.target_rpy,
             )
-            #### Go to the next way point and loop #####################
+            #Go to next reference waypoint and loop
             self.wp_counters[j] = self.wp_counters[j] + 1 if self.wp_counters[j] < (self.NUM_WP - 1) else 0
 
             if i % self.control_step_interval == 0:  # determine if it s a control step

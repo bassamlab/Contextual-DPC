@@ -61,8 +61,8 @@ class ClosedLoopPrediction(BaseDroneExperiment):
         return target_rpy, target_thrust
 
 
-    def post_step_control(self, i: int,  j: int, obs, action, target_thrust,target_rpy) -> None:
-        super().post_step_control(i, j, obs, action, target_thrust,target_rpy)
+    def post_step_control(self, i: int,  j: int, obs, action) -> None:
+        super().post_step_control(i, j, obs, action)
         if i % self.control_step_interval ==0:
             if self.pred_x is not None:
                 #saving data for post analysis
