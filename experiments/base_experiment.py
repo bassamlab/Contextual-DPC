@@ -141,7 +141,7 @@ class BaseDroneExperiment:
         Extend to support more path types.
         """
         path_type = getattr(self.cfg.experiments, "path_type", "circular")
-        params = getattr(self.cfg.experiments, "path_params", {})
+        params = getattr(self.cfg.experiments, "pxath_params", {})
         if path_type == "circular":
             self.path_function = DroneCircularPath(**params)
         elif path_type == "stationary":
@@ -226,7 +226,7 @@ class BaseDroneExperiment:
             self.data = read_data(latest_data_file)
             self.data = self.data[:, 2:] #removing time and drone index column for compatibility #todo make data processing compatible with multiple drones
             planner_config = drone_dpc_config()
-            self.planner = DroneDPC(self.TARGET_POS[0], self.data, planner_config)
+            self.planner = DroneDPC(self.data, planner_config)
             self.initial_inputs = [deque(maxlen=planner_config.INITIALIZATION_HORIZON) for _ in range(planner_config.NUM_INPUTS)]
             self.initial_outputs = [deque(maxlen=planner_config.INITIALIZATION_HORIZON) for _ in range(planner_config.NUM_OUTPUTS)]
         else:

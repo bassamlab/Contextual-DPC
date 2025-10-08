@@ -48,10 +48,16 @@ class ClosedLoopPrediction(BaseDroneExperiment):
             self.controller_mode_log.append("DeePC_PlanCall")
             inputs_array = deques_to_padded_array(self.initial_inputs)
             outputs_array = deques_to_padded_array(self.initial_outputs)
+            reference_traj = get_reference_horizon_segment(
+                global_path=self.TARGET_POS[j],
+                start_idx=self.wp_counters[j],
+                horizon=self.planner_config.PREDICTION_HORIZON,
+                num_outputs=(self.planner_config.NUM_OUTPUTS)
+            )
             self.roll, self.pitch, self.yaw, self.thrust, self.pred_x, self.pred_y, self.pred_z = self.planner.plan(
-                state = [],
                 initial_inputs = inputs_array,
                 initial_outputs = outputs_array,
+                reference_trajectory = reference_traj,
             )
             target_rpy = np.array([self.roll[0], self.pitch[0], self.yaw[0]])
             target_thrust = self.thrust[0]
@@ -164,6 +170,36 @@ class ClosedLoopPrediction(BaseDroneExperiment):
         print(f"Mean Z error: {np.mean(np.abs(error_z)):.4f}")
         plt.show()
 
+
+
+def get_reference_horizon_segment(global_path: np.ndarray, start_idx: int, horizon: int,
+                                  num_outputs: int) -> np.ndarray:
+    """
+    Returns a reference trajectory segment of shape (num_outputs, horizon) for DeePC.
+
+    Args:
+        global_path (np.ndarray): Array of waypoints, shape (N, 3) or (N, num_outputs).
+        start_idx (int): Current index in the global path.
+        horizon (int): Number of steps in the prediction horizon.
+        num_outputs (int): Number of outputs expected by the controller (e.g., 3 for x, y, z).
+
+    Returns:
+        np.ndarray: Reference trajectory, shape (num_outputs, horizon).
+    """
+    # Slice the path for the next horizon steps
+    ref_points = global_path[start_idx: start_idx + horizon, :]
+    # Pad at the end if not enough points
+    if ref_points.shape[0] < horizon:
+        last = ref_points[-1]
+        pad = np.tile(last, (horizon - ref_points.shape[0], 1))
+        ref_points = np.vstack([ref_points, pad])
+    # Transpose to (num_outputs, horizon)
+    reference_traj = ref_points.T
+    # Pad rows if needed
+    if reference_traj.shape[0] < num_outputs:
+        pad_rows = np.zeros((num_outputs - reference_traj.shape[0], horizon))
+        reference_traj = np.vstack([reference_traj, pad_rows])
+    return reference_traj
 
 
 def deques_to_padded_array(deques, pad_value=0.0):
