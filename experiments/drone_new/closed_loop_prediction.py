@@ -9,7 +9,7 @@ class ClosedLoopPrediction(BaseDroneExperiment):
         """Configures extra attributes needed for prediction and comparison plots."""
         super().setup_data_and_planner()
         self.planner_config = drone_dpc_config()
-        self.counter = self.planner_config.INITIALIZATION_HORIZON  # Start at zero, increment as needed
+        self.counter = self.planner_config.PREDICTION_HORIZON
         self.pred_x, self.pred_y, self.pred_z = None, None, None
         self.predicted_outputs = [[], [], []]
         self.measured_outputs = [[], [], []]
@@ -18,6 +18,7 @@ class ClosedLoopPrediction(BaseDroneExperiment):
         self.pitch = None
         self.yaw = None
         self.thrust = None
+        self.controller_mode_log = []  # Will store strings for each timestep
 
     def main_step_control(self, i: int, j: int, obs, action: np.ndarray) -> None:
         """
@@ -25,6 +26,7 @@ class ClosedLoopPrediction(BaseDroneExperiment):
         Subclasses override to implement experiment-specific controllers/planners.
         """
         if len(self.initial_inputs[0]) < self.planner_config.INITIALIZATION_HORIZON:
+            self.controller_mode_log.append("PositionController")
             target_rpy, target_thrust = self.position_ctrl[j].computeRPYandThrust(
                 control_timestep=self.env.CTRL_TIMESTEP,
                 cur_pos=obs[j][0:3],
@@ -34,15 +36,18 @@ class ClosedLoopPrediction(BaseDroneExperiment):
                 target_rpy=self.INIT_RPYS[j, :]
             )
         elif self.counter < self.planner_config.PREDICTION_HORIZON - 1 and self.roll is not None:
+            self.controller_mode_log.append("DeePC_PredictionSequence")
             self.counter += 1
             target_rpy = np.array([
                 self.roll[self.counter], self.pitch[self.counter], self.yaw[self.counter]
             ])
             target_thrust = self.thrust[self.counter]
         else:
+            #use DeePC controller
             # planner.plan() must return arrays for roll, pitch, yaw, thrust, pred_x, pred_y, pred_z
-            outputs_array = deques_to_padded_array(self.initial_outputs)
+            self.controller_mode_log.append("DeePC_PlanCall")
             inputs_array = deques_to_padded_array(self.initial_inputs)
+            outputs_array = deques_to_padded_array(self.initial_outputs)
             self.roll, self.pitch, self.yaw, self.thrust, self.pred_x, self.pred_y, self.pred_z = self.planner.plan(
                 state = [],
                 initial_inputs = inputs_array,
@@ -69,6 +74,23 @@ class ClosedLoopPrediction(BaseDroneExperiment):
                 self.measured_outputs[0].append(obs[j][0])
                 self.measured_outputs[1].append(obs[j][1])
                 self.measured_outputs[2].append(obs[j][2])
+
+    def end_experiment(self):
+        self.plot_controller_modes()
+        self.plot_trajectory_comparison(self.predicted_outputs, self.measured_outputs)
+        super().end_experiment()
+
+    def plot_controller_modes(self):
+        import matplotlib.pyplot as plt
+        mode_map = {"PositionController": 0, "DeePC_PredictionSequence": 1, "DeePC_PlanCall": 2}
+        mode_nums = [mode_map[m] for m in self.controller_mode_log]
+        plt.figure(figsize=(10, 2))
+        plt.plot(mode_nums, drawstyle="steps-post")
+        plt.yticks([0, 1, 2], ["PositionController", "DeePC_PredictionSequence", "DeePC_PlanCall"])
+        plt.xlabel("Timestep")
+        plt.title("Controller Mode Over Time")
+        plt.tight_layout()
+        plt.show()
 
     #TODO creat a general plotting class and implement data augmentation
     @staticmethod

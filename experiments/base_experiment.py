@@ -7,7 +7,7 @@ import numpy as np
 
 from gym_pybullet_drones.utils.enums import DroneModel, Physics
 from gym_pybullet_drones.envs.CtrlAviary import CtrlAviary
-from gym_pybullet_drones.utils.Logger import Logger
+
 from gym_pybullet_drones.utils.utils import sync
 
 from controllers.data_processing import read_data
@@ -17,6 +17,7 @@ from controllers.drone.drone_position_controller import DronePositionController
 from controllers.drone.drone_attitude_controller import DroneAttitudeController
 
 from experiments.paths import *
+from experiments.custom_logger import CustomLogger as Logger
 
 import hydra
 from omegaconf import OmegaConf, DictConfig
@@ -341,6 +342,9 @@ class BaseDroneExperiment:
         self.env.close()
         self.logger.save_as_csv("dpc")
         if self.cfg.plot:
-            self.logger.plot()
+            self.logger.plot(
+                reference_paths=self.TARGET_POS,  # list of ndarray, shape (NUM_WP, 3) per drone
+                reference_path_freq=self.cfg.experiments.control_freq_hz  # typically same as control freq
+            )
         if self.verbose: print("[DEBUG] Experiment ended.")
 
