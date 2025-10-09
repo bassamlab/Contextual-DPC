@@ -225,7 +225,7 @@ class BaseDroneExperiment:
             self.data = read_data(latest_data_file)
             self.data = self.data[:, 2:] #removing time and drone index column for compatibility #todo make data processing compatible with multiple drones
             self.planner = DroneDPC(self.data, self.cfg)
-            self.initial_inputs = [deque(maxlen=self.cfg.controller.initialization_horizon) for _ in range(self.cfg.controller.NUM_INPUTS)]
+            self.initial_inputs = [deque(maxlen=self.cfg.controller.initialization_horizon) for _ in range(self.cfg.controller.num_inputs)]
             self.initial_outputs = [deque(maxlen=self.cfg.controller.initialization_horizon) for _ in range(self.cfg.controller.num_outputs)]
         else:
             if self.verbose: print("[DEBUG] No data found, initializing planner with zeros.")

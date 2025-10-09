@@ -7,7 +7,7 @@ class ClosedLoopPrediction(BaseDroneExperiment):
     def setup_data_and_planner(self):
         """Configures extra attributes needed for prediction and comparison plots."""
         super().setup_data_and_planner()
-        self.counter = self.cfg.prediction_horizon
+        self.counter = self.cfg.controller.prediction_horizon
         self.pred_x, self.pred_y, self.pred_z = None, None, None
         self.predicted_outputs = [[], [], []]
         self.measured_outputs = [[], [], []]

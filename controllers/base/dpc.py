@@ -272,7 +272,7 @@ class DPC:
             trajecetory_weight_penalty
             * cvxpy.quad_form(
                 self.trajectory_weights,
-                np.diag(np.ones(self.number_of_trajectories)),
+                np.diag(np.ones(ctrl.num_traj)),
             )
             * ctrl.num_traj
         )
