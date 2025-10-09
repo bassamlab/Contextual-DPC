@@ -241,23 +241,35 @@ class DPC:
         input_slack_penalty = ctrl.lambda_sigma
 
         # Formulate and create the finite-horizon optimal control problem (objective function)
+        # The FTOCP has the horizon of T timesteps
+
+        # Objective 1: Influence of the control inputs: Inputs u multiplied by the penalty R
         objective += cvxpy.quad_form(cvxpy.vec(self.future_inputs), R_block)
+
+        # Objective 2: Deviation of the vehicle from the reference trajectory
+        # weighted by Q, including final Timestep T weighted by Qf
         objective += cvxpy.quad_form(
             cvxpy.vec(self.future_ouputs)
             - cvxpy.vec(self.reference_trajectory),
             Q_block,
         )
+
+        # Objective 3: Difference from one control input to the next control input weighted by Rd
         objective += cvxpy.quad_form(
             cvxpy.vec(cvxpy.diff(self.future_inputs, axis=1)), Rd_block
         )
+
+        # Objective 4: Regularize g
         objective += (
             trajecetory_weight_penalty
             * cvxpy.quad_form(
                 self.trajectory_weights,
-                np.diag(np.ones(self.output_dim)),
+                np.diag(np.ones(self.number_of_trajectories)),
             )
             * ctrl.num_traj
         )
+
+        # Objective 5: Penalize slack
         objective += output_slack_penalty * cvxpy.quad_form(
             cvxpy.vec(self.output_slack_past),
             np.diag(
