@@ -3,7 +3,7 @@ import numpy as np
 from matplotlib import pyplot as plt
 
 class ClosedLoopPrediction(BaseDroneExperiment):
-
+    name = "closed_loop_prediction"
     def setup_data_and_planner(self):
         """Configures extra attributes needed for prediction and comparison plots."""
         super().setup_data_and_planner()

@@ -5,6 +5,7 @@ from pybullet import addUserDebugText, addUserDebugLine
 
 #Based on the original file closed_loop_control.py
 class ClosedLoopControl(BaseDroneExperiment):
+    name = "ClosedLoopControl"
     def main_step_control(self, i: int, j: int, obs, action) -> None:
         if True:
             target_rpy, target_thrust = self.position_ctrl[j].computeRPYandThrust(

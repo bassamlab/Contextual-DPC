@@ -20,6 +20,8 @@ from experiments.custom_logger import CustomLogger as Logger
 
 import hydra
 from omegaconf import OmegaConf, DictConfig
+from hydra.core.hydra_config import HydraConfig
+import logging as hydralog
 
 from experiments.paths import DroneRandomSphericalPath
 
@@ -37,12 +39,15 @@ class BaseDroneExperiment:
     Base class for drone experiments. Handles environment setup, controller and planner initialization,
     main experiment loop, logging, and configuration saving.
     """
+    name = "base_drone_experiment"
 
     def __init__(self, cfg: DictConfig):
         """
         Initialize experiment with config.
         """
         self.cfg: DictConfig = cfg
+        self.output_folder = HydraConfig.get().run.dir
+        self.log = hydralog.getLogger(__name__)
         self.verbose: bool = getattr(cfg, "verbose", False)
         self.env: Optional[CtrlAviary] = None
         self.logger: Optional[Logger] = None
@@ -78,7 +83,6 @@ class BaseDroneExperiment:
         if self.verbose: print("[DEBUG] Starting experiment run...")
         #experiment setup
         self.setup_environment()
-        self.save_config()
         self.setup_controllers()
         self.setup_waypoints()
         self.setup_data_and_planner()
@@ -128,7 +132,7 @@ class BaseDroneExperiment:
         self.logger = Logger(
             logging_freq_hz=self.cfg.experiments.control_freq_hz,
             num_drones=self.cfg.experiments.num_drones,
-            output_folder=self.cfg.experiments.output_folder,
+            output_folder=self.output_folder,
             colab=self.cfg.experiments.colab
         )
         self.setup_path_function()
@@ -149,13 +153,6 @@ class BaseDroneExperiment:
             self.path_function = DroneRandomSphericalPath(**params)
         else:
             raise ValueError(f"Unknown path_type: {path_type}")
-
-    def save_config(self) -> None:
-        if self.verbose: print("[DEBUG] Saving experiment configuration...")
-        config_path = os.path.join(self.cfg.experiments.output_folder, "experiment_config.yaml")
-        os.makedirs(self.cfg.experiments.output_folder, exist_ok=True)
-        OmegaConf.save(config=self.cfg, f=config_path)
-        if self.verbose: print(f"[DEBUG] Configuration saved at {config_path}")
 
     def setup_controllers(self) -> None:
         """

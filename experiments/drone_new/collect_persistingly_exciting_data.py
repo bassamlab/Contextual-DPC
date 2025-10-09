@@ -10,6 +10,7 @@ class CollectPEData(BaseDroneExperiment):
     Experiment using DSLPIDControl for drone(s) with random spherical reference path.
     Goal is the collect Persitingly Exciting Data.
     """
+    name = "CollectPEData"
     def __init__(self, cfg):
         super().__init__(cfg)
         self.data_rows = [] #aditional tracking variable
