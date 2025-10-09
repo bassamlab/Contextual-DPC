@@ -404,7 +404,7 @@ class DPC:
                 np.matrix.flatten(self.initial_outputs.value, order="F"),
                 np.matrix.flatten(self.reference_trajectory.value, order="F"),
                 self.selected_trajectory_count,
-                ctrl.q_k,
+                self.weights.q_k,
                 ctrl.debug)
 
             if ctrl.persistently_exciting:
@@ -424,7 +424,7 @@ class DPC:
 
         # Solve the optimization problem in CVXPY
         self.dpc_problem.solve(
-            solver=cvxpy.OSQP, verbose=ctrl.verbose, warm_start=True, ignore_dpp=True
+            solver=cvxpy.OSQP, verbose=self.config.verbose, warm_start=True, ignore_dpp=True
         )
 
         if (
