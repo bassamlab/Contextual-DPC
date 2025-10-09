@@ -1,6 +1,6 @@
 # Drone DPC configuration
 
-num_trajectories: 1
+num_trajectories: 1 #TODO what does this variable do? cause confusion with num_traj?
 num_traj: 200  # number of trajectories to sample from the data matrix
 lambda_g: 10.1  # Regularization weight for g
 lambda_sigma: 1000000.0  # Regularization weight for slack sigma

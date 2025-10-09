@@ -79,7 +79,6 @@ class DPC:
         self.output_dim = output_dim
 
         self.data = data
-        self.number_of_trajectories = self.config.controller.num_traj
 
         # DeePC Divide trajectory matrices into past and future
         self.full_input_matrix_past = self.data.input_matrix[
@@ -91,10 +90,12 @@ class DPC:
         self.full_output_matrix_past = self.data.output_matrix[
             : self.config.controller.initialization_horizon * self.output_dim
         ]
+        #todo somewhere the later matrix dimension turns into (241,)
         self.full_output_matrix_future = self.data.output_matrix[
-            self.config.controller.initialization_horizon * self.output_dim
+            self.config.controller.initialization_horizon * self.output_dim:
         ]
 
+        #todo make use of yaml settings for debug profiling
         self.debug = debug
 
         if constraint_callback is not None:
@@ -114,30 +115,31 @@ class DPC:
         q_k = np.array(ctrl.q_k)
         q_fk = np.array(ctrl.q_fk)
 
+        #variables self.output_dim needs to replaced by self.output_dim
         # DeePC Variables
         self.future_inputs = cvxpy.Variable(
-            (self.output_dim, ctrl.prediction_horizon)
+            (ctrl.num_inputs, ctrl.prediction_horizon)
         )
 
         self.future_ouputs = cvxpy.Variable(
-            (ctrl.num_outputs, ctrl.prediction_horizon)
+            (self.output_dim, ctrl.prediction_horizon)
         )
 
         self.trajectory_weights = cvxpy.Variable(
-            self.number_of_trajectories,
+            ctrl.num_traj,
         )
 
         self.output_slack_past = cvxpy.Variable(
-            (ctrl.num_outputs, ctrl.initialization_horizon)
-        )
-        self.input_slack_past = cvxpy.Variable(
             (self.output_dim, ctrl.initialization_horizon)
         )
+        self.input_slack_past = cvxpy.Variable(
+            (ctrl.num_inputs, ctrl.initialization_horizon)
+        )
         self.output_slack_future = cvxpy.Variable(
-            (ctrl.num_outputs, ctrl.prediction_horizon)
+            (self.output_dim, ctrl.prediction_horizon)
         )
         self.input_slack_future = cvxpy.Variable(
-            (self.output_dim, ctrl.prediction_horizon)
+            (ctrl.num_inputs, ctrl.prediction_horizon)
         )
 
         objective = 0.0
@@ -146,78 +148,78 @@ class DPC:
         # DeePC Initialize contextual matrices
         self.input_matrix_past = cvxpy.Parameter(
             (
-                ctrl.initialization_horizon * self.output_dim,
+                ctrl.initialization_horizon * ctrl.num_inputs,
                 ctrl.num_traj,
             )
         )
         self.input_matrix_past.value = np.zeros(
             (
-                ctrl.initialization_horizon * self.output_dim,
+                ctrl.initialization_horizon * ctrl.num_inputs,
                 ctrl.num_traj,
             )
         )
 
         self.input_matrix_future = cvxpy.Parameter(
             (
-                ctrl.prediction_horizon * self.output_dim,
+                ctrl.prediction_horizon * ctrl.num_inputs,
                 ctrl.num_traj,
             )
         )
         self.input_matrix_future.value = np.zeros(
             (
-                ctrl.prediction_horizon * self.output_dim,
+                ctrl.prediction_horizon * ctrl.num_inputs,
                 ctrl.num_traj,
             )
         )
 
         self.output_matrix_past = cvxpy.Parameter(
             (
-                ctrl.initialization_horizon * ctrl.num_outputs,
+                ctrl.initialization_horizon * self.output_dim,
                 ctrl.num_traj,
             )
         )
         self.output_matrix_past.value = np.zeros(
             (
-                ctrl.initialization_horizon * ctrl.num_outputs,
+                ctrl.initialization_horizon * self.output_dim,
                 ctrl.num_traj,
             )
         )
 
         self.output_matrix_future = cvxpy.Parameter(
             (
-                ctrl.prediction_horizon * ctrl.num_outputs,
+                ctrl.prediction_horizon * self.output_dim,
                 ctrl.num_traj,
             )
         )
         self.output_matrix_future.value = np.zeros(
             (
-                ctrl.prediction_horizon * ctrl.num_outputs,
+                ctrl.prediction_horizon * self.output_dim,
                 ctrl.num_traj,
             )
         )
 
         # DeePC Initialize initial inputs
         self.initial_inputs = cvxpy.Parameter(
-            (self.output_dim, ctrl.initialization_horizon)
+            (ctrl.num_inputs, ctrl.initialization_horizon)
         )
         self.initial_inputs.value = np.zeros(
-            (self.output_dim, ctrl.initialization_horizon)
+            (ctrl.num_inputs, ctrl.initialization_horizon)
         )
 
         # DeePC Initialize initial outputs
         self.initial_outputs = cvxpy.Parameter(
-            (ctrl.num_outputs, ctrl.initialization_horizon)
+            (self.output_dim, ctrl.initialization_horizon)
         )
         self.initial_outputs.value = np.zeros(
-            (ctrl.num_outputs, ctrl.initialization_horizon)
+            (self.output_dim, ctrl.initialization_horizon)
         )
 
         # Initialize reference trajectory parameter
         self.reference_trajectory = cvxpy.Parameter(
-            (ctrl.num_outputs, ctrl.prediction_horizon)
+            (self.output_dim, ctrl.prediction_horizon)
         )
         self.reference_trajectory.value = np.zeros(
-            (ctrl.num_outputs, ctrl.prediction_horizon)
+            (self.output_dim, ctrl.prediction_horizon)
         )
 
         # Initializes block diagonal form of R = [R, R, ..., R] (NU*T, NU*T)
@@ -252,7 +254,7 @@ class DPC:
             trajecetory_weight_penalty
             * cvxpy.quad_form(
                 self.trajectory_weights,
-                np.diag(np.ones(self.number_of_trajectories)),
+                np.diag(np.ones(self.output_dim)),
             )
             * ctrl.num_traj
         )
@@ -260,7 +262,7 @@ class DPC:
             cvxpy.vec(self.output_slack_past),
             np.diag(
                 np.ones(
-                    ctrl.num_outputs
+                    self.output_dim
                     * ctrl.initialization_horizon
                 )
             ),
@@ -269,7 +271,7 @@ class DPC:
             cvxpy.vec(self.input_slack_past),
             np.diag(
                 np.ones(
-                    self.output_dim * ctrl.initialization_horizon
+                    ctrl.num_inputs * ctrl.initialization_horizon
                 )
             ),
         )
@@ -300,7 +302,7 @@ class DPC:
         )
 
         if ctrl.persistently_exciting:
-            num_base_traj = (ctrl.initialization_horizon + ctrl.prediction_horizon)*self.output_dim
+            num_base_traj = (ctrl.initialization_horizon + ctrl.prediction_horizon)*ctrl.num_inputs
             self.selected_trajectory_count = ctrl.num_traj - num_base_traj
             selected_indices = deterministic_leverage_score_sampling(np.vstack([self.full_input_matrix_past, self.full_input_matrix_future]), num_base_traj)
             not_selected_indices = np.setdiff1d(np.arange(self.full_input_matrix_past.shape[1]), selected_indices)
