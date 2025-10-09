@@ -1,42 +1,41 @@
 # Drone DPC configuration
 
-NUM_TRAJECTORIES: 1
-NUM_TRAJ: 200  # number of trajectories to sample from the data matrix
-LAMBDA_G: 10.1  # Regularization weight for g
-LAMBDA_SIGMA: 1000000.0  # Regularization weight for slack sigma
-NUM_OUTPUTS: 3  # length of kinematic state vector: z = [x, y, v, yaw]
-NUM_INPUTS: 4  # length of input vector: u = = [steering speed, acceleration]
-PREDICTION_HORIZON: 6 # finite time horizon length kinematic
-INITIALIZATION_HORIZON: 3  # number of past inputs and outputs used for implicit state estimation
+num_trajectories: 1
+num_traj: 200  # number of trajectories to sample from the data matrix
+lambda_g: 10.1  # Regularization weight for g
+lambda_sigma: 1000000.0  # Regularization weight for slack sigma
+num_outputs: 3  # length of kinematic state vector: z = [x, y, v, yaw]
+num_inputs: 4  # length of input vector: u = = [steering speed, acceleration]
+prediction_horizon: 6 # finite time horizon length kinematic
+initialization_horizon: 3  # number of past inputs and outputs used for implicit state estimation
 
-DTK: 0.04 # Discretization time step (1/25)
+dtk: 0.04 # Discretization time step (1/25)
 
-R_K:  # input cost matrix, penalty for inputs - [roll, pitch, yaw, thrust]
+r_k:  # input cost matrix, penalty for inputs - [roll, pitch, yaw, thrust]
   - [0.1, 0.0, 0.0, 0.0]
   - [0.0, 0.1, 0.0, 0.0]
   - [0.0, 0.0, 0.1, 0.0]
   - [0.0, 0.0, 0.0, 0.0]
 
-R_DK:  # input difference cost matrix, penalty for change of inputs
+r_dk:  # input difference cost matrix, penalty for change of inputs
   - [0.1, 0.0, 0.0, 0.0]
   - [0.0, 0.1, 0.0, 0.0]
   - [0.0, 0.0, 0.1, 0.0]
   - [0.0, 0.0, 0.0, 0.0]
 
-Q_K:  # state error cost matrix, for the next (T) prediction time steps [x, y, z]
+q_k:  # state error cost matrix, for the next (T) prediction time steps [x, y, z]
   - [1, 0, 0]
   - [0, 1, 0]
   - [0, 0, 1]
 
-Q_FK:  # final state error matrix, penalty for the final state constraints: [x, y, z]
+q_fk:  # final state error matrix, penalty for the final state constraints: [x, y, z]
   - [1, 0, 0]
   - [0, 1, 0]
   - [0, 0, 1]
 
-SAMPLING: contextual  # Data sampling method
-NORMALIZATION: true  # Normalize data if True
-ALIGNMENT: true      # Align outputs if True
-CONTROL_AFFINE: true
-PERSISTENTLY_EXCITING: true
-DEBUG: false
-VERBOSE: false
+sampling: contextual  # Data sampling method
+normalization: true  # Normalize data if True
+alignment: true      # Align outputs if True
+control_affine: true
+persistently_exciting: true
+debug: false

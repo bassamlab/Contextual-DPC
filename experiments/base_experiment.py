@@ -11,7 +11,6 @@ from gym_pybullet_drones.envs.CtrlAviary import CtrlAviary
 from gym_pybullet_drones.utils.utils import sync
 
 from controllers.data_processing import read_data
-from controllers.drone.configs import drone_dpc_config
 from controllers.drone.drone_dpc import DroneDPC
 from controllers.drone.drone_position_controller import DronePositionController
 from controllers.drone.drone_attitude_controller import DroneAttitudeController
@@ -225,10 +224,9 @@ class BaseDroneExperiment:
                 print(f"[DEBUG] Latest data file: {latest_data_file}")
             self.data = read_data(latest_data_file)
             self.data = self.data[:, 2:] #removing time and drone index column for compatibility #todo make data processing compatible with multiple drones
-            planner_config = drone_dpc_config()
-            self.planner = DroneDPC(self.data, planner_config)
-            self.initial_inputs = [deque(maxlen=planner_config.INITIALIZATION_HORIZON) for _ in range(planner_config.NUM_INPUTS)]
-            self.initial_outputs = [deque(maxlen=planner_config.INITIALIZATION_HORIZON) for _ in range(planner_config.NUM_OUTPUTS)]
+            self.planner = DroneDPC(self.data, self.cfg)
+            self.initial_inputs = [deque(maxlen=self.cfg.controller.initialization_horizon) for _ in range(self.cfg.controller.NUM_INPUTS)]
+            self.initial_outputs = [deque(maxlen=self.cfg.controller.initialization_horizon) for _ in range(self.cfg.controller.num_outputs)]
         else:
             if self.verbose: print("[DEBUG] No data found, initializing planner with zeros.")
             self.data, self.planner, self.initial_inputs, self.initial_outputs = None, None, None, None
@@ -268,7 +266,7 @@ class BaseDroneExperiment:
         Hook for pre-control logic (e.g., noise, wind).
         Subclasses override as needed.
         """
-        self.planner_config = drone_dpc_config()
+
 
     def main_step_control(self, i: int, j: int, obs: Any, action: np.ndarray):
         """

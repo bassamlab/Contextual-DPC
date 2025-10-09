@@ -1,5 +1,4 @@
 from experiments.base_experiment import BaseDroneExperiment
-from controllers.drone.configs import drone_dpc_config
 import numpy as np
 from matplotlib import pyplot as plt
 
@@ -8,8 +7,7 @@ class ClosedLoopPrediction(BaseDroneExperiment):
     def setup_data_and_planner(self):
         """Configures extra attributes needed for prediction and comparison plots."""
         super().setup_data_and_planner()
-        self.planner_config = drone_dpc_config()
-        self.counter = self.planner_config.PREDICTION_HORIZON
+        self.counter = self.cfg.prediction_horizon
         self.pred_x, self.pred_y, self.pred_z = None, None, None
         self.predicted_outputs = [[], [], []]
         self.measured_outputs = [[], [], []]
@@ -25,7 +23,7 @@ class ClosedLoopPrediction(BaseDroneExperiment):
         Main control logic.
         Subclasses override to implement experiment-specific controllers/planners.
         """
-        if len(self.initial_inputs[0]) < self.planner_config.INITIALIZATION_HORIZON:
+        if len(self.initial_inputs[0]) < self.cfg.controller.initialization_horizon:
             self.controller_mode_log.append("PositionController")
             target_rpy, target_thrust = self.position_ctrl[j].computeRPYandThrust(
                 control_timestep=self.env.CTRL_TIMESTEP,
@@ -35,7 +33,7 @@ class ClosedLoopPrediction(BaseDroneExperiment):
                 target_pos=self.TARGET_POS[j][self.wp_counters[j], :],
                 target_rpy=self.INIT_RPYS[j, :]
             )
-        elif self.counter < self.planner_config.PREDICTION_HORIZON - 1 and self.roll is not None:
+        elif self.counter < self.cfg.controller.prediction_horizon - 1 and self.roll is not None:
             self.controller_mode_log.append("DeePC_PredictionSequence")
             self.counter += 1
             target_rpy = np.array([
@@ -51,8 +49,8 @@ class ClosedLoopPrediction(BaseDroneExperiment):
             reference_traj = get_reference_horizon_segment(
                 global_path=self.TARGET_POS[j],
                 start_idx=self.wp_counters[j],
-                horizon=self.planner_config.PREDICTION_HORIZON,
-                num_outputs=(self.planner_config.NUM_OUTPUTS)
+                horizon=self.cfg.controller.prediction_horizon,
+                num_outputs=(self.cfg.controller.num_outputs)
             )
             self.roll, self.pitch, self.yaw, self.thrust, self.pred_x, self.pred_y, self.pred_z = self.planner.plan(
                 initial_inputs = inputs_array,

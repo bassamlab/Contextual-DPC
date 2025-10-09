@@ -24,7 +24,6 @@ from controllers.drone.drone_data_processing import (
     unalign_drone_inputs,
 )
 
-#TODO implement data module and describe input and outputs of functions
 class DroneDPC:
     """
     High-level Data-enabled Predictive Control (DeePC) wrapper for drone trajectory tracking.
@@ -36,47 +35,54 @@ class DroneDPC:
     def __init__(
         self,
         data: np.ndarray,
-        config,
+        cfg,
     ):
-        self.config = config
+        self.cfg = cfg
+        self.ctrl = self.cfg.controller  # shortcut for dot access
+
         self.total_loops = 0
         self.ref_time_s = 0.0
         self.ref_path = None
 
         # Build input/output matrices, possibly for control-affine systems
-        if self.config.CONTROL_AFFINE:
+        if self.ctrl.control_affine:
             self.full_input_matrix, self.full_output_matrix = make_control_affine_input_output_matrices(
                 data,
-                self.config.INITIALIZATION_HORIZON,
-                self.config.PREDICTION_HORIZON,
-                self.config.NUM_INPUTS,
+                self.ctrl.initialization_horizon,
+                self.ctrl.prediction_horizon,
+                self.ctrl.num_inputs,
             )
             # Expand outputs and cost matrices for control-affine
-            self.config.NUM_OUTPUTS = (self.config.NUM_OUTPUTS + self.config.NUM_INPUTS) #todo this statement does not make sense
-            self.config.Q_K = np.diag(np.concatenate((np.diag(self.config.Q_K), np.diag(self.config.R_K))))
-            self.config.Q_FK = np.diag(np.concatenate((np.diag(self.config.Q_FK), np.diag(self.config.R_K))))
-            self.config.R_K = self.config.R_DK
-            self.config.R_DK = np.zeros_like(self.config.R_DK)
+            self.num_outputs = self.ctrl.num_outputs + self.ctrl.num_inputs
+            self.q_k = np.diag(np.concatenate((np.diag(np.array(self.ctrl.q_k)), np.diag(np.array(self.ctrl.r_k)))))
+            self.q_fk = np.diag(np.concatenate((np.diag(np.array(self.ctrl.q_fk)), np.diag(np.array(self.ctrl.r_k)))))
+            self.r_k = np.array(self.ctrl.r_dk)
+            self.r_dk = np.zeros_like(self.ctrl.r_dk)
         else:
             self.full_input_matrix, self.full_output_matrix = make_input_output_matrices(
                 data,
-                self.config.INITIALIZATION_HORIZON,
-                self.config.PREDICTION_HORIZON,
-                self.config.NUM_INPUTS,
+                self.ctrl.initialization_horizon,
+                self.ctrl.prediction_horizon,
+                self.ctrl.num_inputs,
             )
+            self.num_outputs = self.ctrl.num_outputs
+            self.q_k = np.array(self.ctrl.q_k)
+            self.q_fk = np.array(self.ctrl.q_fk)
+            self.r_k = np.array(self.ctrl.r_k)
+            self.r_dk = np.array(self.ctrl.r_dk)
 
         # DeePC Normalize initial positions to always be [0, 0]
-        if config.ALIGNMENT:
+        if self.ctrl.alignment:
             self.full_input_matrix, self.full_output_matrix = align_drone_data(
                 self.full_input_matrix,
                 self.full_output_matrix,
-                config.INITIALIZATION_HORIZON,
-                config.NUM_OUTPUTS,
+                self.ctrl.initialization_horizon,
+                self.num_outputs,
             )
 
-        #matrice normalization
-        if config.NORMALIZATION:
-            if config.CONTROL_AFFINE:
+        # matrice normalization
+        if self.ctrl.normalization:
+            if self.ctrl.control_affine:
                 (
                     self.full_input_matrix,
                     self.full_output_matrix,
@@ -87,9 +93,9 @@ class DroneDPC:
                 ) = normalize_affine_data(
                     self.full_input_matrix,
                     self.full_output_matrix,
-                    config.INITIALIZATION_HORIZON,
-                    config.NUM_INPUTS,
-                    config.NUM_OUTPUTS,
+                    self.ctrl.initialization_horizon,
+                    self.ctrl.num_inputs,
+                    self.num_outputs,
                 )
             else:
                 (
@@ -102,33 +108,23 @@ class DroneDPC:
                 ) = normalize_data(
                     self.full_input_matrix,
                     self.full_output_matrix,
-                    config.INITIALIZATION_HORIZON,
-                    config.NUM_INPUTS,
-                    config.NUM_OUTPUTS,
+                    self.ctrl.initialization_horizon,
+                    self.ctrl.num_inputs,
+                    self.num_outputs,
                 )
 
         data_matrix = dpc_data(self.full_input_matrix, self.full_output_matrix)
 
         self.dpc = DPC(
-            debug=False,
+            debug=self.ctrl.debug,
             data=data_matrix,
-            config=config,
+            config=self.ctrl,
             constraint_callback=self.drone_constraints,
         )
 
 
     @staticmethod
     def pad_reference_trajectory(reference_trajectory: np.ndarray, num_outputs: int) -> np.ndarray:
-        """
-        Pad reference trajectory (positions only) to shape (num_outputs, T).
-
-        Args:
-            reference_trajectory (np.ndarray): shape (3, T)
-            num_outputs (int): expected number of outputs
-
-        Returns:
-            np.ndarray: shape (num_outputs, T)
-        """
         T = reference_trajectory.shape[1]
         if reference_trajectory.shape[0] > num_outputs:
             raise ValueError(f"Reference trajectory has too many rows: {reference_trajectory.shape[0]} > {num_outputs}")
@@ -143,59 +139,43 @@ class DroneDPC:
         initial_outputs: np.ndarray,
         reference_trajectory: np.ndarray,
     ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-        """
-        Plan the next drone trajectory using DeePC.
-
-        Args:
-            state (np.ndarray): Current state of the drone (not used here).
-            initial_inputs (np.ndarray): Past control input history (NUM_INPUTS x H_init).
-            initial_outputs (np.ndarray): Past system output history (NUM_OUTPUTS x H_init).
-            reference_trajectory (np.ndarray): Explicit reference trajectory (NUM_OUTPUTS x T).
-
-        Returns:
-            Tuple of roll, pitch, yaw, thrust, x, y, z arrays for the prediction horizon.
-        """
-        # Pad reference trajectory to NUM_OUTPUTS
-        reference_trajectory = self.pad_reference_trajectory(reference_trajectory, self.config.NUM_OUTPUTS)
+        reference_trajectory = self.pad_reference_trajectory(reference_trajectory, self.num_outputs)
         self.ref_path = deepcopy(reference_trajectory)
 
-        # Optionally align initial values and reference trajectory
         initial_inputs = np.array(initial_inputs)
         initial_outputs = np.array(initial_outputs)
-        if self.config.ALIGNMENT:
+        if self.ctrl.alignment:
             u0 = initial_inputs[:, -1].copy()
             x0 = initial_outputs[:, -1].copy()
 
             initial_inputs = align_drone_inputs(initial_inputs, u0, x0)
             initial_outputs = align_drone_outputs(
-                initial_outputs, u0, x0, self.config.NUM_OUTPUTS
+                initial_outputs, u0, x0, self.num_outputs
             )
             reference_trajectory = align_drone_outputs(
-                reference_trajectory, u0, x0, self.config.NUM_OUTPUTS
+                reference_trajectory, u0, x0, self.num_outputs
             )
 
-        # Optionally normalize initial values and reference trajectory
-        if self.config.NORMALIZATION:
+        if self.ctrl.normalization:
             initial_inputs = normalize_inputs(
                 initial_inputs,
                 self.input_mean,
                 self.input_std,
-                self.config.NUM_INPUTS,
+                self.ctrl.num_inputs,
             )
             initial_outputs = normalize_outputs(
                 initial_outputs,
                 self.output_mean,
                 self.output_std,
-                self.config.NUM_OUTPUTS,
+                self.num_outputs,
             )
             reference_trajectory = normalize_outputs(
                 reference_trajectory,
                 self.output_mean,
                 self.output_std,
-                self.config.NUM_OUTPUTS,
+                self.num_outputs,
             )
 
-        # Solve DeePC optimization problem
         (
             inputs,
             outputs,
@@ -206,29 +186,26 @@ class DroneDPC:
             reference_trajectory, initial_inputs, initial_outputs
         )
 
-        # Optional debug visualiziation
-        if self.config.DEBUG:
+        if self.ctrl.debug:
             self.debug_plot(
                 reference_trajectory,
                 initial_inputs,
                 initial_outputs,
                 inputs,
                 outputs,
-                self.config.NUM_OUTPUTS,
+                self.num_outputs,
                 output_matrix_past,
                 output_matrix_future,
             )
 
-        # Optionally denormalize and unalign final results
-        if self.config.NORMALIZATION:
-            inputs = denormalize_inputs(inputs, self.input_mean, self.input_std, self.config.NUM_INPUTS)
-            outputs = denormalize_outputs(outputs, self.output_mean, self.output_std, self.config.NUM_OUTPUTS)
-        if self.config.ALIGNMENT:
+        if self.ctrl.normalization:
+            inputs = denormalize_inputs(inputs, self.input_mean, self.input_std, self.ctrl.num_inputs)
+            outputs = denormalize_outputs(outputs, self.output_mean, self.output_std, self.num_outputs)
+        if self.ctrl.alignment:
             inputs = unalign_drone_inputs(inputs, u0, x0)
-            outputs = unalign_drone_outputs(outputs, u0, x0, self.config.NUM_OUTPUTS)
+            outputs = unalign_drone_outputs(outputs, u0, x0, self.num_outputs)
 
-        # Unpack outputs and inputs for control-affine or direct mapping
-        if self.config.CONTROL_AFFINE:
+        if self.ctrl.control_affine:
             roll = get_nparray_from_matrix(outputs[3, :])
             pitch = get_nparray_from_matrix(outputs[4, :])
             yaw = get_nparray_from_matrix(outputs[5, :])
@@ -249,14 +226,11 @@ class DroneDPC:
         # Find the intended length (horizon) from non-empty deques, or set explicitly
         horizon = max((len(dq) for dq in deques), default=0)
         if horizon == 0:
-            # fallback: use your config value, e.g., INITIALIZATION_HORIZON
-            horizon = 3  # Set as needed
+            horizon = 3  # Set as needed, or use self.cfg.controller.initialization_horizon
 
-        # Pad each deque/list to the same length
         out = []
         for dq in deques:
             lst = list(dq)
-            # Pad at the front (older values first) so newest values at the end
             if len(lst) < horizon:
                 lst = ([pad_value] * (horizon - len(lst))) + lst
             out.append(lst)
@@ -269,42 +243,21 @@ class DroneDPC:
         inputs,
         outputs,
     ):
-        """
-        Default constraints for DeePC optimization (can be overridden for specific systems).
-
-        Args:
-            initial_incremental_inputs (np.ndarray): Initial incremental input sequence.
-            initial_extended_outputs (np.ndarray): Initial output sequence (may include inputs).
-            inputs (np.ndarray): Predicted incremental input sequence.
-            outputs (np.ndarray): Predicted output sequence.
-
-        Returns:
-            list: List of CVXPY constraint objects.
-        """
         constraints = []
         horizon = inputs.shape[1]
         num_inputs = inputs.shape[0]
         num_outputs = outputs.shape[0] - num_inputs
 
-        if False and self.config.CONTROL_AFFINE:
-            # Get last absolute input u₀
+        if False and self.ctrl.control_affine:
             last_u = initial_extended_outputs[
                 -num_inputs:, -1
-            ]  # shape (num_inputs,)
+            ]
 
-            # Loop through each input and time step
             for i in range(num_inputs):
-                # Initialize running predicted absolute input
                 predicted_u = last_u[i]
                 for k in range(horizon):
-                    predicted_u = (
-                        predicted_u + inputs[i, k]
-                    )  # recursively update uₖ = uₖ₋₁ + Δuₖ
-
-                    # The predicted absolute input is in outputs[n_outputs + i, k]
+                    predicted_u = predicted_u + inputs[i, k]
                     output_u = outputs[num_outputs + i, k]
-
-                    # Add constraint: output_u == predicted_u
                     constraints.append(output_u == predicted_u)
 
         return constraints
@@ -320,13 +273,6 @@ class DroneDPC:
         output_matrix_past=None,
         output_matrix_future=None,
     ):
-        """
-        Plots the reference point, initial and final output trajectories in 3D
-        with color gradients
-        to show direction. Also overlays past and future trajectory samples from the output matrix.
-
-        output_matrix_past, output_matrix_future: (3*T, N), each column is [x1,y1,z1,x2,y2,z2,...]
-        """
         fig = plt.figure(figsize=(10, 7))
         ax = fig.add_subplot(111, projection="3d")
 
@@ -337,12 +283,10 @@ class DroneDPC:
         T_ini = ini.shape[1]
         T_out = out.shape[1]
 
-        # Create a combined colormap from blue to red
         cmap = cm.get_cmap("plasma", T_ini + T_out)
         colors_ini = cmap(np.linspace(0.0, 0.5, T_ini))
         colors_out = cmap(np.linspace(0.5, 1.0, T_out))
 
-        # Plot initial output trajectory with gradient
         for i in range(T_ini - 1):
             ax.plot(
                 ini[0, i: i + 2],
@@ -351,11 +295,9 @@ class DroneDPC:
                 color=colors_ini[i],
             )
 
-        # Plot final output trajectory with gradient
         for i in range(T_out - 1):
             ax.plot(out[0, :], out[1, :], out[2, :], color=colors_out[i])
 
-        # Plot reference as a single point
         goal = np.array([ref[0][0], ref[1][0], ref[2][0]])
         ax.scatter(
             goal[0],
@@ -367,7 +309,6 @@ class DroneDPC:
             marker="x",
         )
 
-        # Plot output_matrix_past (gray lines)
         if output_matrix_past is not None:
             T_p = output_matrix_past.shape[0] // num_outputs
             for i in range(output_matrix_past.shape[1]):
@@ -381,7 +322,6 @@ class DroneDPC:
                     linewidth=0.8,
                 )
 
-        # Plot output_matrix_future (light blue lines)
         if output_matrix_future is not None:
             T_f = output_matrix_future.shape[0] // num_outputs
             for i in range(output_matrix_future.shape[1]):
@@ -404,5 +344,3 @@ class DroneDPC:
         ax.legend()
         plt.tight_layout()
         plt.show()
-
-
