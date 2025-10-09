@@ -20,7 +20,7 @@ class ClosedLoopPrediction(BaseDroneExperiment):
         self.thrust = None
         self.controller_mode_log = []  # Will store strings for each timestep
 
-    def main_step_control(self, i: int, j: int, obs, action: np.ndarray) -> None:
+    def main_step_control(self, i: int, j: int, obs, action: np.ndarray):
         """
         Main control logic.
         Subclasses override to implement experiment-specific controllers/planners.

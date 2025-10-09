@@ -67,7 +67,7 @@ class BaseDroneExperiment:
         self.initial_inputs: Optional[List[deque]] = []
         self.initial_outputs: Optional[List[deque]] = []
 
-        self.verbose = cfg.experiments.verbose
+        self.verbose = cfg.verbose
         if self.verbose:
             print("[DEBUG] BaseDroneExperiment initialized with config:")
             print(self.cfg)
@@ -91,7 +91,7 @@ class BaseDroneExperiment:
 
         if self.verbose: print("[DEBUG] Entering main loop...")
         for i in range(int(self.cfg.experiments.duration_sec * self.env.CTRL_FREQ)):
-            self.step_control(i, obs, action)
+            action = self.step_control(i, obs, action)
             obs, reward, terminated, truncated, info = self.env.step(action)
             self.disturbance_step(obs, action)
             self.log_step(i, obs)
@@ -236,7 +236,7 @@ class BaseDroneExperiment:
         print(self.initial_outputs)
     # ------------------ Control Step Methods ------------------
 
-    def step_control(self, i: int, obs: Any, action: np.ndarray) -> None:
+    def step_control(self, i: int, obs: Any, action: np.ndarray):
         """
         Main control step template.
         Calls overridable hooks for pre, main, and post step logic.
@@ -260,6 +260,8 @@ class BaseDroneExperiment:
             if i % self.control_step_interval == 0:  # determine if it s a control step
                 self.post_step_control(i, j, obs, action)
 
+            return action
+
 
     def pre_step_control(self, i: int, j: int, obs: Any, action: np.ndarray) -> None:
         """
@@ -268,7 +270,7 @@ class BaseDroneExperiment:
         """
         self.planner_config = drone_dpc_config()
 
-    def main_step_control(self, i: int, j: int, obs: Any, action: np.ndarray) -> None:
+    def main_step_control(self, i: int, j: int, obs: Any, action: np.ndarray):
         """
         Main control logic.
         Subclasses override to implement experiment-specific controllers/planners.

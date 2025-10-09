@@ -46,6 +46,7 @@ class CollectPEData(BaseDroneExperiment):
         return target_rpy, target_thrust
 
     def disturbance_step(self, obs, action):
+        #todo validate if this disturbance is actually working
         for j in range(self.cfg.experiments.num_drones):
             if self.cfg.collect_data.NOISE:
                 obs[j][0:3] += np.random.normal(0, self.cfg.collect_data.position_noise, 3)

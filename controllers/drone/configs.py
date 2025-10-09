@@ -13,7 +13,7 @@ class drone_dpc_config(DPCConfig):
     LAMBDA_SIGMA: float = 1.0
     NUM_OUTPUTS: int = 3  # length of kinematic state vector: z = [x, y, v, yaw]
     NUM_INPUTS: int = 4  # length of input vector: u = = [steering speed, acceleration]
-    PREDICTION_HORIZON: int = 6  # finite time horizon length kinematic
+    PREDICTION_HORIZON: int = 6 # finite time horizon length kinematic
     INITIALIZATION_HORIZON: int = 3  # number of past inputs and outputs used for implicit state estimation
 
     DTK = 1/25 # Discretization time step

@@ -3,23 +3,29 @@
 drone: "cf2x"
 num_drones: 1
 physics: "pyb"
-simulation_freq_hz: 250
 
+#simulation configurations
+duration_sec: 10
+obstacles: false
+
+#Controller parameters
+simulation_freq_hz: 250
 control_freq_hz: 250
-planner_freq_hz: 25
+planner_freq_hz: 50
+
+#plotting & results
 gui: false
 record_video: false
-obstacles: false
 user_debug_gui: false
 output_folder: "results"
 colab: false
 plot: true
-duration_sec: 10
+
+#Trajectory and position
 trajectory_period: 1 #voor collect data origineel is het 10
 initial_height: 0.6
 initial_height_step: 0.05
 initial_radius: 0.3
-verbose: true
 
 #path setup
 path_type: "circular"
