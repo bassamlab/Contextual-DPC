@@ -53,7 +53,7 @@ class DroneDPC:
                 self.ctrl.num_inputs,
             )
             # Expand outputs and cost matrices for control-affine
-            self.num_outputs = self.ctrl.num_outputs + self.ctrl.num_inputs
+            self.output_dim = self.ctrl.num_outputs + self.ctrl.num_inputs
             self.q_k = np.diag(np.concatenate((np.diag(np.array(self.ctrl.q_k)), np.diag(np.array(self.ctrl.r_k)))))
             self.q_fk = np.diag(np.concatenate((np.diag(np.array(self.ctrl.q_fk)), np.diag(np.array(self.ctrl.r_k)))))
             self.r_k = np.array(self.ctrl.r_dk)
@@ -65,7 +65,7 @@ class DroneDPC:
                 self.ctrl.prediction_horizon,
                 self.ctrl.num_inputs,
             )
-            self.num_outputs = self.ctrl.num_outputs
+            self.output_dim = self.ctrl.num_outputs
             self.q_k = np.array(self.ctrl.q_k)
             self.q_fk = np.array(self.ctrl.q_fk)
             self.r_k = np.array(self.ctrl.r_k)
@@ -77,7 +77,7 @@ class DroneDPC:
                 self.full_input_matrix,
                 self.full_output_matrix,
                 self.ctrl.initialization_horizon,
-                self.num_outputs,
+                self.output_dim,
             )
 
         # matrice normalization
@@ -95,7 +95,7 @@ class DroneDPC:
                     self.full_output_matrix,
                     self.ctrl.initialization_horizon,
                     self.ctrl.num_inputs,
-                    self.num_outputs,
+                    self.output_dim,
                 )
             else:
                 (
@@ -110,7 +110,7 @@ class DroneDPC:
                     self.full_output_matrix,
                     self.ctrl.initialization_horizon,
                     self.ctrl.num_inputs,
-                    self.num_outputs,
+                    self.output_dim,
                 )
 
         data_matrix = dpc_data(self.full_input_matrix, self.full_output_matrix)
@@ -118,7 +118,8 @@ class DroneDPC:
         self.dpc = DPC(
             debug=self.ctrl.debug,
             data=data_matrix,
-            config=self.ctrl,
+            config=self.cfg,
+            output_dim = self.output_dim,
             constraint_callback=self.drone_constraints,
         )
 
@@ -139,7 +140,7 @@ class DroneDPC:
         initial_outputs: np.ndarray,
         reference_trajectory: np.ndarray,
     ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-        reference_trajectory = self.pad_reference_trajectory(reference_trajectory, self.num_outputs)
+        reference_trajectory = self.pad_reference_trajectory(reference_trajectory, self.output_dim)
         self.ref_path = deepcopy(reference_trajectory)
 
         initial_inputs = np.array(initial_inputs)
@@ -150,10 +151,10 @@ class DroneDPC:
 
             initial_inputs = align_drone_inputs(initial_inputs, u0, x0)
             initial_outputs = align_drone_outputs(
-                initial_outputs, u0, x0, self.num_outputs
+                initial_outputs, u0, x0, self.output_dim
             )
             reference_trajectory = align_drone_outputs(
-                reference_trajectory, u0, x0, self.num_outputs
+                reference_trajectory, u0, x0, self.output_dim
             )
 
         if self.ctrl.normalization:
@@ -167,13 +168,13 @@ class DroneDPC:
                 initial_outputs,
                 self.output_mean,
                 self.output_std,
-                self.num_outputs,
+                self.output_dim,
             )
             reference_trajectory = normalize_outputs(
                 reference_trajectory,
                 self.output_mean,
                 self.output_std,
-                self.num_outputs,
+                self.output_dim,
             )
 
         (
@@ -193,17 +194,17 @@ class DroneDPC:
                 initial_outputs,
                 inputs,
                 outputs,
-                self.num_outputs,
+                self.output_dim,
                 output_matrix_past,
                 output_matrix_future,
             )
 
         if self.ctrl.normalization:
             inputs = denormalize_inputs(inputs, self.input_mean, self.input_std, self.ctrl.num_inputs)
-            outputs = denormalize_outputs(outputs, self.output_mean, self.output_std, self.num_outputs)
+            outputs = denormalize_outputs(outputs, self.output_mean, self.output_std, self.output_dim)
         if self.ctrl.alignment:
             inputs = unalign_drone_inputs(inputs, u0, x0)
-            outputs = unalign_drone_outputs(outputs, u0, x0, self.num_outputs)
+            outputs = unalign_drone_outputs(outputs, u0, x0, self.output_dim)
 
         if self.ctrl.control_affine:
             roll = get_nparray_from_matrix(outputs[3, :])
