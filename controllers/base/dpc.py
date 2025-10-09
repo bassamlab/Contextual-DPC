@@ -48,6 +48,13 @@ class dpc_data:
     input_matrix: np.ndarray
     output_matrix: np.ndarray
 
+@dataclass
+class DPCWeights:
+    q_k: np.ndarray
+    q_fk: np.ndarray
+    r_k: np.ndarray
+    r_dk: np.ndarray
+
 
 class DPC:
     """
@@ -59,6 +66,7 @@ class DPC:
         data,
         config,
         output_dim,
+        weights,
         constraint_callback=None,
         debug=False,
     ):
@@ -77,7 +85,7 @@ class DPC:
         """
         self.config = config
         self.output_dim = output_dim
-
+        self.weights = weights
         self.data = data
 
         # DeePC Divide trajectory matrices into past and future
@@ -223,14 +231,14 @@ class DPC:
         )
 
         # Initializes block diagonal form of R = [R, R, ..., R] (NU*T, NU*T)
-        R_block = block_diag(tuple([r_k] * ctrl.prediction_horizon))
+        R_block = block_diag(tuple([self.weights.r_k] * ctrl.prediction_horizon))
 
         # Initializes block diagonal form of Rd = [Rd, ..., Rd] (NU*(T-1), NU*(T-1))
-        Rd_block = block_diag(tuple([r_dk] * (ctrl.prediction_horizon - 1)))
+        Rd_block = block_diag(tuple([self.weights.r_dk] * (ctrl.prediction_horizon - 1)))
 
         # Initializes block diagonal form of Q = [Q, Q, ..., Qf] (NX*T, NX*T)
-        Q_block = [q_k] * (ctrl.prediction_horizon - 1)
-        Q_block.append(q_fk)
+        Q_block = [self.weights.q_k] * (ctrl.prediction_horizon - 1)
+        Q_block.append(self.weights.q_fk)
         Q_block = block_diag(tuple(Q_block))
 
         # DeePC Initialize regularization weight

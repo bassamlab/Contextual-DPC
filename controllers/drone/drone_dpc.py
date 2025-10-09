@@ -4,7 +4,7 @@ from typing import Optional, Tuple
 import numpy as np
 from matplotlib import pyplot as plt, cm
 
-from controllers.base.dpc import DPC, dpc_data
+from controllers.base.dpc import DPC, dpc_data, DPCWeights
 from controllers.data_processing import (
     make_input_output_matrices,
     get_nparray_from_matrix,
@@ -39,6 +39,7 @@ class DroneDPC:
     ):
         self.cfg = cfg
         self.ctrl = self.cfg.controller  # shortcut for dot access
+
 
         self.total_loops = 0
         self.ref_time_s = 0.0
@@ -114,12 +115,19 @@ class DroneDPC:
                 )
 
         data_matrix = dpc_data(self.full_input_matrix, self.full_output_matrix)
+        self.dpc_weights = DPCWeights(
+            q_k=self.q_k,
+            q_fk=self.q_fk,
+            r_k=self.r_k,
+            r_dk=self.r_dk,
+        )
 
         self.dpc = DPC(
             debug=self.ctrl.debug,
             data=data_matrix,
             config=self.cfg,
             output_dim = self.output_dim,
+            weights=self.dpc_weights,
             constraint_callback=self.drone_constraints,
         )
 
