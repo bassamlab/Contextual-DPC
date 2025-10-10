@@ -361,14 +361,6 @@ class DPC:
         else:
             selected_indices = np.arange(self.selected_trajectory_count)
 
-        print("output_matrix_future param shape:", self.output_matrix_future.shape)
-        print("base_output_matrix_future shape:", self.base_output_matrix_future.shape)
-        print("full_output_matrix_future shape:", self.full_output_matrix_future.shape)
-        print("selected_indices:", selected_indices.shape, selected_indices)
-        stacked = np.hstack([self.base_output_matrix_future, self.full_output_matrix_future[:, selected_indices]])
-        print("stacked shape:", stacked.shape)
-
-
         if ctrl.persistently_exciting:
             self.input_matrix_past.value = np.hstack([self.base_input_matrix_past, self.full_input_matrix_past[:, selected_indices]])
             self.input_matrix_future.value = np.hstack([self.base_input_matrix_future, self.full_input_matrix_future[:, selected_indices]])
