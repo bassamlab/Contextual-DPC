@@ -323,7 +323,9 @@ class BaseDroneExperiment:
                 state=obs[j],
                 control=np.hstack(
                     [self.TARGET_POS[j][self.wp_counters[j], 0:2],
-                     self.INIT_XYZS[j, 2], self.INIT_RPYS[j, :], np.zeros(6)])
+                     self.INIT_XYZS[j, 2], self.INIT_RPYS[j, :], np.zeros(6)]),
+                target_rpy = self.target_rpy,
+                target_thrust = self.target_thrust,
             )
 
 
@@ -355,5 +357,6 @@ class BaseDroneExperiment:
                 reference_paths=self.TARGET_POS,  # list of ndarray, shape (NUM_WP, 3) per drone
                 reference_path_freq=self.cfg.experiments.control_freq_hz  # typically same as control freq
             )
+            self.logger.plot_targets()
         if self.verbose: print("[DEBUG] Experiment ended.")
 
