@@ -351,7 +351,7 @@ class BaseDroneExperiment:
         """
         if self.verbose: print("[DEBUG] Ending experiment. Saving logs and plotting if requested.")
         self.env.close()
-        self.logger.save_as_csv("dpc")
+        self.logger.save_as_csv(self.name)
         if self.cfg.plot:
             self.logger.plot(
                 reference_paths=self.TARGET_POS,  # list of ndarray, shape (NUM_WP, 3) per drone
