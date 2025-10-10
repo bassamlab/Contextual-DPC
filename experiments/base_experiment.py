@@ -23,7 +23,7 @@ from omegaconf import OmegaConf, DictConfig
 from hydra.core.hydra_config import HydraConfig
 import logging as hydralog
 
-from experiments.paths import DroneRandomSphericalPath
+from experiments.paths import DroneRandomSphericalPath, DroneRandomSineSuperpositionPath
 
 
 @hydra.main(config_path="config", config_name="config", version_base=None)
@@ -144,13 +144,25 @@ class BaseDroneExperiment:
         Extend to support more path types.
         """
         path_type = getattr(self.cfg.experiments, "path_type", "circular")
-        params = getattr(self.cfg.experiments, "pxath_params", {})
         if path_type == "circular":
+            params = getattr(self.cfg.path, "circular", {})
             self.path_function = DroneCircularPath(**params)
         elif path_type == "stationary":
-            self.path_function = DroneStationaryPath(**params)
+            pass #stationary does not have any parameters
         elif path_type == "random_spherical":
+            params = getattr(self.cfg.path, "random_spherical", {})
             self.path_function = DroneRandomSphericalPath(**params)
+        elif path_type == "random_sine_superposition":
+            params = getattr(self.cfg.path, "random_sine_superposition", {})
+            self.path_function = DroneRandomSineSuperpositionPath(**params)
+        elif path_type == "DroneSuperposedPath":
+            params = getattr(self.cfg.path, "DroneSuperposedPath", {})
+            sin_params = getattr(self.cfg.path, "random_sine_superposition", {})
+            spherical_params = getattr(self.cfg.path, "random_spherical", {})
+            self.path_function = DroneSuperposedPath(
+                sine_params = sin_params,
+                spherical_params = spherical_params,
+                sine_scale=params.get("sine_scale", 1.0), spherical_scale=params.get("spherical_scale", 1.0))
         else:
             raise ValueError(f"Unknown path_type: {path_type}")
 

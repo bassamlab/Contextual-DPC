@@ -15,10 +15,6 @@ class CollectPEData(BaseDroneExperiment):
         super().__init__(cfg)
         self.data_rows = [] #aditional tracking variable
 
-        #overriding path settings by data collection settings (temporary fix)
-        self.cfg.experiments.path_type = self.cfg.collect_data.path_type
-        self.cfg.experiments.path_params = self.cfg.collect_data.path_params
-
     def setup_data_and_planner(self):
         """
         Function is not necessary as this function is used to generate data

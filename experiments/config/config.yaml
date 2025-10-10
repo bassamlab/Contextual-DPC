@@ -5,6 +5,7 @@ defaults:
   - collect_data/default
   - controller/drone_dpc
   - experiments/base_drone_experiment  # points to your experiment config which overrides the above configuration
+  - path/params
   - _self_  # ensures config.yaml is loaded last (can override previous configs)
 
 # 2. Global parameters
