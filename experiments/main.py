@@ -1,6 +1,6 @@
 import hydra
 from experiments.base_experiment import BaseDroneExperiment
-from experiments.drone_new import ClosedLoopControl, ClosedLoopPrediction, CollectPEData
+from experiments.drone_new import *
 from omegaconf import DictConfig
 
 
@@ -10,8 +10,10 @@ def main(cfg: DictConfig) -> None:
     """
     Loads configuration (merging dataclass, YAML, CLI), starts experiment.
     """
-    experiment = ClosedLoopPrediction(cfg)
-    experiment.run()
+    #experiment = ClosedLoopPrediction(cfg)
+    #experiment.run()
+
+    DeePCprediction(cfg)
 
 if __name__ == "__main__":
     main()

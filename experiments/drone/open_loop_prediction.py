@@ -6,7 +6,7 @@ import numpy as np
 from matplotlib import pyplot as plt
 
 from controllers.base.dpc import dpc_data
-from controllers.base. dpc_predictor import DPCPredictor
+from controllers.base.dpc_predictor import DPCPredictor
 from controllers.data_processing import contextual_sampling, random_sampling, make_input_output_matrices, read_data, \
     normalize_data, normalize_inputs, normalize_outputs, denormalize_outputs
 from controllers.drone.configs import drone_dpc_config
