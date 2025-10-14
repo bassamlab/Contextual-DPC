@@ -16,3 +16,10 @@ logging:
 # 3. Other common settings
 plot: true
 verbose: true
+
+# 4. Experiment selection
+# mode: "config" -> use name below
+# mode: "interactive" -> show console menu at runtime
+experiment:
+  mode: "config"         # "config" or "interactive"
+  name: "ClosedLoopPrediction"  # name of the experiment class to run (e.g. DeePCprediction, ClosedLoopPrediction, BaseDroneExperiment)

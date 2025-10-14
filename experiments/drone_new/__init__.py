@@ -8,3 +8,13 @@ __al__ = ['ClosedLoopPrediction',
           'CollectPEData',
           'DeePCprediction',
 ]
+
+
+# Mapping used by the main runner to instantiate experiments by name.
+# Keys are class names (strings), values are the class objects.
+AVAILABLE_EXPERIMENTS = {
+    "ClosedLoopPrediction": ClosedLoopPrediction,
+    "ClosedLoopControl": ClosedLoopControl,
+    "CollectPEData": CollectPEData,
+    "DeePCprediction": DeePCprediction,
+}

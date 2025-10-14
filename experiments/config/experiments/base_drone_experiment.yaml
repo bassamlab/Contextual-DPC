@@ -5,11 +5,11 @@ num_drones: 1
 physics: "pyb"
 
 #simulation configurations
-duration_sec: 2
+duration_sec: 20
 obstacles: false
 
 #Controller parameters
-simulation_freq_hz: 250
+simulation_freq_hz: 1000
 control_freq_hz: 250
 planner_freq_hz: 50
 
