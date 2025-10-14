@@ -416,7 +416,7 @@ class DPC:
 
         # Solve the optimization problem in CVXPY
         self.dpc_problem.solve(
-            solver=cvxpy.OSQP, verbose=self.config.verbose, warm_start=True, ignore_dpp=True
+            solver=cvxpy.OSQP, verbose=self.config.controller.debug, warm_start=True, ignore_dpp=True
         )
 
         if (
