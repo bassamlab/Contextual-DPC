@@ -1,178 +1,382 @@
-import os
+#!/usr/bin/env python3
+"""
+DeePCprediction
+
+Hydra-friendly entrypoint to evaluate DroneDPC prediction quality on unseen data.
+
+This file provides:
+ - DeePCprediction(cfg, ...) : main callable that accepts a Hydra DictConfig (dot-accessible)
+ - It now uses the same simple data-loading logic as your BaseDroneExperiment:
+     * find the latest file matching data/drone/inputs_outputs*.csv
+     * read it with controllers.data_processing.read_data
+     * remove the first two columns (time and drone index) to match experiment usage
+
+ - Splits data into train/test, builds DroneDPC on training data, runs sliding-window
+   predictions on test data, saves matrices/predictions, and returns metrics.
+"""
+
 from copy import deepcopy
+import os
 from math import floor
+from typing import Optional, Dict, Any
 
 import numpy as np
-from matplotlib import pyplot as plt
+import matplotlib.pyplot as plt
+from omegaconf import DictConfig, OmegaConf
+from hydra.core.hydra_config import HydraConfig
 
-from controllers.base.dpc import dpc_data
-from controllers.base.dpc_predictor import DPCPredictor, DPCConfig
-from controllers.data_processing import contextual_sampling, random_sampling, make_input_output_matrices, read_data, \
-    normalize_data, normalize_inputs, normalize_outputs, denormalize_outputs
-from controllers.drone.configs import drone_dpc_config
-from controllers.drone.drone_data_processing import align_drone_outputs, align_drone_data, \
-    unalign_drone_outputs
+# Project imports - these must be importable from your project root
+from controllers.drone.drone_dpc import DroneDPC
+from controllers.data_processing import read_data, make_input_output_matrices, make_control_affine_input_output_matrices
 
-TRAINING_FRAC = 0.6
 
-def DeePCprediction(cfg):
-    """" I need to put a better description here.
+# --------------------------
+# Helpers: simple data loading (mirrors BaseDroneExperiment)
+# --------------------------
+def _find_latest_inputs_outputs_file(data_dir: str = "data/drone") -> Optional[str]:
     """
-    ctrl = cfg.controller #shorter name for controller settings
-    #loading data
-    if cfg.verbose: print("[DEBUG] Setting up data")
-    numbers_filenames = [int(''.join(filter(str.isdigit, f))) for f in os.listdir('data/drone')
-                     if f.startswith('inputs_outputs') and f.endswith('.csv')]
-    latest_data_file = f'data/drone/inputs_outputs{max(numbers_filenames)}.csv'
-    data_matrix = read_data(latest_data_file)
-    if cfg.verbose: print(f"[DEBUG] Latest data file: {latest_data_file}")
-    #data_matrix = read_data(f'data/drone/inputs_outputs12.csv')
-
-    training_size = floor(TRAINING_FRAC * len(data_matrix))
-
-
-
-    #splitting data in training and test data
-    training_input_matrix, training_output_matrix = make_input_output_matrices(data_matrix[:training_size, :],
-                                                                               ctrl.initialization_horizon,
-                                                                               ctrl.prediction_horizon, number_of_inputs=ctrl.num_inputs)
-    test_input_matrix, test_output_matrix = make_input_output_matrices(data_matrix[training_size:, :],
-                                                                               ctrl.initialization_horizon,
-                                                                               ctrl.prediction_horizon, number_of_inputs=ctrl.num_inputs)
-
-
-    #applying options onto training data
-    # DeePC Normalize initial positions to always be [0, 0]
-    #if ctrl.alignment:
-    #    _, training_output_matrix = align_drone_data(0, training_output_matrix ,ctrl.initialization_horizon, ctrl.num_outputs)
-    if ctrl.normalization:
-        training_input_matrix, training_output_matrix, input_mean, input_std, output_mean, output_std = normalize_data(training_input_matrix, training_output_matrix, ctrl.initialization_horizon, ctrl.num_inputs, ctrl.num_outputs)
-
-
-    data = dpc_data(training_input_matrix, training_output_matrix)
-
-    config = DPCConfig()
-    config.NUM_TRAJECTORIES = ctrl.num_trajectories
-    config.NUM_TRAJ = ctrl.num_traj
-    config.LAMBDA_G = ctrl.lambda_g
-    config.LAMBDA_SIGMA = ctrl.lambda_sigma
-    config.NUM_OUTPUTS = ctrl.num_outputs
-    config.NUM_INPUTS = ctrl.num_inputs
-    config.PREDICTION_HORIZON = ctrl.prediction_horizon
-    config.INITIALIZATION_HORIZON = ctrl.initialization_horizon
-    config.DTK = ctrl.dtk
-    predictor = DPCPredictor(data, config)
-
-    # shuffled_indices = np.random.permutation(test_output_matrix.shape[1])
-    # shuffled_indices = np.arange(test_output_matrix.shape[1])
-    shuffled_indices = np.arange(100)
-
-    for i in shuffled_indices:
-        initial_inputs = test_input_matrix[:ctrl.num_inputs*ctrl.initialization_horizon, i]
-        initial_outputs = test_output_matrix[:ctrl.num_outputs*ctrl.initialization_horizon, i]
-        future_inputs = test_input_matrix[ctrl.num_inputs*ctrl.initialization_horizon:, i]
-        measured_outputs = test_output_matrix[ctrl.num_outputs * ctrl.initialization_horizon:, i]
-
-        normalized_initial_inputs = deepcopy(initial_inputs)
-        normalized_initial_outputs = deepcopy(initial_outputs)
-        normalized_initial_outputs = normalized_initial_outputs.reshape(ctrl.num_outputs,
-                                                                        ctrl.initialization_horizon, order='F')
-        normalized_future_inputs = deepcopy(future_inputs)
-
-        if ctrl.alignment:
-            x0 = initial_outputs[-3:]
-            normalized_initial_outputs = align_drone_outputs(normalized_initial_outputs, 0, x0, ctrl.num_outputs)
-        if ctrl.normalization:
-            normalized_initial_inputs = normalize_inputs(normalized_initial_inputs, input_mean, input_std, ctrl.num_inputs)
-            normalized_initial_outputs = normalize_outputs(normalized_initial_outputs, output_mean, output_std, ctrl.num_outputs)
-
-            normalized_future_inputs = normalize_inputs(normalized_future_inputs, input_mean, input_std, ctrl.num_inputs)
-
-
-        if ctrl.sampling == "contextual":
-            selected_indices = contextual_sampling(training_output_matrix[:ctrl.initialization_horizon*ctrl.num_outputs], normalized_initial_outputs.T.ravel(),normalized_initial_outputs.T.ravel(), initial_outputs,ctrl.num_traj)
-            data.input_matrix = training_input_matrix[:, selected_indices]
-            data.output_matrix = training_output_matrix[:, selected_indices]
-        else:
-            data.input_matrix = training_input_matrix
-            data.output_matrix = training_output_matrix
-
-        predicted_outputs, g = predictor.predict_outputs(normalized_initial_inputs, normalized_initial_outputs, normalized_future_inputs)
-
-        if ctrl.normalization:
-            predicted_outputs = denormalize_outputs(predicted_outputs, output_mean, output_std)
-        if ctrl.alignment:
-            predicted_outputs = unalign_drone_outputs(predicted_outputs, x0)
-
-        error = np.linalg.norm(measured_outputs.reshape(ctrl.num_outputs, ctrl.prediction_horizon, order='F') - predicted_outputs)
-
-        plot_trajectories(initial_outputs, measured_outputs, predicted_outputs, ctrl.prediction_horizon, label_suffix=f" (Iteration {i})")
-
-    print(error)
-
-
-def plot_trajectories(initial_outputs, measured_outputs, predicted_outputs, horizon, label_suffix=""):
+    Simple helper that mimics the logic in BaseDroneExperiment.setup_data_and_planner:
+    - looks for files starting with 'inputs_outputs' and ending with '.csv' in data_dir
+    - extracts the numeric part and returns the path to the file with the largest number
+    Returns None if directory missing or no match found.
     """
-    Plot 2D XY trajectories of initial, measured, and predicted data.
+    if not data_dir or not os.path.isdir(data_dir):
+        return None
+    files = [
+        f for f in os.listdir(data_dir)
+        if f.startswith("inputs_outputs") and f.endswith(".csv")
+    ]
+    if not files:
+        return None
+    numbers = []
+    for f in files:
+        digits = ''.join(filter(str.isdigit, f))
+        try:
+            numbers.append(int(digits))
+        except Exception:
+            # skip files without a clear numeric suffix
+            continue
+    if not numbers:
+        return None
+    latest_idx = max(numbers)
+    latest_name = f"inputs_outputs{latest_idx}.csv"
+    return os.path.join(data_dir, latest_name)
 
-    Parameters:
-    - initial_outputs: flat array with format [x1, y1, v1, yaw1, ..., xT, yT, vT, yawT]
-    - measured_outputs: flat array with same format as above
-    - predicted_outputs: 2D array of shape (4, N), where rows are [x, y, v, yaw]
-    - horizon: number of time steps in the initial_outputs
-    - label_suffix: optional string to add to plot labels for clarity
-    """
-    # Extract x and y from initial_outputs
-    initial_outputs = np.array(initial_outputs)
-    measured_outputs = np.array(measured_outputs)
-    predicted_outputs = np.array(predicted_outputs)
 
-    x_init = initial_outputs[0::3][:horizon]
-    y_init = initial_outputs[1::3][:horizon]
-    z_init = initial_outputs[2::3][:horizon]
-
-    x_meas = measured_outputs[0::3]
-    y_meas = measured_outputs[1::3]
-    z_meas = measured_outputs[2::3]
-
-    x_pred = predicted_outputs[0]
-    y_pred = predicted_outputs[1]
-    z_pred = predicted_outputs[2]
-
-    fig = plt.figure(figsize=(10, 7))
-    ax = fig.add_subplot(111, projection='3d')
-
-    ax.plot(x_init, y_init, z_init, 'bo-', label=f"Initial Trajectory{label_suffix}")
-    ax.plot(x_meas, y_meas, z_meas, 'gx-', label=f"Measured Trajectory{label_suffix}")
-    ax.plot(x_pred, y_pred, z_pred, 'r.--', label=f"Predicted Trajectory{label_suffix}")
-
-    set_axes_equal(ax)
-
-    ax.set_xlabel("X [m]")
-    ax.set_ylabel("Y [m]")
-    ax.set_zlabel("Z [m]")
-    ax.set_title("3D Trajectory Comparison")
-    ax.legend()
-    ax.grid(True)
-    plt.tight_layout()
-    plt.show()
-
+# --------------------------
+# Plotting utilities
+# --------------------------
 def set_axes_equal(ax):
     """Set equal scaling for 3D plots in matplotlib."""
     x_limits = ax.get_xlim3d()
     y_limits = ax.get_ylim3d()
     z_limits = ax.get_zlim3d()
-
     x_range = abs(x_limits[1] - x_limits[0])
     x_middle = np.mean(x_limits)
     y_range = abs(y_limits[1] - y_limits[0])
     y_middle = np.mean(y_limits)
     z_range = abs(z_limits[1] - z_limits[0])
     z_middle = np.mean(z_limits)
-
     max_range = max(x_range, y_range, z_range)
-
     ax.set_xlim3d([x_middle - max_range / 2, x_middle + max_range / 2])
     ax.set_ylim3d([y_middle - max_range / 2, y_middle + max_range / 2])
     ax.set_zlim3d([z_middle - max_range / 2, z_middle + max_range / 2])
 
+
+def plot_prediction_example(preds, trues, init_outputs=None, label_suffix="", show_3d=True):
+    """
+    preds, trues: arrays shape (num_outputs, horizon)
+    init_outputs: optional initial outputs (num_outputs, init_h) to show continuity
+    """
+    num_outputs, T = preds.shape
+    t = np.arange(T)
+
+    # per-axis subplots (up to 3)
+    cols = min(num_outputs, 3)
+    plt.figure(figsize=(4 * cols, 3))
+    for k in range(cols):
+        ax = plt.subplot(1, cols, k + 1)
+        ax.plot(t, preds[k, :], 'b--o', label='pred')
+        ax.plot(t, trues[k, :], 'r-', label='true')
+        ax.set_xlabel('horizon step')
+        ax.set_title(f'Output {k} {label_suffix}')
+        ax.grid(True)
+        ax.legend()
+    plt.tight_layout()
+
+    # 3D trajectory if at least 3 outputs
+    if show_3d and num_outputs >= 3:
+        fig = plt.figure(figsize=(6, 6))
+        ax = fig.add_subplot(111, projection='3d')
+        ax.plot(preds[0, :], preds[1, :], preds[2, :], 'b--o', label='pred')
+        ax.plot(trues[0, :], trues[1, :], trues[2, :], 'r-', label='true')
+        if init_outputs is not None and init_outputs.shape[1] > 0:
+            # show last initial point
+            last_init = init_outputs[:, -1]
+            ax.scatter(last_init[0], last_init[1], last_init[2], c='g', marker='x', s=50, label='init last')
+        set_axes_equal(ax)
+        ax.set_xlabel("X")
+        ax.set_ylabel("Y")
+        ax.set_zlabel("Z")
+        ax.set_title(f"3D prediction vs true {label_suffix}")
+        ax.legend()
+        plt.tight_layout()
+    plt.show()
+
+
+# --------------------------
+# Core evaluation routine
+# --------------------------
+def run_deepc_prediction(
+    data: np.ndarray,
+    cfg: DictConfig,
+    out_dir: str,
+    train_frac: float = 0.6,
+    sample_step: int = 1,
+    visualize: bool = True,
+    max_plot_examples: int = 3,
+) -> Dict[str, Any]:
+    """
+    Core routine that performs the training/test split, constructs DroneDPC,
+    runs sliding-window predictions, saves matrices/predictions, and returns metrics.
+    """
+    os.makedirs(out_dir, exist_ok=True)
+
+    ctrl = cfg.controller
+    init_h = int(ctrl.initialization_horizon)
+    pred_h = int(ctrl.prediction_horizon)
+    num_inputs = int(ctrl.num_inputs)
+    num_outputs = int(ctrl.num_outputs)
+    control_affine = bool(getattr(ctrl, "control_affine", False))
+
+    # Trim possible leading time/drone-index columns (mirrors your experiments code)
+    if data.shape[1] > (num_inputs + num_outputs):
+        # assume first two are time and drone idx like in your experiment pipeline
+        data = data[:, 2:]
+
+    N = data.shape[0]
+    if N < (init_h + pred_h + 1):
+        raise ValueError(f"Not enough rows ({N}) for initialization_horizon {init_h} + prediction_horizon {pred_h}")
+
+    train_len = int(floor(N * train_frac))
+    if N - train_len < (init_h + pred_h):
+        raise ValueError("Not enough test data after splitting: reduce train_frac or add more data")
+
+    train_raw = data[:train_len, :]
+    test_raw = data[train_len - init_h:, :]  # include overlap so we can build the first initial window
+
+    # Build training matrices via DroneDPC setup (planner builds matrices internally)
+    planner = DroneDPC(train_raw, cfg)
+
+    # Save training matrices (these are the processed matrices used by the planner)
+    training_input_matrix = planner.full_input_matrix
+    training_output_matrix = planner.full_output_matrix
+    np.save(os.path.join(out_dir, "training_input_matrix.npy"), training_input_matrix)
+    np.save(os.path.join(out_dir, "training_output_matrix.npy"), training_output_matrix)
+
+    # If normalization was enabled inside planner, save normalization stats
+    if getattr(ctrl, "normalization", False):
+        try:
+            np.savez(
+                os.path.join(out_dir, "normalization_stats.npz"),
+                input_mean=planner.input_mean,
+                input_std=planner.input_std,
+                output_mean=planner.output_mean,
+                output_std=planner.output_std,
+            )
+        except Exception:
+            # ignore if attributes not present
+            pass
+
+        # Build test matrices using the project's helper so shapes match expected DPC format.
+        # If control-affine, use affine version to match planner expectations.
+        if control_affine:
+            test_input_matrix, test_output_matrix = make_control_affine_input_output_matrices(
+                test_raw,
+                init_h,
+                pred_h,
+                num_inputs,
+            )
+        else:
+            test_input_matrix, test_output_matrix = make_input_output_matrices(
+                test_raw,
+                init_h,
+                pred_h,
+                num_inputs,
+            )
+
+    np.save(os.path.join(out_dir, "test_input_matrix.npy"), test_input_matrix)
+    np.save(os.path.join(out_dir, "test_output_matrix.npy"), test_output_matrix)
+
+    # Slide through test_raw contiguous windows and generate predictions
+    test_start_row = init_h  # relative to test_raw (we included overlap)
+    test_end_row = test_raw.shape[0] - pred_h + 1
+
+    predicted_list = []
+    measured_list = []
+    init_inputs_list = []
+    init_outputs_list = []
+    indices = []
+    examples_for_plot = []
+
+    for t_rel in range(test_start_row, test_end_row, sample_step):
+        init_window = test_raw[t_rel - init_h:t_rel, :]  # shape (init_h, features)
+        future_window = test_raw[t_rel:t_rel + pred_h, :]  # shape (pred_h, features)
+
+        # Build initial inputs & outputs (raw)
+        initial_inputs = init_window[:, :num_inputs].T.copy()  # (num_inputs, init_h)
+        initial_outputs_raw = init_window[:, num_inputs:num_inputs + num_outputs].T.copy()  # (num_outputs, init_h)
+
+        # For control-affine planners, DroneDPC expects initial_outputs to include inputs
+        # appended to outputs (output_dim = num_outputs + num_inputs). Stack them.
+        if control_affine:
+            # Ensure shapes match: both have second axis init_h
+            if initial_inputs.shape[1] != initial_outputs_raw.shape[1]:
+                raise RuntimeError("Initialization horizon mismatch between inputs and outputs")
+            initial_outputs = np.vstack([initial_outputs_raw, initial_inputs])  # (num_outputs+num_inputs, init_h)
+        else:
+            initial_outputs = initial_outputs_raw  # (num_outputs, init_h)
+
+        # reference trajectory: only state outputs are provided (num_outputs x pred_h)
+        # DroneDPC.pad_reference_trajectory will pad rows to planner.output_dim if needed.
+        reference_traj = future_window[:, num_inputs:num_inputs + num_outputs].T.copy()  # (num_outputs, pred_h)
+
+        try:
+            roll, pitch, yaw, thrust, x_pred, y_pred, z_pred = planner.plan(
+                initial_inputs=initial_inputs,
+                initial_outputs=initial_outputs,
+                reference_trajectory=reference_traj,
+            )
+        except Exception as e:
+            # skip failures but log the index and the exception
+            print(f"planner.plan() failed at test index {t_rel} with exception: {e}")
+            continue
+
+        # Assemble predicted output matrix (num_outputs, pred_h).
+        # Planner returns x,y,z as arrays; for control_affine these are still position rows.
+        preds = np.vstack([x_pred, y_pred, z_pred])[:num_outputs, :]
+        trues = future_window[:, num_inputs:num_inputs + num_outputs].T.copy()  # (num_outputs, pred_h)
+
+        predicted_list.append(preds)
+        measured_list.append(trues)
+        init_inputs_list.append(initial_inputs)
+        init_outputs_list.append(initial_outputs)
+        # map to original-data row index of prediction start
+        indices.append(t_rel + (train_len - init_h))
+
+        if visualize and len(examples_for_plot) < max_plot_examples:
+            examples_for_plot.append((deepcopy(preds), deepcopy(trues), deepcopy(initial_outputs), indices[-1]))
+
+    if not predicted_list:
+        raise RuntimeError("No predictions were generated from the test data windows.")
+
+    predicted_arr = np.stack(predicted_list, axis=0)  # (num_examples, num_outputs, pred_h)
+    measured_arr = np.stack(measured_list, axis=0)
+    init_inputs_arr = np.stack(init_inputs_list, axis=0)
+    init_outputs_arr = np.stack(init_outputs_list, axis=0)
+    indices_arr = np.array(indices, dtype=int)
+
+    # Save predictions
+    predictions_file = os.path.join(out_dir, "predictions.npz")
+    np.savez(
+        predictions_file,
+        indices=indices_arr,
+        predicted_outputs=predicted_arr,
+        measured_outputs=measured_arr,
+        initial_inputs=init_inputs_arr,
+        initial_outputs=init_outputs_arr,
+    )
+
+    # Compute metrics
+    err = predicted_arr - measured_arr  # shape (num_examples, num_outputs, pred_h)
+    mse_per_axis = np.mean(err ** 2, axis=(0, 2))  # per-output averaged across examples and horizon
+    rmse_per_axis = np.sqrt(mse_per_axis)
+    mae_per_axis = np.mean(np.abs(err), axis=(0, 2))
+    overall_rmse = np.sqrt(np.mean(err ** 2))
+    overall_mae = np.mean(np.abs(err))
+
+    # Visualize example predictions if requested
+    if visualize and examples_for_plot:
+        for preds, trues, init_outs, abs_idx in examples_for_plot:
+            label_suffix = f"(start_row {abs_idx})"
+            plot_prediction_example(preds, trues, init_outputs=init_outs, label_suffix=label_suffix)
+
+    return {
+        "rmse_per_axis": rmse_per_axis,
+        "mae_per_axis": mae_per_axis,
+        "overall_rmse": overall_rmse,
+        "overall_mae": overall_mae,
+        "num_examples": predicted_arr.shape[0],
+        "saved_files": {
+            "training_input_matrix": os.path.join(out_dir, "training_input_matrix.npy"),
+            "training_output_matrix": os.path.join(out_dir, "training_output_matrix.npy"),
+            "test_input_matrix": os.path.join(out_dir, "test_input_matrix.npy"),
+            "test_output_matrix": os.path.join(out_dir, "test_output_matrix.npy"),
+            "predictions": predictions_file,
+        },
+    }
+
+
+# --------------------------
+# Hydra-friendly top-level entrypoint (uses simple data loading)
+# --------------------------
+def DeePCprediction(cfg: DictConfig,
+                    out_dir_override: Optional[str] = None,
+                    train_frac: Optional[float] = None,
+                    sample_step: Optional[int] = None,
+                    visualize: bool = False,
+                    max_plot_examples: int = 3) -> Dict[str, Any]:
+    """
+    Hydra-friendly entrypoint.
+
+    Uses the simple data-loading logic from BaseDroneExperiment:
+      - looks for the latest file in cfg.data_dir if present, else data/drone
+      - reads it with read_data and removes first two columns (time, drone idx)
+
+    Args:
+        cfg: Hydra/OmegaConf DictConfig (dot-accessible)
+        out_dir_override: optional override for output dir
+        train_frac, sample_step, visualize, max_plot_examples: same as run_deepc_prediction
+
+    Returns:
+        dict with metrics and saved file paths (same structure as run_deepc_prediction).
+    """
+    # Accept plain dicts too
+    if not isinstance(cfg, DictConfig):
+        cfg = OmegaConf.create(cfg)
+
+    # Determine data directory (prefer cfg.experiments.data_dir or cfg.data_dir if present)
+    data_dir = None
+    if hasattr(cfg, "experiments") and isinstance(cfg.experiments, DictConfig):
+        data_dir = getattr(cfg.experiments, "data_dir", None)
+    if data_dir is None:
+        data_dir = getattr(cfg, "data_dir", None)
+
+    # default fallback to "data/drone" if cfg doesn't specify
+    data_dir = data_dir or "data/drone"
+    latest = _find_latest_inputs_outputs_file(data_dir)
+    if latest is None:
+        raise FileNotFoundError(f"No inputs_outputs*.csv files found in {data_dir}")
+
+    # Load using project's read_data and drop first two columns to match BaseDroneExperiment
+    data = read_data(latest)
+    if data.shape[1] > 2:
+        data = data[:, 2:]
+    else:
+        # If file doesn't have extra cols, keep as-is
+        data = data
+
+    out_dir = HydraConfig.get().run.dir #retreiving hydra output directory
+    train_frac = train_frac if (train_frac is not None) else 0.6
+    sample_step = sample_step if (sample_step is not None) else 1
+
+    results = run_deepc_prediction(
+        data=data,
+        cfg=cfg,
+        out_dir=out_dir,
+        train_frac=train_frac,
+        sample_step=sample_step,
+        visualize=visualize,
+        max_plot_examples=max_plot_examples,
+    )
+    return results

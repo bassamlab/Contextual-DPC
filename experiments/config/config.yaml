@@ -9,7 +9,7 @@ defaults:
   - _self_  # ensures config.yaml is loaded last (can override previous configs)
 
 # 2. Global parameters
-output_folder: "results"
+data_dir: "data/drone"
 logging:
   level: "INFO"
 
