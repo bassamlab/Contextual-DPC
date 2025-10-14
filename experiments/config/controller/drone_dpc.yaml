@@ -36,6 +36,6 @@ q_fk:  # final state error matrix, penalty for the final state constraints: [x, 
 sampling: contextual  # Data sampling method
 normalization: true  # Normalize data if True
 alignment: true      # Align outputs if True
-control_affine: true
+control_affine: false
 persistently_exciting: false
-debug: false
+debug: true

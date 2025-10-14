@@ -98,7 +98,6 @@ class DPC:
         self.full_output_matrix_past = self.data.output_matrix[
             : self.config.controller.initialization_horizon * self.output_dim
         ]
-        #todo somewhere the later matrix dimension turns into (241,)
         self.full_output_matrix_future = self.data.output_matrix[
             self.config.controller.initialization_horizon * self.output_dim:
         ]

@@ -31,6 +31,7 @@ def align_drone_data(
         trajectory[1::num_outputs] -= init_pos[1]  # y
         trajectory[2::num_outputs] -= init_pos[2] - 1  # z
 
+    #todo make this plot a debug option, and use this plot in the data generation part
     plot_drone_trajectories(output_matrix, num_outputs)
     return input_matrix, output_matrix
 
