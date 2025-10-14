@@ -324,7 +324,7 @@ def DeePCprediction(cfg: DictConfig,
                     out_dir_override: Optional[str] = None,
                     train_frac: Optional[float] = None,
                     sample_step: Optional[int] = None,
-                    visualize: bool = False,
+                    visualize: bool = True,
                     max_plot_examples: int = 3) -> Dict[str, Any]:
     """
     Hydra-friendly entrypoint.
