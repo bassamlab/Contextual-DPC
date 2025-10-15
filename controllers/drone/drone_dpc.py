@@ -2,7 +2,10 @@ from copy import deepcopy
 from typing import Optional, Tuple
 
 import numpy as np
-from matplotlib import pyplot as plt, cm
+import matplotlib.pyplot as plt
+from matplotlib import cm
+from mpl_toolkits.mplot3d import Axes3D  # noqa: F401
+from matplotlib.lines import Line2D
 
 from controllers.base.dpc import DPC, dpc_data, DPCWeights
 from controllers.data_processing import (
@@ -272,52 +275,145 @@ class DroneDPC:
         return constraints
 
     def debug_plot(
-        self,
-        reference_trajectory,
-        initial_inputs,
-        initial_outputs,
-        inputs,
-        outputs,
-        num_outputs,
-        output_matrix_past=None,
-        output_matrix_future=None,
+            self,
+            reference_trajectory,
+            initial_inputs,
+            initial_outputs,
+            inputs,
+            outputs,
+            num_outputs,
+            output_matrix_past=None,
+            output_matrix_future=None,
+            max_point_labels=20,
+            annotate_points=True,
     ):
-        fig = plt.figure(figsize=(10, 7))
-        ax = fig.add_subplot(111, projection="3d")
+        """
+        Improved debug plotting helper for 3D trajectories.
 
+        - Fixes a bug where the output trajectory was plotted multiple times.
+        - Adds more data labels (configurable with max_point_labels).
+        - Draws arrows showing direction along the predicted/output trajectory.
+        - Labels start, intermediate, and end points (sparsified to avoid clutter).
+        - Colors the initial and predicted segments with a continuous colormap.
+        - Plots samples from output_matrix_past / output_matrix_future and labels
+          their start/end points lightly.
+        - Adds a clean legend using proxy artists.
+
+        Parameters max_point_labels and annotate_points are optional helpers to
+        control labeling density and whether to annotate at all.
+        """
+        # Convert to arrays
         ref = np.array(reference_trajectory)
         ini = np.array(initial_outputs)
         out = np.array(outputs)
 
-        T_ini = ini.shape[1]
-        T_out = out.shape[1]
+        # Basic dims
+        T_ini = ini.shape[1] if ini.ndim == 2 else 0
+        T_out = out.shape[1] if out.ndim == 2 else 0
 
-        cmap = cm.get_cmap("plasma", T_ini + T_out)
-        colors_ini = cmap(np.linspace(0.0, 0.5, T_ini))
-        colors_out = cmap(np.linspace(0.5, 1.0, T_out))
+        fig = plt.figure(figsize=(11, 8))
+        ax = fig.add_subplot(111, projection="3d")
 
-        for i in range(T_ini - 1):
-            ax.plot(
-                ini[0, i: i + 2],
-                ini[1, i: i + 2],
-                ini[2, i: i + 2],
-                color=colors_ini[i],
+        # Colormaps for initial vs predicted/out
+        cmap = cm.get_cmap("plasma", max(4, T_ini + T_out))
+        colors_ini = cmap(np.linspace(0.0, 0.45, max(1, T_ini)))
+        colors_out = cmap(np.linspace(0.55, 1.0, max(1, T_out)))
+
+        # Plot initial trajectory segments and scatter (if present)
+        if T_ini > 0:
+            # Line segments with per-step colors
+            for i in range(max(0, T_ini - 1)):
+                ax.plot(
+                    ini[0, i: i + 2],
+                    ini[1, i: i + 2],
+                    ini[2, i: i + 2],
+                    color=colors_ini[i],
+                    linewidth=1.8,
+                )
+            # Scatter initial points
+            ax.scatter(
+                ini[0, :],
+                ini[1, :],
+                ini[2, :],
+                color=colors_ini,
+                s=30,
+                depthshade=True,
+                label="Initial Outputs",
+                alpha=0.9,
             )
 
-        for i in range(T_out - 1):
-            ax.plot(out[0, :], out[1, :], out[2, :], color=colors_out[i])
+        # Plot predicted/output trajectory properly (not repeating same full line)
+        if T_out > 0:
+            # Plot each small segment with its own color to show time progression
+            for i in range(max(0, T_out - 1)):
+                ax.plot(
+                    out[0, i: i + 2],
+                    out[1, i: i + 2],
+                    out[2, i: i + 2],
+                    color=colors_out[i],
+                    linewidth=2.0,
+                )
 
-        goal = np.array([ref[0][0], ref[1][0], ref[2][0]])
+            # Scatter/markers along the output trajectory
+            ax.scatter(
+                out[0, :],
+                out[1, :],
+                out[2, :],
+                color=colors_out,
+                s=40,
+                marker="o",
+                label="Predicted Outputs",
+                alpha=0.95,
+                edgecolor="k",
+                linewidth=0.2,
+            )
+
+            # Add directional arrows (quivers) at a few points to indicate motion direction
+            # Choose at most 8 arrows spaced along the trajectory
+            num_arrows = min(8, max(1, T_out - 1))
+            if T_out > 1:
+                idxs = np.linspace(0, T_out - 2, num_arrows).astype(int)
+                for i in idxs:
+                    start = out[:, i]
+                    end = out[:, i + 1]
+                    vec = end - start
+                    # scale down for visibility
+                    ax.quiver(
+                        start[0],
+                        start[1],
+                        start[2],
+                        vec[0],
+                        vec[1],
+                        vec[2],
+                        length=1.0,
+                        normalize=False,
+                        color=colors_out[i],
+                        arrow_length_ratio=0.3,
+                        linewidth=1.0,
+                        alpha=0.9,
+                    )
+
+        # Plot reference goal (assumes ref shape [3, ...] or [[x],[y],[z]])
+        try:
+            goal = np.array([ref[0][0], ref[1][0], ref[2][0]])
+        except Exception:
+            # Fallback: try flatten
+            ref_flat = np.asarray(ref).reshape(3, -1)
+            goal = ref_flat[:, 0]
         ax.scatter(
             goal[0],
             goal[1],
             goal[2],
             color="black",
             label="Reference Goal",
-            s=50,
-            marker="x",
+            s=80,
+            marker="X",
         )
+        # label the goal
+        if annotate_points:
+            ax.text(goal[0], goal[1], goal[2], "  Goal", color="black", fontsize=9)
 
+        # Plot samples from output_matrix_past (if provided)
         if output_matrix_past is not None:
             T_p = output_matrix_past.shape[0] // num_outputs
             for i in range(output_matrix_past.shape[1]):
@@ -327,10 +423,16 @@ class DroneDPC:
                     traj[:, 1],
                     traj[:, 2],
                     color="gray",
-                    alpha=0.3,
+                    alpha=0.35,
                     linewidth=0.8,
+                    label="_nolegend_" if i > 0 else "Past Samples",
                 )
+                # lightly mark start/end of each sample
+                if annotate_points:
+                    ax.scatter(traj[0, 0], traj[0, 1], traj[0, 2], color="gray", s=10, alpha=0.6)
+                    ax.scatter(traj[-1, 0], traj[-1, 1], traj[-1, 2], color="gray", s=10, alpha=0.6)
 
+        # Plot samples from output_matrix_future (if provided)
         if output_matrix_future is not None:
             T_f = output_matrix_future.shape[0] // num_outputs
             for i in range(output_matrix_future.shape[1]):
@@ -340,16 +442,69 @@ class DroneDPC:
                     traj[:, 1],
                     traj[:, 2],
                     color="skyblue",
-                    alpha=0.3,
+                    alpha=0.35,
                     linewidth=0.8,
+                    label="_nolegend_" if i > 0 else "Future Samples",
                 )
+                if annotate_points:
+                    ax.scatter(traj[0, 0], traj[0, 1], traj[0, 2], color="skyblue", s=10, alpha=0.6)
+                    ax.scatter(traj[-1, 0], traj[-1, 1], traj[-1, 2], color="skyblue", s=10, alpha=0.6)
 
+        # Annotations for points: sparsify to avoid overlap
+        if annotate_points:
+            def sparse_indices(length, max_labels_allowed):
+                if length <= max_labels_allowed:
+                    return list(range(length))
+                step = max(1, int(np.ceil(length / max_labels_allowed)))
+                return list(range(0, length, step))
+
+            # Label initial points sparsely
+            if T_ini > 0:
+                idxs = sparse_indices(T_ini, max_point_labels // 2)
+                for i in idxs:
+                    x, y, z = ini[:, i]
+                    ax.text(x, y, z + 0.02, f"I{i}", color="black", fontsize=8)
+
+            # Label predicted output points sparsely
+            if T_out > 0:
+                idxs = sparse_indices(T_out, max_point_labels)
+                for i in idxs:
+                    x, y, z = out[:, i]
+                    ax.text(x, y, z + 0.02, f"P{i}", color="black", fontsize=8)
+
+            # Label start and end explicitly
+            if T_ini > 0:
+                s = ini[:, 0]
+                ax.scatter(s[0], s[1], s[2], color="green", s=60, marker="o", label="Start")
+                ax.text(s[0], s[1], s[2] + 0.04, "Start", color="green", fontsize=9)
+
+            if T_out > 0:
+                e = out[:, -1]
+                ax.scatter(e[0], e[1], e[2], color="red", s=60, marker="s", label="Predicted End")
+                ax.text(e[0], e[1], e[2] + 0.04, "Pred End", color="red", fontsize=9)
+
+        # Labels, title, legend
         ax.set_xlabel("X")
         ax.set_ylabel("Y")
         ax.set_zlabel("Z")
-        ax.set_title(
-            "Trajectory with Direction, Reference, and Output Matrix Samples"
-        )
-        ax.legend()
+        ax.set_title("Trajectory: initial -> predicted (with sample matrices)")
+        try:
+            # colors_out is created earlier as an array of RGBA tuples; use its middle entry
+            rep_color = colors_out[len(colors_out) // 2]
+        except Exception:
+            # fallback to a color from the cmap if colors_out isn't available for some reason
+            rep_color = cmap(0.8)
+
+        # Create a nicer legend using proxy artists to avoid repeated entries
+        legend_elements = [
+            Line2D([0], [0], color="black", marker="X", linestyle="None", label="Reference Goal"),
+            Line2D([0], [0], color="green", marker="o", linestyle="None", label="Start"),
+            Line2D([0], [0], color="red", marker="s", linestyle="None", label="Predicted End"),
+            Line2D([0], [0], color="gray", lw=2, label="Past Samples"),
+            Line2D([0], [0], color="skyblue", lw=2, label="Future Samples"),
+            Line2D([0], [0], color=rep_color, lw=3, label="Initial -> Predicted (time)"),
+        ]
+        ax.legend(handles=legend_elements, loc="upper left", bbox_to_anchor=(0.0, 1.0))
+
         plt.tight_layout()
         plt.show()
