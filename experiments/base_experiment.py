@@ -331,8 +331,6 @@ class BaseDroneExperiment:
                      self.target_rpy, #ref rpy
                      np.zeros(3)]) #ref velocity rpy
                 ,
-                target_rpy = self.target_rpy,
-                target_thrust = self.target_thrust,
             )
 
 
@@ -361,6 +359,5 @@ class BaseDroneExperiment:
         self.logger.save_as_csv(self.name)
         if self.cfg.plot:
             self.logger.plot()
-            self.logger.plot_targets()
         if self.verbose: print("[DEBUG] Experiment ended.")
 

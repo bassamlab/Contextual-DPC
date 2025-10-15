@@ -7,58 +7,6 @@ from cycler import cycler
 class CustomLogger(Logger):
     def __init__(self, logging_freq_hz, output_folder="results", num_drones=1, duration_sec=0, colab=False):
         super().__init__(logging_freq_hz, output_folder, num_drones, duration_sec, colab)
-        # Still keep target_rpy/target_thrust if other code uses them,
-        # but we will plot the values actually used by the simulation from self.controls.
-        self.target_rpy = np.zeros((num_drones, 3, duration_sec*logging_freq_hz))
-        self.target_thrust = np.zeros((num_drones, duration_sec*logging_freq_hz))
-
-    def log(self, drone, timestamp, state, control=np.zeros(12), target_rpy=np.zeros(3), target_thrust=0.0):
-        # Call parent logger (this stores timestamps, states and self.controls)
-        super().log(drone, timestamp, state, control)
-        current_counter = int(self.counters[drone]) - 1
-        # Expand arrays if necessary (for the target arrays)
-        if current_counter >= self.target_rpy.shape[2]:
-            self.target_rpy = np.concatenate((self.target_rpy, np.zeros((self.NUM_DRONES, 3, 1))), axis=2)
-            self.target_thrust = np.concatenate((self.target_thrust, np.zeros((self.NUM_DRONES, 1))), axis=1)
-        # Log the additional values (kept for compatibility)
-        self.target_rpy[drone, :, current_counter] = target_rpy
-        self.target_thrust[drone, current_counter] = target_thrust
-
-    def plot_targets(self, figsize=(10, 6), dpi=150, label_fontsize=16, tick_fontsize=13, title_fontsize=22):
-        t = np.arange(0, self.target_rpy.shape[2] / self.LOGGING_FREQ_HZ, 1 / self.LOGGING_FREQ_HZ)
-        fig, axs = plt.subplots(1, 2, figsize=figsize, dpi=dpi)
-        fontdict = {'fontsize': label_fontsize, 'fontweight': 'bold'}
-        # Use distinct colors for R, P, Y
-        rpy_colors = ['#d62728', '#1f77b4', '#2ca02c']  # red, blue, green
-        drone_colors = ['m', 'c', 'y', 'k']  # for thrust, one per drone
-
-        # Plot target RPY
-        for drone in range(self.NUM_DRONES):
-            axs[0].plot(t, self.target_rpy[drone, 0, :], color=rpy_colors[0], linestyle='-', label=f"roll d{drone}")
-            axs[0].plot(t, self.target_rpy[drone, 1, :], color=rpy_colors[1], linestyle='-', label=f"pitch d{drone}")
-            axs[0].plot(t, self.target_rpy[drone, 2, :], color=rpy_colors[2], linestyle='-', label=f"yaw d{drone}")
-        axs[0].set_ylabel("Target RPY (rad)", **fontdict)
-        axs[0].set_xlabel("Time (s)", **fontdict)
-        axs[0].tick_params(axis='both', labelsize=tick_fontsize)
-        axs[0].grid(True, linestyle=':')
-        axs[0].legend(fontsize=label_fontsize, loc='upper right')
-
-        # Plot target thrust
-        for drone in range(self.NUM_DRONES):
-            axs[1].plot(t, self.target_thrust[drone, :], color=drone_colors[drone % len(drone_colors)],
-                        label=f"thrust d{drone}")
-        axs[1].set_ylabel("Target Thrust", **fontdict)
-        axs[1].set_xlabel("Time (s)", **fontdict)
-        axs[1].tick_params(axis='both', labelsize=tick_fontsize)
-        axs[1].grid(True, linestyle=':')
-        axs[1].legend(fontsize=label_fontsize, loc='upper right')
-
-        fig.suptitle("Target RPY and Thrust Logs", fontsize=title_fontsize)
-        fig.tight_layout()
-        if self.COLAB:
-            plt.savefig(os.path.join(self.OUTPUT_FOLDER, 'output_targets.png'), dpi=dpi)
-        else:
-            plt.show()
 
     def plot_state_window(self, ax, t, states, label, idx, drones,
                           ref_idx=None, max_timesteps=None,
