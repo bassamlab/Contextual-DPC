@@ -50,14 +50,16 @@ class DroneDPC:
 
         # Build input/output matrices, possibly for control-affine systems
         if self.ctrl.control_affine:
+            # Expand outputs and cost matrices for control-affine
+            self.output_dim = self.ctrl.num_outputs + self.ctrl.num_inputs
+
             self.full_input_matrix, self.full_output_matrix = make_control_affine_input_output_matrices(
                 data,
                 self.ctrl.initialization_horizon,
                 self.ctrl.prediction_horizon,
                 self.ctrl.num_inputs,
             )
-            # Expand outputs and cost matrices for control-affine
-            self.output_dim = self.ctrl.num_outputs + self.ctrl.num_inputs
+
             self.q_k = np.diag(np.concatenate((np.diag(np.array(self.ctrl.q_k)), np.diag(np.array(self.ctrl.r_k)))))
             self.q_fk = np.diag(np.concatenate((np.diag(np.array(self.ctrl.q_fk)), np.diag(np.array(self.ctrl.r_k)))))
             self.r_k = np.array(self.ctrl.r_dk)
