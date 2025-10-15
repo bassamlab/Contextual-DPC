@@ -116,12 +116,6 @@ class DPC:
     def initialize_dpc_problem(self):
         ctrl = self.config.controller
 
-        # Convert config lists to np.array
-        r_k = np.array(ctrl.r_k)
-        r_dk = np.array(ctrl.r_dk)
-        q_k = np.array(ctrl.q_k)
-        q_fk = np.array(ctrl.q_fk)
-
         #variables self.output_dim needs to replaced by self.output_dim
         # DeePC Variables
         self.future_inputs = cvxpy.Variable(
