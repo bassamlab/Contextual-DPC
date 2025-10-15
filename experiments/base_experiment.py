@@ -4,7 +4,6 @@ from collections import deque
 from typing import Any, Optional, Tuple, List
 import numpy as np
 
-
 from gym_pybullet_drones.utils.enums import DroneModel, Physics
 from gym_pybullet_drones.envs.CtrlAviary import CtrlAviary
 
@@ -202,15 +201,19 @@ class BaseDroneExperiment:
         if self.verbose: print("[DEBUG] Setting up waypoints...")
         num_drones = self.cfg.experiments.num_drones
         control_freq_hz = self.cfg.experiments.control_freq_hz
-        PERIOD = getattr(self.cfg, "trajectory_period", 10)
-        NUM_WP = int(control_freq_hz * PERIOD)
+        duration = self.cfg.experiments.duration_sec
+        NUM_WP = int(control_freq_hz * duration + self.cfg.controller.prediction_horizon)
         TARGET_POS = []
         for j in range(num_drones):
-            drone_target_pos = self.path_function.get_waypoints(NUM_WP, j, num_drones, self.INIT_XYZS[j], self.cfg)
+            drone_target_pos = self.path_function.get_waypoints(NUM_WP, j, num_drones, self.cfg)
+
+            #making sure that the initial positions of the reference and drone match
+            init_pos_offset = self.INIT_XYZS - drone_target_pos[0,0:3]
+            drone_target_pos = drone_target_pos[:,0:3] + init_pos_offset
             TARGET_POS.append(drone_target_pos)
-        wp_counters = np.array([int((i * NUM_WP / 6) % NUM_WP) for i in range(num_drones)])
+
         self.TARGET_POS = TARGET_POS
-        self.wp_counters = wp_counters
+        self.wp_counters = np.zeros(num_drones, dtype=int)
         self.NUM_WP = NUM_WP
         if self.verbose:
             #print(f"[DEBUG] Waypoints (TARGET_POS): {self.TARGET_POS}")
@@ -253,6 +256,11 @@ class BaseDroneExperiment:
             self.pre_step_control(i, j, obs, action)
             if i % self.control_step_interval == 0: # determine if it s a control step
                 self.target_rpy, self.target_thrust = self.main_step_control(i, j, obs, action)
+                self.post_step_control(i, j, obs, action)
+
+                # increasing waypoint counter
+                self.wp_counters[j] = self.wp_counters[j] + 1 if self.wp_counters[j] < (self.NUM_WP - 1) else 0
+                print(self.wp_counters[j])
 
             # Now, always safe to call computeRPM
             action[j, :] = self.attitude_ctrl[j].computeRPM(
@@ -261,11 +269,7 @@ class BaseDroneExperiment:
                 thrust=self.target_thrust,
                 target_rpy=self.target_rpy,
             )
-            #Go to next reference waypoint and loop
-            self.wp_counters[j] = self.wp_counters[j] + 1 if self.wp_counters[j] < (self.NUM_WP - 1) else 0
 
-            if i % self.control_step_interval == 0:  # determine if it s a control step
-                self.post_step_control(i, j, obs, action)
 
             return action
 
@@ -322,8 +326,11 @@ class BaseDroneExperiment:
                 timestamp=i / self.env.CTRL_FREQ,
                 state=obs[j],
                 control=np.hstack(
-                    [self.TARGET_POS[j][self.wp_counters[j], 0:2],
-                     self.INIT_XYZS[j, 2], self.INIT_RPYS[j, :], np.zeros(6)]),
+                    [self.TARGET_POS[j][self.wp_counters[j]], #ref pos xyz
+                     np.zeros(3), #ref velocity xyz
+                     self.target_rpy, #ref rpy
+                     np.zeros(3)]) #ref velocity rpy
+                ,
                 target_rpy = self.target_rpy,
                 target_thrust = self.target_thrust,
             )
@@ -353,10 +360,7 @@ class BaseDroneExperiment:
         self.env.close()
         self.logger.save_as_csv(self.name)
         if self.cfg.plot:
-            self.logger.plot(
-                reference_paths=self.TARGET_POS,  # list of ndarray, shape (NUM_WP, 3) per drone
-                reference_path_freq=self.cfg.experiments.control_freq_hz  # typically same as control freq
-            )
+            self.logger.plot()
             self.logger.plot_targets()
         if self.verbose: print("[DEBUG] Experiment ended.")
 

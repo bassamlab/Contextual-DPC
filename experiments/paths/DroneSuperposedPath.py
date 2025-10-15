@@ -16,9 +16,9 @@ class DroneSuperposedPath(PathFunction):
         self.sine_scale = sine_scale
         self.spherical_scale = spherical_scale
 
-    def get_waypoints(self, num_wp, drone_idx, num_drones, init_xyz, cfg):
+    def get_waypoints(self, num_wp, drone_idx, num_drones, cfg):
         # Use the sub-path objects
-        sine_wps = self.sine_path.get_waypoints(num_wp, drone_idx, num_drones, init_xyz, cfg)
-        spherical_wps = self.spherical_path.get_waypoints(num_wp, drone_idx, num_drones, init_xyz, cfg)
+        sine_wps = self.sine_path.get_waypoints(num_wp, drone_idx, num_drones, cfg)
+        spherical_wps = self.spherical_path.get_waypoints(num_wp, drone_idx, num_drones, cfg)
         # Superimpose (elementwise addition after scaling)
         return self.sine_scale * sine_wps + self.spherical_scale * spherical_wps

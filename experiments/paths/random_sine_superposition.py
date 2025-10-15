@@ -34,11 +34,11 @@ class DroneRandomSineSuperpositionPath(PathFunction):
         self.target_speed = target_speed
         self.seed = seed
 
-    def get_waypoints(self, num_wp, drone_idx, num_drones, init_xyz, cfg):
+    def get_waypoints(self, num_wp, drone_idx, num_drones, cfg):
         duration_sec = cfg.experiments.duration_sec
         ctrl_freq = cfg.experiments.control_freq_hz
         return self.random_sine_superposition_path(
-            duration_sec=duration_sec,
+            num_wp=num_wp,
             ctrl_freq=ctrl_freq,
             center=self.center,
             R_xy=self.R_xy,
@@ -58,7 +58,7 @@ class DroneRandomSineSuperpositionPath(PathFunction):
 
     @staticmethod
     def random_sine_superposition_path(
-        duration_sec,
+        num_wp,
         ctrl_freq,
         center=(0.0, 0.0, 0.6),
         R_xy=(0.6, 0.6),
@@ -77,7 +77,7 @@ class DroneRandomSineSuperpositionPath(PathFunction):
     ):
         rng = np.random.default_rng(seed)
         dt = 1.0 / ctrl_freq
-        N = int(duration_sec * ctrl_freq)
+        N = num_wp
         t = np.arange(N) * dt
 
         w0 = 2 * np.pi / base_period
