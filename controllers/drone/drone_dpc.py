@@ -188,15 +188,48 @@ class DroneDPC:
                 self.output_dim,
             )
 
-        (
-            inputs,
-            outputs,
-            trajectory_weights,
-            output_matrix_past,
-            output_matrix_future,
-        ) = self.dpc.solve_dpc_problem(
+        # call solver
+        result = self.dpc.solve_dpc_problem(
             reference_trajectory, initial_inputs, initial_outputs
         )
+
+        # Handle solver failure: solver may return None when it fails to find a solution.
+        # Avoid unpacking None and provide a safe fallback so the rest of the code doesn't crash.
+        if result is None or (isinstance(result, tuple) and any(r is None for r in result)):
+            msg = "DPC solver returned None (failed to find a solution). Using fallback: repeat last known input/output over the horizon."
+            if hasattr(self.ctrl, "debug") and self.ctrl.debug:
+                print(msg)
+
+            # Build safe fallback values:
+            # - inputs: repeat last known input column across prediction horizon
+            # - outputs: repeat last known output column across prediction horizon
+            horizon = getattr(self.ctrl, "prediction_horizon", initial_inputs.shape[1])
+            # safe last input
+            try:
+                last_u = initial_inputs[:, -1]
+            except Exception:
+                last_u = np.zeros((getattr(self.ctrl, "num_inputs", initial_inputs.shape[0]),))
+            # safe last output
+            try:
+                last_y = initial_outputs[:, -1]
+            except Exception:
+                last_y = np.zeros((self.output_dim,))
+
+            inputs = np.tile(last_u.reshape(-1, 1), (1, horizon))
+            outputs = np.tile(last_y.reshape(-1, 1), (1, horizon))
+
+            trajectory_weights = np.zeros((self.output_dim, horizon))
+            output_matrix_past = None
+            output_matrix_future = None
+        else:
+            # Unpack normally
+            (
+                inputs,
+                outputs,
+                trajectory_weights,
+                output_matrix_past,
+                output_matrix_future,
+            ) = result
 
         if self.ctrl.debug:
             self.debug_plot(
