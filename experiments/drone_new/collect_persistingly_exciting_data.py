@@ -105,4 +105,4 @@ class CollectPEData(BaseDroneExperiment):
         if self.verbose:
             print(f"[DEBUG] Saved inputs/outputs with headers to {filename}")
 
-
+        super().setup_data_and_planner() #loading in data to show post processing results
