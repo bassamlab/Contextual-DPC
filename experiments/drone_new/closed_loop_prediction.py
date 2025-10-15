@@ -1,3 +1,4 @@
+import copy
 from experiments.base_experiment import BaseDroneExperiment
 import numpy as np
 from matplotlib import pyplot as plt
@@ -30,7 +31,7 @@ class ClosedLoopPrediction(BaseDroneExperiment):
                 cur_pos=obs[j][0:3],
                 cur_quat=obs[j][3:7],
                 cur_vel=obs[j][10:13],
-                target_pos=self.TARGET_POS[j][self.wp_counters[j], :],
+                target_pos=self.TARGET_POS[j][self.wp_counters[j]],
                 target_rpy=self.INIT_RPYS[j, :]
             )
         elif self.counter < self.cfg.controller.prediction_horizon - 1 and self.roll is not None:
@@ -47,7 +48,7 @@ class ClosedLoopPrediction(BaseDroneExperiment):
             inputs_array = deques_to_padded_array(self.initial_inputs)
             outputs_array = deques_to_padded_array(self.initial_outputs)
             reference_traj = get_reference_horizon_segment(
-                global_path=self.TARGET_POS[j],
+                global_path = copy.deepcopy(self.TARGET_POS[j]),
                 start_idx=self.wp_counters[j],
                 horizon=self.cfg.controller.prediction_horizon,
                 num_outputs=(self.cfg.controller.num_outputs)
