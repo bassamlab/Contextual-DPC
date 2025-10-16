@@ -1,0 +1,31 @@
+level: INFO
+structured: true
+use_queue: false
+console:
+  enabled: true
+  level: INFO
+  format: "%(asctime)s %(levelname)s %(name)s: %(message)s"
+file:
+  enabled: true
+  filename: "main.log"           # changed from "experiment.log" so a main.log file is written
+  structured: true
+  max_bytes: 10485760
+  backup_count: 5
+# quiet noisy libraries
+override_levels:
+  "matplotlib.font_manager": WARNING
+  "urllib3": WARNING
+  "botocore": WARNING
+# capture detailed debug for a small set of modules into debug.log
+debug_file:
+  enabled: true
+  filename: "debug.log"
+  structured: true
+  max_bytes: 10485760
+  backup_count: 3
+debug_modules:
+  - "controllers"                           # all loggers under controllers.* go to debug.log at DEBUG
+  - "controllers.base.dpc"                  # capture DPC-specific debug messages
+  - "controllers.drone"                     # capture drone-level planner logs
+  - "experiment"                            # capture experiment.* loggers (singular 'experiment')
+  - "experiment.closed_loop_prediction"     # capture that experiment specifically

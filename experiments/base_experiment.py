@@ -4,25 +4,31 @@ from collections import deque
 from typing import Any, Optional, Tuple, List
 import numpy as np
 
+#Simulation environment
 from gym_pybullet_drones.utils.enums import DroneModel, Physics
 from gym_pybullet_drones.envs.CtrlAviary import CtrlAviary
-
 from gym_pybullet_drones.utils.utils import sync
 
+#DeePC controller
 from controllers.data_processing import read_data
 from controllers.drone.drone_dpc import DroneDPC
 from controllers.drone.drone_position_controller import DronePositionController
 from controllers.drone.drone_attitude_controller import DroneAttitudeController
 
+#paths
 from experiments.paths import *
-from experiments.custom_logger import CustomLogger as Logger
 
+#logging
+from experiments.custom_logger import CustomLogger as EnvLogger
+from experiments.central_logger import setup_logging, get_logger, stop_logging
+import uuid
+
+#hydra imports
 import hydra
 from omegaconf import OmegaConf, DictConfig
 from hydra.core.hydra_config import HydraConfig
 import logging as hydralog
 
-from experiments.paths import DroneRandomSphericalPath, DroneRandomSineSuperpositionPath
 
 
 @hydra.main(config_path="config", config_name="config", version_base=None)
@@ -44,12 +50,15 @@ class BaseDroneExperiment:
         """
         Initialize experiment with config.
         """
+        #Configuration and logging
         self.cfg: DictConfig = cfg
         self.output_folder = HydraConfig.get().run.dir
         self.log = hydralog.getLogger(__name__)
         self.verbose: bool = getattr(cfg, "verbose", False)
+
+        #Control environment variables
         self.env: Optional[CtrlAviary] = None
-        self.logger: Optional[Logger] = None
+        self.env_logger: Optional[EnvLogger] = None
         self.position_ctrl: Optional[List[DronePositionController]] = None
         self.attitude_ctrl: Optional[List[DroneAttitudeController]] = None
         self.PYB_CLIENT: Optional[Any] = None
@@ -72,15 +81,16 @@ class BaseDroneExperiment:
 
         self.verbose = cfg.verbose
         if self.verbose:
-            print("[DEBUG] BaseDroneExperiment initialized with config:")
+            print("[INFO] BaseDroneExperiment initialized with config:")
             print(self.cfg)
 
     def run(self) -> None:
         """
         Main experiment loop. Sets up environment, controllers, planner, runs simulation, and handles logging.
         """
-        if self.verbose: print("[DEBUG] Starting experiment run...")
+        if self.verbose: print("[INFO] Starting experiment run...")
         #experiment setup
+        self.setup_logger()
         self.setup_environment()
         self.setup_controllers()
         self.setup_waypoints()
@@ -91,7 +101,7 @@ class BaseDroneExperiment:
         start_time = time.time()
         obs, reward, terminated, truncated, info = self.env.step(action)
 
-        if self.verbose: print("[DEBUG] Entering main loop...")
+        if self.verbose: print("[INFO] Entering main loop...")
         for i in range(int(self.cfg.experiments.duration_sec * self.env.CTRL_FREQ)):
             action = self.step_control(i, obs, action)
             obs, reward, terminated, truncated, info = self.env.step(action)
@@ -100,19 +110,61 @@ class BaseDroneExperiment:
             self.render_step()
             self.sync_step(i, start_time)
         self.end_experiment()
-        if self.verbose: print("[DEBUG] Experiment finished.")
+        if self.verbose: print("[INFO] Experiment finished.")
 
     # ------------------ Setup Methods ------------------
+    def setup_logger(self) -> None:
+        """
+        Create run metadata, initialize centralized logging, and expose a base run logger for experiments
+        and controllers to use. This intentionally exposes a plain logging.Logger instance (no adapter),
+        since run_meta is injected by the central logger filter.
+        """
+        # --- create run metadata and save config snapshot ---
+        run_id = str(uuid.uuid4())
+        os.makedirs(self.output_folder, exist_ok=True)
+        cfg_path = None
+        try:
+            cfg_path = os.path.join(self.output_folder, "run_config.yaml")
+            with open(cfg_path, "w") as f:
+                f.write(OmegaConf.to_yaml(self.cfg, resolve=True))
+        except Exception:
+            cfg_path = None
+
+        run_meta = {
+            "run_id": run_id,
+            "hydra_run_dir": self.output_folder,
+            "config_path": cfg_path,
+            "experiment": getattr(self.cfg, "experiment", None),
+            "seed": getattr(self.cfg, "seed", None),
+        }
+
+        # initialize centralized logging (experiments/central_logger.setup_logging)
+        logging_cfg = getattr(self.cfg, "logging", {})
+        setup_logging(logging_cfg, run_meta, self.output_folder)
+
+        # expose a base logger (plain Logger) for experiments to pass into components
+        self.run_logger = get_logger(f"experiment.{self.name}")
+        # convenience alias for existing code that uses self.log
+        self.log = self.run_logger
+
+        # Keep env CSV/time-series logger separate
+        self.env_logger = EnvLogger(
+            logging_freq_hz=self.cfg.experiments.control_freq_hz,
+            num_drones=self.cfg.experiments.num_drones,
+            output_folder=self.output_folder,
+            colab=self.cfg.experiments.colab,
+        )
+
 
     def setup_environment(self) -> None:
         """
         Set up the simulation environment and logger.
         """
-        if self.verbose: print("[DEBUG] Setting up environment and logger...")
+        if self.verbose: print("[INFO] Setting up environment and logger...")
         self.INIT_XYZS, self.INIT_RPYS = self.make_initial_positions()
         if self.verbose:
-            print(f"[DEBUG] Initial positions: {self.INIT_XYZS}")
-            print(f"[DEBUG] Initial orientations: {self.INIT_RPYS}")
+            print(f"[INFO] Initial positions: {self.INIT_XYZS}")
+            print(f"[INFO] Initial orientations: {self.INIT_RPYS}")
         self.env = CtrlAviary(
             drone_model=DroneModel(self.cfg.experiments.drone),
             num_drones=self.cfg.experiments.num_drones,
@@ -128,12 +180,7 @@ class BaseDroneExperiment:
             user_debug_gui=self.cfg.experiments.user_debug_gui
         )
         self.PYB_CLIENT = self.env.getPyBulletClient()
-        self.logger = Logger(
-            logging_freq_hz=self.cfg.experiments.control_freq_hz,
-            num_drones=self.cfg.experiments.num_drones,
-            output_folder=self.output_folder,
-            colab=self.cfg.experiments.colab
-        )
+
         self.setup_path_function()
         self.control_step_interval = self.cfg.experiments.control_freq_hz / self.cfg.experiments.planner_freq_hz
 
@@ -169,18 +216,18 @@ class BaseDroneExperiment:
         """
         Initialize position and attitude controllers for each drone.
         """
-        if self.verbose: print("[DEBUG] Initializing controllers...")
+        if self.verbose: print("[INFO] Initializing controllers...")
         drone = DroneModel(self.cfg.experiments.drone)
         num_drones = self.cfg.experiments.num_drones
         self.position_ctrl = [DronePositionController(drone_model=drone) for _ in range(num_drones)]
         self.attitude_ctrl = [DroneAttitudeController(drone_model=drone) for _ in range(num_drones)]
-        if self.verbose: print("[DEBUG] Controllers initialized.")
+        if self.verbose: print("[INFO] Controllers initialized.")
 
     def make_initial_positions(self) -> Tuple[np.ndarray, np.ndarray]:
         """
         Generate initial positions and orientations for drones in a circle by default.
         """
-        if self.verbose: print("[DEBUG] Making initial positions...")
+        if self.verbose: print("[INFO] Making initial positions...")
         H = self.cfg.experiments.initial_height
         H_STEP = self.cfg.experiments.initial_height_step
         R = self.cfg.experiments.initial_radius
@@ -193,12 +240,12 @@ class BaseDroneExperiment:
         ])
         rpys = np.array([[0, 0, i * (np.pi/2)/num_drones] for i in range(num_drones)])
         if self.verbose:
-            print(f"[DEBUG] xyzs: {xyzs}")
-            print(f"[DEBUG] rpys: {rpys}")
+            print(f"[INFO] xyzs: {xyzs}")
+            print(f"[INFO] rpys: {rpys}")
         return xyzs, rpys
 
     def setup_waypoints(self):
-        if self.verbose: print("[DEBUG] Setting up waypoints...")
+        if self.verbose: print("[INFO] Setting up waypoints...")
         num_drones = self.cfg.experiments.num_drones
         control_freq_hz = self.cfg.experiments.control_freq_hz
         duration = self.cfg.experiments.duration_sec
@@ -216,34 +263,39 @@ class BaseDroneExperiment:
         self.wp_counters = np.zeros(num_drones, dtype=int)
         self.NUM_WP = NUM_WP
         if self.verbose:
-            #print(f"[DEBUG] Waypoints (TARGET_POS): {self.TARGET_POS}")
-            print(f"[DEBUG] Waypoint counters: {self.wp_counters}")
-            print(f"[DEBUG] NUM_WP: {self.NUM_WP}")
+            print(f"[INFO] Waypoint counters: {self.wp_counters}")
+            print(f"[INFO] NUM_WP: {self.NUM_WP}")
 
     def setup_data_and_planner(self):
         """
-        Loads the latest data and sets up the planner.
+        Loads dataset (if present). Do NOT instantiate planner here; experiments should create planners
+        and pass self.run_logger into them.
         """
-        if self.verbose: print("[DEBUG] Setting up data and planner...")
+        if self.verbose:
+            print("[INFO] Setting up data (planner creation is done by the experiment class).")
         numbers_filenames = [
-            int(''.join(filter(str.isdigit, f)))
-            for f in os.listdir('data/drone')
-            if f.startswith('inputs_outputs') and f.endswith('.csv')
+            int("".join(filter(str.isdigit, f)))
+            for f in os.listdir("data/drone")
+            if f.startswith("inputs_outputs") and f.endswith(".csv")
         ]
         if numbers_filenames:
-            latest_data_file = f'data/drone/inputs_outputs{max(numbers_filenames)}.csv'
+            latest_data_file = f"data/drone/inputs_outputs{max(numbers_filenames)}.csv"
             if self.verbose:
-                print(f"[DEBUG] Latest data file: {latest_data_file}")
+                print(f"[INFO] Latest data file: {latest_data_file}")
             self.data = read_data(latest_data_file)
-            self.data = self.data[:, 2:] #removing time and drone index column for compatibility #todo make data processing compatible with multiple drones
-            self.planner = DroneDPC(self.data, self.cfg)
-            self.initial_inputs = [deque(maxlen=self.cfg.controller.initialization_horizon) for _ in range(self.cfg.controller.num_inputs)]
-            self.initial_outputs = [deque(maxlen=self.cfg.controller.initialization_horizon) for _ in range(self.planner.output_dim)]
+            # remove time and drone index columns if present
+            self.data = self.data[:, 2:]
+            # initial_inputs can be prepared here (num_inputs known from config)
+            self.initial_inputs = [deque(maxlen=self.cfg.controller.initialization_horizon) for _ in
+                                   range(self.cfg.controller.num_inputs)]
+            # initial_outputs depends on planner.output_dim — leave empty until planner created by experiment
+            self.initial_outputs = []
         else:
-            if self.verbose: print("[DEBUG] No data found, initializing planner with zeros.")
-            self.data, self.planner, self.initial_inputs, self.initial_outputs = None, None, None, None
-
-        print(self.initial_outputs)
+            if self.verbose:
+                print("[INFO] No data found.")
+            self.data = None
+            self.initial_inputs = []
+            self.initial_outputs = []
     # ------------------ Control Step Methods ------------------
 
     def step_control(self, i: int, obs: Any, action: np.ndarray):
@@ -269,8 +321,6 @@ class BaseDroneExperiment:
                 thrust=self.target_thrust,
                 target_rpy=self.target_rpy,
             )
-
-
             return action
 
 
@@ -319,9 +369,9 @@ class BaseDroneExperiment:
         Log state and control information for each drone at current step.
         """
         if self.verbose and i % 10 == 0:
-            print(f"[DEBUG] Step {i}: log_step called. obs: {obs}")
+            print(f"[INFO] Step {i}: log_step called. obs: {obs}")
         for j in range(self.cfg.experiments.num_drones):
-            self.logger.log(
+            self.env_logger.log(
                 drone=j,
                 timestamp=i / self.env.CTRL_FREQ,
                 state=obs[j],
@@ -333,12 +383,11 @@ class BaseDroneExperiment:
                 ,
             )
 
-
     def render_step(self) -> None:
         """
         Render the simulation environment (if enabled).
         """
-        if self.verbose: print("[DEBUG] Rendering environment...")
+        if self.verbose: print("[INFO] Rendering environment...")
         self.env.render()
 
     def sync_step(self, i: int, start_time: float) -> None:
@@ -347,17 +396,24 @@ class BaseDroneExperiment:
         """
         if self.cfg.experiments.gui:
             if self.verbose and i % 50 == 0:
-                print(f"[DEBUG] Syncing step {i} at {time.time()-start_time:.3f}s")
+                print(f"[INFO] Syncing step {i} at {time.time()-start_time:.3f}s")
             sync(i, start_time, self.env.CTRL_TIMESTEP)
 
     def end_experiment(self) -> None:
         """
         Clean up environment, save logs, and optionally plot results.
         """
-        if self.verbose: print("[DEBUG] Ending experiment. Saving logs and plotting if requested.")
+        if self.verbose: print("[INFO] Ending experiment. Saving logs and plotting if requested.")
         self.env.close()
-        self.logger.save_as_csv(self.name)
+        self.env_logger.save_as_csv(self.name)
         if self.cfg.plot:
-            self.logger.plot()
-        if self.verbose: print("[DEBUG] Experiment ended.")
+            self.env_logger.plot()
 
+
+        # stop centralized logging (flush & close)
+        try:
+            stop_logging()
+        except Exception:
+            pass
+
+        if self.verbose: print("[INFO] Experiment ended.")

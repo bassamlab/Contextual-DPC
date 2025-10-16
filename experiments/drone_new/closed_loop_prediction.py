@@ -1,86 +1,118 @@
 import copy
+import logging
+from collections import deque
 from experiments.base_experiment import BaseDroneExperiment
 import numpy as np
 from matplotlib import pyplot as plt
 
+# import DroneDPC explicitly since the experiment will create the planner and pass logger into it
+from controllers.drone.drone_dpc import DroneDPC
+
+logger = logging.getLogger(__name__)
+
+
 class ClosedLoopPrediction(BaseDroneExperiment):
     name = "closed_loop_prediction"
+
     def setup_data_and_planner(self):
-        """Configures extra attributes needed for prediction and comparison plots."""
         super().setup_data_and_planner()
+
         self.counter = self.cfg.controller.prediction_horizon
         self.pred_x, self.pred_y, self.pred_z = None, None, None
         self.predicted_outputs = [[], [], []]
         self.measured_outputs = [[], [], []]
-        # Initialize roll, pitch, yaw, thrust as None to avoid UnboundLocalError
         self.roll = None
         self.pitch = None
         self.yaw = None
         self.thrust = None
-        self.controller_mode_log = []  # Will store strings for each timestep
+        self.controller_mode_log = []
+
+        if self.data is not None:
+            self.planner = DroneDPC(self.data, self.cfg, logger=self.run_logger)
+            self.initial_outputs = [deque(maxlen=self.cfg.controller.initialization_horizon) for _ in range(self.planner.output_dim)]
+            if not self.initial_inputs:
+                self.initial_inputs = [deque(maxlen=self.cfg.controller.initialization_horizon) for _ in range(self.cfg.controller.num_inputs)]
+            if self.run_logger:
+                self.run_logger.info("Planner created", extra={"planner": "DroneDPC", "output_dim": getattr(self.planner, "output_dim", None)})
+        else:
+            if self.run_logger:
+                self.run_logger.warning("No training data found; planner not created for this run")
 
     def main_step_control(self, i: int, j: int, obs, action: np.ndarray):
-        """
-        Main control logic.
-        Subclasses override to implement experiment-specific controllers/planners.
-        """
+        adapter = self.run_logger or logging.getLogger(__name__)
+
         if len(self.initial_inputs[0]) < self.cfg.controller.initialization_horizon:
             self.controller_mode_log.append("PositionController")
+            adapter.debug("Using PositionController (initialization)", extra={"t": i, "drone": j})
             target_rpy, target_thrust = self.position_ctrl[j].computeRPYandThrust(
                 control_timestep=self.env.CTRL_TIMESTEP,
                 cur_pos=obs[j][0:3],
                 cur_quat=obs[j][3:7],
                 cur_vel=obs[j][10:13],
                 target_pos=self.TARGET_POS[j][self.wp_counters[j]],
-                target_rpy=self.INIT_RPYS[j, :]
+                target_rpy=self.INIT_RPYS[j, :],
             )
         elif self.counter < self.cfg.controller.prediction_horizon - 1 and self.roll is not None:
             self.controller_mode_log.append("DeePC_PredictionSequence")
             self.counter += 1
-            target_rpy = np.array([
-                self.roll[self.counter], self.pitch[self.counter], self.yaw[self.counter]
-            ])
+            adapter.debug("Following DeePC prediction sequence", extra={"t": i, "drone": j, "counter": self.counter})
+            target_rpy = np.array([self.roll[self.counter], self.pitch[self.counter], self.yaw[self.counter]])
             target_thrust = self.thrust[self.counter]
         else:
-            #use DeePC controller
-            # planner.plan() must return arrays for roll, pitch, yaw, thrust, pred_x, pred_y, pred_z
             self.controller_mode_log.append("DeePC_PlanCall")
+            adapter.info("Calling planner.plan()", extra={"t": i, "drone": j})
             inputs_array = deques_to_padded_array(self.initial_inputs)
             outputs_array = deques_to_padded_array(self.initial_outputs)
             reference_traj = get_reference_horizon_segment(
-                global_path = copy.deepcopy(self.TARGET_POS[j]),
+                global_path=copy.deepcopy(self.TARGET_POS[j]),
                 start_idx=self.wp_counters[j],
                 horizon=self.cfg.controller.prediction_horizon,
-                num_outputs=(self.cfg.controller.num_outputs)
+                num_outputs=(self.cfg.controller.num_outputs),
             )
-            self.roll, self.pitch, self.yaw, self.thrust, self.pred_x, self.pred_y, self.pred_z = self.planner.plan(
-                initial_inputs = inputs_array,
-                initial_outputs = outputs_array,
-                reference_trajectory = reference_traj,
-            )
+            try:
+                # Pass sim_step (i) and sim_time to planner.plan so logs contain them
+                sim_time = i / self.env.CTRL_FREQ if getattr(self, "env", None) and getattr(self.env, "CTRL_FREQ", None) else None
+                self.roll, self.pitch, self.yaw, self.thrust, self.pred_x, self.pred_y, self.pred_z = self.planner.plan(
+                    initial_inputs=inputs_array,
+                    initial_outputs=outputs_array,
+                    reference_trajectory=reference_traj,
+                    sim_step=i,
+                    sim_time=sim_time,
+                )
+            except Exception:
+                adapter.exception("Planner.plan() raised an exception", extra={"t": i, "drone": j})
+                self.roll = np.zeros(self.cfg.controller.prediction_horizon)
+                self.pitch = np.zeros(self.cfg.controller.prediction_horizon)
+                self.yaw = np.zeros(self.cfg.controller.prediction_horizon)
+                self.thrust = np.zeros(self.cfg.controller.prediction_horizon)
+                self.pred_x = self.pred_y = self.pred_z = np.zeros(self.cfg.controller.prediction_horizon)
+
             target_rpy = np.array([self.roll[0], self.pitch[0], self.yaw[0]])
             target_thrust = self.thrust[0]
             self.counter = 0
 
-        # Store predictions for plotting
         if self.pred_x is not None:
             self.predicted_outputs[0].append(self.pred_x[self.counter])
             self.predicted_outputs[1].append(self.pred_y[self.counter])
             self.predicted_outputs[2].append(self.pred_z[self.counter])
+            adapter.debug("Stored prediction head", extra={"t": i, "drone": j, "pred_x": float(self.pred_x[self.counter]) if hasattr(self.pred_x, "__len__") else None})
 
         return target_rpy, target_thrust
 
-
-    def post_step_control(self, i: int,  j: int, obs, action) -> None:
+    def post_step_control(self, i: int, j: int, obs, action) -> None:
         super().post_step_control(i, j, obs, action)
-        if i % self.control_step_interval ==0:
+        adapter = self.run_logger or logging.getLogger(__name__)
+        if i % self.control_step_interval == 0:
             if self.pred_x is not None:
-                #saving data for post analysis
+                # saving data for post analysis
                 self.measured_outputs[0].append(obs[j][0])
                 self.measured_outputs[1].append(obs[j][1])
                 self.measured_outputs[2].append(obs[j][2])
+                adapter.debug("Appended measured outputs", extra={"t": i, "drone": j})
 
     def end_experiment(self):
+        adapter = self.run_logger or logging.getLogger(__name__)
+        adapter.info("Experiment finishing: plotting and saving", extra={"len_modes": len(self.controller_mode_log)})
         self.plot_controller_modes()
         self.plot_trajectory_comparison(self.predicted_outputs, self.measured_outputs)
         super().end_experiment()
