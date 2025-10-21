@@ -1,12 +1,60 @@
 import os
+import logging
 import matplotlib.pyplot as plt
 import numpy as np
 from gym_pybullet_drones.utils.Logger import Logger
 from cycler import cycler
+import csv
+import json
+from datetime import datetime
 
 class CustomLogger(Logger):
-    def __init__(self, logging_freq_hz, output_folder="results", num_drones=1, duration_sec=0, colab=False):
+    def __init__(self, logging_freq_hz, output_folder="results", num_drones=1, duration_sec=0, colab=False, tracked_stats=None):
         super().__init__(logging_freq_hz, output_folder, num_drones, duration_sec, colab)
+
+        #todo make this easier to adjust using cfg
+        self.tracked_stats = set(tracked_stats or ["solution", "contextual_sampling solveability", "dpc_problem_solve_time",'control_time','env_timestep'])
+        self.stats = {k: [] for k in self.tracked_stats}  # Store as list for time series
+        self.stats_events = []
+        self.logger = logging.getLogger("experiment.stats")
+        # Stats subfolder
+        self.stats_folder = os.path.join(self.OUTPUT_FOLDER, "stats")
+        os.makedirs(self.stats_folder, exist_ok=True)
+        self.stats_log_path = os.path.join(self.stats_folder, "stats.log")
+        self.stats_csv_path = os.path.join(self.stats_folder, "stats-summary.csv")
+        self._stats_log_file = open(self.stats_log_path, "a", encoding="utf-8", buffering=1)
+
+
+    def log(self, drone: int, timestamp, state, control=np.zeros(12), extra_data=None):
+        super().log(drone, timestamp, state, control)
+        if extra_data:
+            self.stats_log(extra_data)
+
+    def stats_log(self, data_dict=dict()):
+        unknown_keys = []
+        event = {"timestamp": datetime.now().isoformat()}
+        for key, value in data_dict.items():
+            if key in self.tracked_stats:
+                self.stats[key].append(value)
+                event[key] = value
+            else:
+                unknown_keys.append(key)
+        self.stats_events.append(event)
+        self._stats_log_file.write(json.dumps(event) + "\n")
+        if unknown_keys:
+            warning_msg = f"[CustomLogger] Warning: Untracked stat keys provided: {unknown_keys}"
+            self.logger.warning(warning_msg)
+            print(warning_msg)
+
+    def save(self):
+        super().save()
+        self.save_stats()
+        self._stats_log_file.close()
+
+
+    def save_as_csv(self,comment: str=""):
+        super().save_as_csv()
+        self.save_stats()
 
     def plot_state_window(self, ax, t, states, label, idx, drones,
                           ref_idx=None, max_timesteps=None,
@@ -40,6 +88,55 @@ class CustomLogger(Logger):
         ax.grid(True, linestyle=':', alpha=0.7)
         ax.legend(fontsize=fontdict.get('fontsize', 14) if fontdict else 14, loc='upper right', frameon=True)
 
+    def save_stats(self):
+        # Save time series for each stat
+        for key, values in self.stats.items():
+            # If values are dicts, flatten keys for CSV header
+            if values and isinstance(values[0], dict):
+                subkeys = sorted({sk for v in values for sk in v.keys()})
+                csvfile = os.path.join(self.stats_folder, f"{key}-timeseries.csv")
+                with open(csvfile, "w", newline='', encoding="utf-8") as f:
+                    writer = csv.writer(f)
+                    writer.writerow(["step"] + subkeys)
+                    for i, v in enumerate(values):
+                        row = [i]
+                        row += [v.get(sk, "") for sk in subkeys]
+                        writer.writerow(row)
+            else:
+                # Scalar or string values
+                csvfile = os.path.join(self.stats_folder, f"{key}-timeseries.csv")
+                with open(csvfile, "w", newline='', encoding="utf-8") as f:
+                    writer = csv.writer(f)
+                    writer.writerow(["step", key])
+                    for i, v in enumerate(values):
+                        writer.writerow([i, v])
+        # Save summary (last value per stat, flattened if dict)
+        with open(self.stats_csv_path, "w", newline='', encoding="utf-8") as f:
+            writer = csv.writer(f)
+            flat_header = []
+            flat_row = []
+            for key, values in self.stats.items():
+                last_val = values[-1] if values else None
+                if isinstance(last_val, dict):
+                    for subkey, subval in last_val.items():
+                        flat_header.append(f"{key}.{subkey}")
+                        flat_row.append(subval)
+                else:
+                    flat_header.append(key)
+                    flat_row.append(last_val)
+            writer.writerow(flat_header)
+            writer.writerow(flat_row)
+        # Print summary
+        print("==== Experiment Statistics Summary ====")
+        for key, values in self.stats.items():
+            last_val = values[-1] if values else None
+            print(f"{key}: {last_val}")
+        print("=======================================")
+        self.logger.info("==== Experiment Statistics Summary ====")
+        for key, values in self.stats.items():
+            last_val = values[-1] if values else None
+            self.logger.info(f"{key}: {last_val}")
+        self.logger.info("=======================================")
 
     def plot(self, pwm=False, figsize=(22, 14), dpi=150, label_fontsize=18, tick_fontsize=15, title_fontsize=26):
         plt.rc('axes', prop_cycle=(cycler('color', ['#d62728', '#1f77b4', '#2ca02c', '#ff7f0e']) +

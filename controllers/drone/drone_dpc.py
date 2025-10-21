@@ -30,10 +30,14 @@ import matplotlib.pyplot as plt
 
 
 class DroneDPC:
-    def __init__(self, data: np.ndarray, cfg, logger: Optional[logging.Logger] = None):
+    def __init__(self, data: np.ndarray, cfg,
+                 logger: Optional[logging.Logger] = None,
+                 data_logger: Optional[logging.Logger] = None
+                 ):
         self.cfg = cfg
         self.ctrl = self.cfg.controller
         self.logger = logger or logging.getLogger(__name__)
+        self.data_logger = data_logger or logging.getLogger(__name__)
 
         self.total_loops = 0
         self.ref_time_s = 0.0
@@ -166,10 +170,10 @@ class DroneDPC:
             "initial_inputs_shape": getattr(initial_inputs, "shape", None),
             "initial_outputs_shape": getattr(initial_outputs, "shape", None),
             "reference_shape": getattr(reference_trajectory, "shape", None),
-            "sim_step": sim_step,
-            "sim_time": sim_time,
+            "sim_step": sim_step, "sim_time": sim_time,
         })
 
+        #todo create a seperate data modification function to make code clearer
         if self.ctrl.alignment:
             u0 = initial_inputs[:, -1].copy()
             x0 = initial_outputs[:, -1].copy()
@@ -190,6 +194,7 @@ class DroneDPC:
         result = self.dpc.solve_dpc_problem(reference_trajectory, initial_inputs, initial_outputs, sim_step=sim_step, sim_time=sim_time)
 
         # Handle solver failure safely (same logic, but log instead of printing)
+        #todo asses the necesity of the solver failure
         if result is None or (isinstance(result, tuple) and any(r is None for r in result)):
             msg = "DPC solver returned None (failed to find a solution). Using fallback: repeat last known input/output over the horizon."
             if hasattr(self.ctrl, "debug") and self.ctrl.debug:
@@ -199,6 +204,7 @@ class DroneDPC:
                 last_u = initial_inputs[:, -1]
             except Exception:
                 last_u = np.zeros((getattr(self.ctrl, "num_inputs", initial_inputs.shape[0]),))
+                #todo potentially set this to previous outputs for stability
             try:
                 last_y = initial_outputs[:, -1]
             except Exception:
@@ -212,28 +218,21 @@ class DroneDPC:
         else:
             (inputs, outputs, trajectory_weights, output_matrix_past, output_matrix_future) = result
 
+        #debug plot
         if self.ctrl.debug:
             try:
-                self.debug_plot(
-                    reference_trajectory,
-                    initial_inputs,
-                    initial_outputs,
-                    inputs,
-                    outputs,
-                    self.output_dim,
-                    output_matrix_past,
-                    output_matrix_future,
-                )
+                self.debug_plot(reference_trajectory,initial_inputs,initial_outputs,
+                                inputs,outputs,self.output_dim,output_matrix_past,output_matrix_future,)
             except Exception:
                 self.logger.exception("debug_plot raised an exception; continuing without plot")
 
+        #input, output handling based on settings
         if self.ctrl.normalization:
             inputs = denormalize_inputs(inputs, self.input_mean, self.input_std, self.ctrl.num_inputs)
             outputs = denormalize_outputs(outputs, self.output_mean, self.output_std, self.output_dim)
         if self.ctrl.alignment:
             inputs = unalign_drone_inputs(inputs, u0, x0)
             outputs = unalign_drone_outputs(outputs, u0, x0, self.output_dim)
-
         if self.ctrl.control_affine:
             roll = get_nparray_from_matrix(outputs[3, :])
             pitch = get_nparray_from_matrix(outputs[4, :])

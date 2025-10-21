@@ -11,7 +11,6 @@ from gym_pybullet_drones.utils.utils import sync
 
 #DeePC controller
 from controllers.data_processing import read_data
-from controllers.drone.drone_dpc import DroneDPC
 from controllers.drone.drone_position_controller import DronePositionController
 from controllers.drone.drone_attitude_controller import DroneAttitudeController
 
@@ -98,17 +97,20 @@ class BaseDroneExperiment:
 
         #initial step
         action = np.zeros((self.cfg.experiments.num_drones, 4))
-        start_time = time.time()
+        environment_start_time = time.time()
         obs, reward, terminated, truncated, info = self.env.step(action)
 
         if self.verbose: print("[INFO] Entering main loop...")
         for i in range(int(self.cfg.experiments.duration_sec * self.env.CTRL_FREQ)):
+            start_time = time.time()
             action = self.step_control(i, obs, action)
             obs, reward, terminated, truncated, info = self.env.step(action)
             self.disturbance_step(obs, action)
             self.log_step(i, obs)
             self.render_step()
-            self.sync_step(i, start_time)
+            self.sync_step(i, environment_start_time)
+            dt = (time.time() - start_time)
+            self.env_logger.stats_log({'env_timestep': dt})
         self.end_experiment()
         if self.verbose: print("[INFO] Experiment finished.")
 
@@ -235,7 +237,7 @@ class BaseDroneExperiment:
         self.target_rpy = np.zeros(3)
         self.target_thrust = 0.0
         xyzs = np.array([
-            [R*np.cos((i/6)*2*np.pi+np.pi/2), R*np.sin((i/6)*2*np.pi+np.pi/2)-R, H+i*H_STEP]
+            [R*np.cos((i/6)*2*np.pi+np.pi/2), R*np.sin((i/6)*2*np.pi+np.pi/2)-R, H+i*H_STEP] #todo make non hardcoded initial positions
             for i in range(num_drones)
         ])
         rpys = np.array([[0, 0, i * (np.pi/2)/num_drones] for i in range(num_drones)])
@@ -305,9 +307,13 @@ class BaseDroneExperiment:
         Subclasses should override these hooks, not this method.
         """
         for j in range(self.cfg.experiments.num_drones):
+
             self.pre_step_control(i, j, obs, action)
             if i % self.control_step_interval == 0: # determine if it s a control step
+                start_time = time.time()
                 self.target_rpy, self.target_thrust = self.main_step_control(i, j, obs, action)
+                dt = (time.time() - start_time)
+                self.env_logger.stats_log({'control_time': dt})
                 self.post_step_control(i, j, obs, action)
 
                 # increasing waypoint counter

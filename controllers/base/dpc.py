@@ -65,8 +65,10 @@ class DPC:
         constraint_callback=None,
         debug=False,
         logger: Optional[logging.Logger] = None,
+        data_logger: Optional[logging.Logger] = None,
     ):
         self.logger = logger or logging.getLogger(__name__)
+        self.data_logger = data_logger
         self.config = config
         self.output_dim = output_dim
         self.weights = weights
@@ -300,21 +302,17 @@ class DPC:
         initial_inputs = np.array(initial_inputs)
         initial_outputs = np.array(initial_outputs)
 
+        DPC_plan_log = {} #creating a empty variable for logging data
         self.reference_trajectory.value = reference_trajectory
         self.initial_inputs.value = initial_inputs
         self.initial_outputs.value = initial_outputs
 
+        solveability = self.assess_solveability()
         self.logger.debug(
             "Solving DPC problem (prepare inputs/params)",
-            extra={
-                "initial_inputs_shape": getattr(initial_inputs, "shape", None),
-                "initial_outputs_shape": getattr(initial_outputs, "shape", None),
-                "reference_shape": getattr(reference_trajectory, "shape", None),
-                "prediction_horizon": ctrl.prediction_horizon,
-                "sim_step": sim_step,
-                "sim_time": sim_time,
-            },
+            extra=solveability,
         )
+        DPC_plan_log['solveability'] = solveability
 
         if ctrl.sampling == "contextual":
             selected_indices = contextual_sampling(
@@ -339,6 +337,9 @@ class DPC:
                 self.output_matrix_past.value = self.full_output_matrix_past[:, selected_indices]
                 self.output_matrix_future.value = self.full_output_matrix_future[:, selected_indices]
 
+            DPC_plan_log['contextual_sampling solveability'] = self.assess_solveability()
+
+
         # Capture CVXPY textual output (compilation/solver) by redirecting stdout/stderr
         captured = io.StringIO()
         start_time = time.time()
@@ -350,10 +351,12 @@ class DPC:
             cvx_text = captured.getvalue()
             # Log captured CVXPY output at DEBUG, include simulation metadata
             self.logger.debug("Captured CVXPY output", extra={"cvxpy_output": cvx_text, "sim_step": sim_step, "sim_time": sim_time, "elapsed_s": elapsed, "cvxpy_status": getattr(self.dpc_problem, "status", None)})
+            DPC_plan_log['dpc_problem_solve_time'] = elapsed
         except Exception:
             # If solver raises, capture whatever was written before the exception and log it
             cvx_text = captured.getvalue()
             self.logger.exception("Exception during DPC solver invocation; captured CVXPY output: %s", cvx_text)
+            DPC_plan_log['solution'] = 'exception'
             raise
 
         if self.dpc_problem.status in (cvxpy.OPTIMAL, cvxpy.OPTIMAL_INACCURATE):
@@ -362,9 +365,11 @@ class DPC:
             trajectory_weights = self.trajectory_weights.value
             output_matrix_past = self.output_matrix_past.value
             output_matrix_future = self.output_matrix_future.value
+            DPC_plan_log['solution'] = 'optimal'
             self.logger.debug("DPC solver returned optimal result", extra={"status": self.dpc_problem.status, "sim_step": sim_step, "sim_time": sim_time})
         else:
             self.logger.warning("DPC solver status not optimal", extra={"status": self.dpc_problem.status, "sim_step": sim_step, "sim_time": sim_time})
+            DPC_plan_log['solution'] = 'non-optimal'
             try:
                 # Retry once with verbose output (capture again)
                 retry_cap = io.StringIO()
@@ -378,12 +383,14 @@ class DPC:
                 output_matrix_future = self.output_matrix_future.value
                 self.logger.info("DPC retry completed", extra={"status": self.dpc_problem.status, "retry_output": retry_text, "sim_step": sim_step, "sim_time": sim_time})
             except Exception:
+                #Todo create a tracking value for succesfol path planning and a usefull fallback solution as none destabalizes the system
                 self.logger.exception("DPC retry failed - returning None as fallback")
                 future_inputs, future_ouputs = None, None
                 trajectory_weights = None
                 output_matrix_past = None
                 output_matrix_future = None
 
+        self.data_logger.stats_log(DPC_plan_log) #saving custom data_logger data
         return (
             future_inputs,
             future_ouputs,
@@ -395,3 +402,114 @@ class DPC:
     def default_constraint_callback(self, past_inputs, past_outputs, future_inputs, future_ouputs):
         constraints = []
         return constraints
+
+
+    ###------------------------------------------------------------------------------------------------------------
+    ### DEBUG Help functions
+    ###-------------------------------------------------------------------------------------------------------------
+    def assess_solveability(self):
+        """Assess DPC problem solve-ability, returning diagnostics for debugging.
+        Expensive checks (SVD, scaling, redundancy) only run if self.debug is True.
+        """
+        result = {
+            # NaN/Inf
+            "input_matrix_past_nan": False,
+            "output_matrix_past_nan": False,
+            # Rank and condition
+            "input_matrix_past_rank": None,
+            "output_matrix_past_rank": None,
+            "input_matrix_past_cond": None,
+            "output_matrix_past_cond": None,
+            # SVD singular values (debug only)
+            "input_matrix_past_min_singular": None,
+            "input_matrix_past_max_singular": None,
+            "input_matrix_past_singular_ratio": None,
+            "input_matrix_past_near_rank_deficient": None,
+            "output_matrix_past_min_singular": None,
+            "output_matrix_past_max_singular": None,
+            "output_matrix_past_singular_ratio": None,
+            "output_matrix_past_near_rank_deficient": None,
+            # Scaling (debug only)
+            "input_matrix_past_scaling_ratio": None,
+            "input_matrix_past_scaling_issue": None,
+            "output_matrix_past_scaling_ratio": None,
+            "output_matrix_past_scaling_issue": None,
+            # Shape compatibility
+            "shape_mismatch": False,
+            # DCP compliance
+            "problem_is_dcp": None,
+            # Constraint redundancy (debug only)
+            "constraint_rank": None,
+            "constraint_redundant": None,
+            "error": None,
+        }
+
+        try:
+            # --- NaN/Inf checks ---
+            result["input_matrix_past_nan"] = np.any(np.isnan(self.input_matrix_past.value)) or np.any(
+                np.isinf(self.input_matrix_past.value))
+            result["output_matrix_past_nan"] = np.any(np.isnan(self.output_matrix_past.value)) or np.any(
+                np.isinf(self.output_matrix_past.value))
+
+            # --- Rank and condition number (always run) ---
+            result["input_matrix_past_rank"] = np.linalg.matrix_rank(self.input_matrix_past.value)
+            result["output_matrix_past_rank"] = np.linalg.matrix_rank(self.output_matrix_past.value)
+            result["input_matrix_past_cond"] = np.linalg.cond(self.input_matrix_past.value)
+            result["output_matrix_past_cond"] = np.linalg.cond(self.output_matrix_past.value)
+
+            # --- SVD singular values for near rank-deficiency (debug only) ---
+            if self.debug:
+                def svd_stats(matrix, tol=1e-8):
+                    s = np.linalg.svd(matrix, compute_uv=False)
+                    min_sv = np.min(s)
+                    max_sv = np.max(s)
+                    ratio = min_sv / max_sv if max_sv > 0 else 0
+                    return min_sv, max_sv, ratio, ratio < tol
+
+                inp_min_sv, inp_max_sv, inp_ratio, inp_near_rd = svd_stats(self.input_matrix_past.value)
+                out_min_sv, out_max_sv, out_ratio, out_near_rd = svd_stats(self.output_matrix_past.value)
+                result["input_matrix_past_min_singular"] = inp_min_sv
+                result["input_matrix_past_max_singular"] = inp_max_sv
+                result["input_matrix_past_singular_ratio"] = inp_ratio
+                result["input_matrix_past_near_rank_deficient"] = inp_near_rd
+                result["output_matrix_past_min_singular"] = out_min_sv
+                result["output_matrix_past_max_singular"] = out_max_sv
+                result["output_matrix_past_singular_ratio"] = out_ratio
+                result["output_matrix_past_near_rank_deficient"] = out_near_rd
+
+                # --- Scaling issues (debug only) ---
+                def scaling_stats(matrix):
+                    abs_entries = np.abs(matrix.flatten())
+                    if len(abs_entries) == 0:
+                        return None, None
+                    min_entry = np.min(abs_entries)
+                    max_entry = np.max(abs_entries)
+                    ratio = max_entry / min_entry if min_entry > 0 else np.inf
+                    scaling_issue = ratio > 1e6
+                    return ratio, scaling_issue
+
+                inp_scaling_ratio, inp_scaling_issue = scaling_stats(self.input_matrix_past.value)
+                out_scaling_ratio, out_scaling_issue = scaling_stats(self.output_matrix_past.value)
+                result["input_matrix_past_scaling_ratio"] = inp_scaling_ratio
+                result["input_matrix_past_scaling_issue"] = inp_scaling_issue
+                result["output_matrix_past_scaling_ratio"] = out_scaling_ratio
+                result["output_matrix_past_scaling_issue"] = out_scaling_issue
+
+                # --- Constraint redundancy check (debug only, if self.constraint_matrix exists) ---
+                if hasattr(self, "constraint_matrix") and self.constraint_matrix is not None:
+                    rank = np.linalg.matrix_rank(self.constraint_matrix)
+                    num_constraints = self.constraint_matrix.shape[0]
+                    result["constraint_rank"] = rank
+                    result["constraint_redundant"] = rank < num_constraints
+
+            # --- Shape compatibility (always run) ---
+            if self.input_matrix_past.value.shape[1] != self.trajectory_weights.shape[0]:
+                result["shape_mismatch"] = True
+
+            # --- DCP compliance (always run) ---
+            result["problem_is_dcp"] = self.dpc_problem.is_dcp() if hasattr(self.dpc_problem, "is_dcp") else None
+
+        except Exception as ex:
+            result["error"] = str(ex)
+
+        return result

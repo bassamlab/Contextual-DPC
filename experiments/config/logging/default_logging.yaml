@@ -23,9 +23,3 @@ debug_file:
   structured: true
   max_bytes: 10485760
   backup_count: 3
-debug_modules:
-  - "controllers"                           # all loggers under controllers.* go to debug.log at DEBUG
-  - "controllers.base.dpc"                  # capture DPC-specific debug messages
-  - "controllers.drone"                     # capture drone-level planner logs
-  - "experiment"                            # capture experiment.* loggers (singular 'experiment')
-  - "experiment.closed_loop_prediction"     # capture that experiment specifically
