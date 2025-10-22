@@ -137,6 +137,7 @@ class DroneDPC:
             constraint_callback=self.drone_constraints,
             debug=self.ctrl.debug,
             logger=self.logger,
+            data_logger=self.data_logger,
         )
         self.logger.debug("DroneDPC created and DPC instance initialized")
 

@@ -3,7 +3,7 @@
 num_trajectories: 1 #TODO what does this variable do? cause confusion with num_traj?
 num_traj: 200  # number of trajectories to sample from the data matrix
 lambda_g: 1  # Regularization weight for g
-lambda_sigma: 1000000.0  # Regularization weight for slack sigma
+lambda_sigma: 10000.0  # Regularization weight for slack sigma
 num_outputs: 3  # length of kinematic state vector: z = [x, y, v, yaw]
 num_inputs: 4  # length of input vector: u = = [steering speed, acceleration]
 prediction_horizon: 10 # finite time horizon length kinematic
@@ -36,6 +36,6 @@ q_fk:  # final state error matrix, penalty for the final state constraints: [x, 
 sampling: contextual  # Data sampling method
 normalization: false  # Normalize data if True
 alignment: true      # Align outputs if True
-control_affine: true
+control_affine: false
 persistently_exciting: true
 debug: true

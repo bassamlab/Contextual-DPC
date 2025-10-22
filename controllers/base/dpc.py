@@ -32,6 +32,7 @@ from typing import Optional
 import time
 import io
 import contextlib
+from copy import deepcopy
 
 import cvxpy
 import numpy as np
@@ -310,7 +311,7 @@ class DPC:
         solveability = self.assess_solveability()
         self.logger.debug(
             "Solving DPC problem (prepare inputs/params)",
-            extra=solveability,
+            extra=deepcopy(solveability),
         )
         DPC_plan_log['solveability'] = solveability
 

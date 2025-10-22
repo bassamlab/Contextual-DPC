@@ -13,7 +13,7 @@ class CustomLogger(Logger):
         super().__init__(logging_freq_hz, output_folder, num_drones, duration_sec, colab)
 
         #todo make this easier to adjust using cfg
-        self.tracked_stats = set(tracked_stats or ["solution", "contextual_sampling solveability", "dpc_problem_solve_time",'control_time','env_timestep'])
+        self.tracked_stats = set(tracked_stats or ["solution","solveability", "contextual_sampling solveability", "dpc_problem_solve_time",'control_time','env_timestep'])
         self.stats = {k: [] for k in self.tracked_stats}  # Store as list for time series
         self.stats_events = []
         self.logger = logging.getLogger("experiment.stats")
@@ -30,6 +30,19 @@ class CustomLogger(Logger):
         if extra_data:
             self.stats_log(extra_data)
 
+    @staticmethod
+    def _to_python(val):
+        # Recursively convert numpy scalars and arrays to Python types
+        if isinstance(val, dict):
+            return {k: CustomLogger._to_python(v) for k, v in val.items()}
+        if isinstance(val, list):
+            return [CustomLogger._to_python(v) for v in val]
+        if isinstance(val, np.ndarray):
+            return val.tolist()
+        if hasattr(val, "item"):
+            return val.item()
+        return val
+
     def stats_log(self, data_dict=dict()):
         unknown_keys = []
         event = {"timestamp": datetime.now().isoformat()}
@@ -39,12 +52,16 @@ class CustomLogger(Logger):
                 event[key] = value
             else:
                 unknown_keys.append(key)
+
+
+        event = {k: self._to_python(v) for k, v in event.items()}
         self.stats_events.append(event)
         self._stats_log_file.write(json.dumps(event) + "\n")
         if unknown_keys:
             warning_msg = f"[CustomLogger] Warning: Untracked stat keys provided: {unknown_keys}"
             self.logger.warning(warning_msg)
             print(warning_msg)
+
 
     def save(self):
         super().save()
