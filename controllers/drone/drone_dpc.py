@@ -228,6 +228,7 @@ class DroneDPC:
                 self.logger.exception("debug_plot raised an exception; continuing without plot")
 
         #input, output handling based on settings
+        #todo notably we do not denormalize self, figure out if this affects the result
         if self.ctrl.normalization:
             inputs = denormalize_inputs(inputs, self.input_mean, self.input_std, self.ctrl.num_inputs)
             outputs = denormalize_outputs(outputs, self.output_mean, self.output_std, self.output_dim)
