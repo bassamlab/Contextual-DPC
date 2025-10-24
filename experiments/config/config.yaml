@@ -23,4 +23,4 @@ verbose: true
 # mode: "interactive" -> show console menu at runtime
 experiment:
   mode: "config"         # "config" or "interactive" #CollectPEData
-  name: "MPC"  # name of the experiment class to run (e.g. DeePCprediction, ClosedLoopPrediction, BaseDroneExperiment)
+  name: "DeePCprediction"  # name of the experiment class to run (e.g. DeePCprediction, ClosedLoopPrediction, BaseDroneExperiment)

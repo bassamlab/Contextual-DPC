@@ -1,26 +1,10 @@
-#!/usr/bin/env python3
-"""
-DeePCprediction
-
-Hydra-friendly entrypoint to evaluate DroneDPC prediction quality on unseen data.
-
-This file provides:
- - DeePCprediction(cfg, ...) : main callable that accepts a Hydra DictConfig (dot-accessible)
- - It now uses the same simple data-loading logic as your BaseDroneExperiment:
-     * find the latest file matching data/drone/inputs_outputs*.csv
-     * read it with controllers.data_processing.read_data
-     * remove the first two columns (time and drone index) to match experiment usage
-
- - Splits data into train/test, builds DroneDPC on training data, runs sliding-window
-   predictions on test data, saves matrices/predictions, and returns metrics.
-"""
-
 from copy import deepcopy
 import os
 from math import floor
 from typing import Optional, Dict, Any
 
 import numpy as np
+import json
 import matplotlib.pyplot as plt
 from omegaconf import DictConfig, OmegaConf
 from hydra.core.hydra_config import HydraConfig
@@ -44,8 +28,7 @@ def _find_latest_inputs_outputs_file(data_dir: str = "data/drone") -> Optional[s
         return None
     files = [
         f for f in os.listdir(data_dir)
-        if f.startswith("inputs_outputs") and f.endswith(".csv")
-    ]
+        if f.startswith("inputs_outputs") and f.endswith(".csv")]
     if not files:
         return None
     numbers = []
@@ -132,9 +115,11 @@ def run_deepc_prediction(
     cfg: DictConfig,
     out_dir: str,
     train_frac: float = 0.6,
-    sample_step: int = 1,
+    sample_step: int = 5,
     visualize: bool = True,
     max_plot_examples: int = 3,
+    max_test_points: int = 500,
+    save_plots: bool = True,
 ) -> Dict[str, Any]:
     """
     Core routine that performs the training/test split, constructs DroneDPC,
@@ -149,23 +134,21 @@ def run_deepc_prediction(
     num_outputs = int(ctrl.num_outputs)
     control_affine = bool(getattr(ctrl, "control_affine", False))
 
-    # Trim possible leading time/drone-index columns (mirrors your experiments code)
+    # Trim possible leading time/drone-index columns
     if data.shape[1] > (num_inputs + num_outputs):
-        # assume first two are time and drone idx like in your experiment pipeline
-        data = data[:, 2:]
+        data = data[:, 2:]# first two are time and drone idx like in your experiment pipeline
 
-    N = data.shape[0]
-    if N < (init_h + pred_h + 1):
-        raise ValueError(f"Not enough rows ({N}) for initialization_horizon {init_h} + prediction_horizon {pred_h}")
-
+    #splitting data
+    N = data.shape[0] #check length of the path
     train_len = int(floor(N * train_frac))
     if N - train_len < (init_h + pred_h):
         raise ValueError("Not enough test data after splitting: reduce train_frac or add more data")
 
+    test_len = min(N-train_len-init_h, max_test_points) #setting an upper bound to the data in the test set
     train_raw = data[:train_len, :]
-    test_raw = data[train_len - init_h:, :]  # include overlap so we can build the first initial window
+    test_raw = data[train_len:train_len+test_len, :]  # include overlap so we can build the first initial window
 
-    # Build training matrices via DroneDPC setup (planner builds matrices internally)
+    # Setup planner
     planner = DroneDPC(train_raw, cfg)
 
     # Save training matrices (these are the processed matrices used by the planner)
@@ -188,22 +171,13 @@ def run_deepc_prediction(
             # ignore if attributes not present
             pass
 
-        # Build test matrices using the project's helper so shapes match expected DPC format.
-        # If control-affine, use affine version to match planner expectations.
-        if control_affine:
-            test_input_matrix, test_output_matrix = make_control_affine_input_output_matrices(
-                test_raw,
-                init_h,
-                pred_h,
-                num_inputs,
-            )
-        else:
-            test_input_matrix, test_output_matrix = make_input_output_matrices(
-                test_raw,
-                init_h,
-                pred_h,
-                num_inputs,
-            )
+    # Build test matrices using the project's helper so shapes match expected DPC format.
+    # If control-affine, use affine version to match planner expectations.
+    if control_affine:
+        test_input_matrix, test_output_matrix = (
+            make_control_affine_input_output_matrices(test_raw,init_h,pred_h,num_inputs,))
+    else:
+        test_input_matrix, test_output_matrix = make_input_output_matrices(test_raw,init_h,pred_h,num_inputs)
 
     np.save(os.path.join(out_dir, "test_input_matrix.npy"), test_input_matrix)
     np.save(os.path.join(out_dir, "test_output_matrix.npy"), test_output_matrix)
@@ -219,6 +193,7 @@ def run_deepc_prediction(
     indices = []
     examples_for_plot = []
 
+    print(test_start_row, test_end_row, sample_step)
     for t_rel in range(test_start_row, test_end_row, sample_step):
         init_window = test_raw[t_rel - init_h:t_rel, :]  # shape (init_h, features)
         future_window = test_raw[t_rel:t_rel + pred_h, :]  # shape (pred_h, features)
@@ -270,6 +245,7 @@ def run_deepc_prediction(
     if not predicted_list:
         raise RuntimeError("No predictions were generated from the test data windows.")
 
+
     predicted_arr = np.stack(predicted_list, axis=0)  # (num_examples, num_outputs, pred_h)
     measured_arr = np.stack(measured_list, axis=0)
     init_inputs_arr = np.stack(init_inputs_list, axis=0)
@@ -295,11 +271,48 @@ def run_deepc_prediction(
     overall_rmse = np.sqrt(np.mean(err ** 2))
     overall_mae = np.mean(np.abs(err))
 
-    # Visualize example predictions if requested
-    if visualize and examples_for_plot:
-        for preds, trues, init_outs, abs_idx in examples_for_plot:
+    metrics = {
+        "rmse_per_axis": rmse_per_axis.tolist(),
+        "mae_per_axis": mae_per_axis.tolist(),
+        "overall_rmse": float(overall_rmse),
+        "overall_mae": float(overall_mae),
+        "num_examples": int(predicted_arr.shape[0]),
+    }
+
+    # Save metrics to JSON
+    metrics_path = os.path.join(out_dir, "metrics.json")
+    with open(metrics_path, "w") as fh:
+        json.dump(metrics, fh, indent=2)
+
+    # Visualize and save example predictions if requested
+    saved_example_paths: List[str] = []
+    if visualize or save_plots and examples_for_plot:
+        for i, (preds, trues, init_outs, abs_idx) in enumerate(examples_for_plot):
             label_suffix = f"(start_row {abs_idx})"
-            plot_prediction_example(preds, trues, init_outputs=init_outs, label_suffix=label_suffix)
+            save_prefix = None
+            if save_plots:
+                save_prefix = os.path.join(out_dir, f"prediction_example_{i}_startrow_{abs_idx}")
+            saved = plot_prediction_example(
+                preds,
+                trues,
+                init_outputs=init_outs,
+                label_suffix=label_suffix,
+                save_prefix=save_prefix,
+                show_3d=True,
+                show_plot=visualize and not save_plots  # show only if user wants display and not saving
+            )
+            saved_example_paths.extend(saved)
+
+    saved_files = {
+        "training_input_matrix": training_input_path,
+        "training_output_matrix": training_output_path,
+        "test_input_matrix": test_input_path,
+        "test_output_matrix": test_output_path,
+        "predictions": predictions_file,
+        "metrics": metrics_path,
+        "normalization_stats": normalization_stats_path,
+        "example_plots": saved_example_paths,
+    }
 
     return {
         "rmse_per_axis": rmse_per_axis,
@@ -307,13 +320,7 @@ def run_deepc_prediction(
         "overall_rmse": overall_rmse,
         "overall_mae": overall_mae,
         "num_examples": predicted_arr.shape[0],
-        "saved_files": {
-            "training_input_matrix": os.path.join(out_dir, "training_input_matrix.npy"),
-            "training_output_matrix": os.path.join(out_dir, "training_output_matrix.npy"),
-            "test_input_matrix": os.path.join(out_dir, "test_input_matrix.npy"),
-            "test_output_matrix": os.path.join(out_dir, "test_output_matrix.npy"),
-            "predictions": predictions_file,
-        },
+        "saved_files": saved_files,
     }
 
 

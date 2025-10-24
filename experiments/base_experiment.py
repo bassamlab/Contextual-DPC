@@ -157,7 +157,6 @@ class BaseDroneExperiment:
             colab=self.cfg.experiments.colab,
         )
 
-
     def setup_environment(self) -> None:
         """
         Set up the simulation environment and logger.
