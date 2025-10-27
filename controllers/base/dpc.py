@@ -38,16 +38,14 @@ import cvxpy
 import numpy as np
 from scipy.sparse import block_diag
 
-from controllers.data_processing import (
-    contextual_sampling,
-    random_sampling,
-    deterministic_leverage_score_sampling,
-)
+from controllers.DataSampling import sampler_selection
+
 
 @dataclass
 class dpc_data:
     input_matrix: np.ndarray
     output_matrix: np.ndarray
+
 
 @dataclass
 class DPCWeights:
@@ -56,42 +54,41 @@ class DPCWeights:
     r_k: np.ndarray
     r_dk: np.ndarray
 
+
 class DPC:
     def __init__(
-        self,
-        data,
-        config,
-        output_dim,
-        weights,
-        constraint_callback=None,
-        debug=False,
-        logger: Optional[logging.Logger] = None,
-        data_logger: Optional[logging.Logger] = None,
+            self,
+            data,
+            config,
+            output_dim,
+            weights,
+            constraint_callback=None,
+            debug=False,
+            logger: Optional[logging.Logger] = None,
+            data_logger: Optional[logging.Logger] = None,
     ):
         self.logger = logger or logging.getLogger(__name__)
         self.data_logger = data_logger
+        self.debug = debug
         self.config = config
         self.output_dim = output_dim
         self.weights = weights
         self.data = data
-
         self.logger.debug("Initializing DPC instance", extra={"output_dim": output_dim})
 
         # Divide into past/future matrices
         self.full_input_matrix_past = self.data.input_matrix[
-            : self.config.controller.initialization_horizon * self.config.controller.num_inputs
-        ]
+                                      : self.config.controller.initialization_horizon * self.config.controller.num_inputs
+                                      ]
         self.full_input_matrix_future = self.data.input_matrix[
-            self.config.controller.initialization_horizon * self.config.controller.num_inputs:
-        ]
+                                        self.config.controller.initialization_horizon * self.config.controller.num_inputs:
+                                        ]
         self.full_output_matrix_past = self.data.output_matrix[
-            : self.config.controller.initialization_horizon * self.output_dim
-        ]
+                                       : self.config.controller.initialization_horizon * self.output_dim
+                                       ]
         self.full_output_matrix_future = self.data.output_matrix[
-            self.config.controller.initialization_horizon * self.output_dim:
-        ]
-
-        self.debug = debug
+                                         self.config.controller.initialization_horizon * self.output_dim:
+                                         ]
 
         if constraint_callback is not None:
             self.constraint_callback = constraint_callback
@@ -104,6 +101,7 @@ class DPC:
         except Exception:
             self.logger.exception("Failed to initialize DPC problem")
             raise
+
         self.logger.debug("initialize_dpc_problem() completed successfully")
 
         self.drawn_waypoints = []
@@ -125,7 +123,6 @@ class DPC:
         self.future_inputs = cvxpy.Variable((ctrl.num_inputs, ctrl.prediction_horizon))
         self.future_ouputs = cvxpy.Variable((self.output_dim, ctrl.prediction_horizon))
         self.trajectory_weights = cvxpy.Variable(ctrl.num_traj)
-
         self.output_slack_past = cvxpy.Variable((self.output_dim, ctrl.initialization_horizon))
         self.input_slack_past = cvxpy.Variable((ctrl.num_inputs, ctrl.initialization_horizon))
         self.output_slack_future = cvxpy.Variable((self.output_dim, ctrl.prediction_horizon))
@@ -134,24 +131,17 @@ class DPC:
         objective = 0.0
         constraints = []
 
-        self.input_matrix_past = cvxpy.Parameter(
-            (ctrl.initialization_horizon * ctrl.num_inputs, ctrl.num_traj)
-        )
+        #setup input and output matrices
+        self.input_matrix_past = cvxpy.Parameter((ctrl.initialization_horizon * ctrl.num_inputs, ctrl.num_traj))
         self.input_matrix_past.value = np.zeros((ctrl.initialization_horizon * ctrl.num_inputs, ctrl.num_traj))
 
-        self.input_matrix_future = cvxpy.Parameter(
-            (ctrl.prediction_horizon * ctrl.num_inputs, ctrl.num_traj)
-        )
+        self.input_matrix_future = cvxpy.Parameter((ctrl.prediction_horizon * ctrl.num_inputs, ctrl.num_traj))
         self.input_matrix_future.value = np.zeros((ctrl.prediction_horizon * ctrl.num_inputs, ctrl.num_traj))
 
-        self.output_matrix_past = cvxpy.Parameter(
-            (ctrl.initialization_horizon * self.output_dim, ctrl.num_traj)
-        )
+        self.output_matrix_past = cvxpy.Parameter((ctrl.initialization_horizon * self.output_dim, ctrl.num_traj))
         self.output_matrix_past.value = np.zeros((ctrl.initialization_horizon * self.output_dim, ctrl.num_traj))
 
-        self.output_matrix_future = cvxpy.Parameter(
-            (ctrl.prediction_horizon * self.output_dim, ctrl.num_traj)
-        )
+        self.output_matrix_future = cvxpy.Parameter((ctrl.prediction_horizon * self.output_dim, ctrl.num_traj))
         self.output_matrix_future.value = np.zeros((ctrl.prediction_horizon * self.output_dim, ctrl.num_traj))
 
         self.initial_inputs = cvxpy.Parameter((ctrl.num_inputs, ctrl.initialization_horizon))
@@ -163,6 +153,7 @@ class DPC:
         self.reference_trajectory = cvxpy.Parameter((self.output_dim, ctrl.prediction_horizon))
         self.reference_trajectory.value = np.zeros((self.output_dim, ctrl.prediction_horizon))
 
+        #setup weights
         R_block = block_diag(tuple([self.weights.r_k] * ctrl.prediction_horizon))
         Rd_block = block_diag(tuple([self.weights.r_dk] * (ctrl.prediction_horizon - 1)))
 
@@ -181,13 +172,14 @@ class DPC:
         output_slack_penalty = ctrl.lambda_sigma
         input_slack_penalty = ctrl.lambda_sigma
 
+        #setting objective
         objective += cvxpy.quad_form(cvxpy.vec(self.future_inputs), R_block)
         objective += cvxpy.quad_form(cvxpy.vec(self.future_ouputs) - cvxpy.vec(self.reference_trajectory), Q_block)
         objective += cvxpy.quad_form(cvxpy.vec(cvxpy.diff(self.future_inputs, axis=1)), Rd_block)
         objective += (
-            trajecetory_weight_penalty
-            * cvxpy.quad_form(self.trajectory_weights, np.diag(np.ones(ctrl.num_traj)))
-            * ctrl.num_traj
+                trajecetory_weight_penalty
+                * cvxpy.quad_form(self.trajectory_weights, np.diag(np.ones(ctrl.num_traj)))
+                * ctrl.num_traj
         )
         objective += output_slack_penalty * cvxpy.quad_form(
             cvxpy.vec(self.output_slack_past),
@@ -197,6 +189,7 @@ class DPC:
             cvxpy.vec(self.input_slack_past), np.diag(np.ones(ctrl.num_inputs * ctrl.initialization_horizon))
         )
 
+        #setting constraints
         constraints += [
             self.input_matrix_past @ self.trajectory_weights == cvxpy.vec(self.initial_inputs),
             self.output_matrix_past @ self.trajectory_weights
@@ -204,96 +197,98 @@ class DPC:
             self.input_matrix_future @ self.trajectory_weights == cvxpy.vec(self.future_inputs),
             self.output_matrix_future @ self.trajectory_weights == cvxpy.vec(self.future_ouputs),
         ]
-
         constraints += [cvxpy.sum(self.trajectory_weights) == 1]
 
+        #testing constraints
         try:
-            ccb = self.constraint_callback(self.initial_inputs, self.initial_outputs, self.future_inputs, self.future_ouputs)
+            ccb = self.constraint_callback(self.initial_inputs, self.initial_outputs, self.future_inputs,
+                                           self.future_ouputs)
             constraints += ccb
             self.logger.debug("Applied constraint callback", extra={"callback_constraints_count": len(ccb)})
         except Exception:
             self.logger.exception("Constraint callback raised an exception")
             raise
 
-        # sampling & parameter assignment (unchanged)...
+        #Setting pre-slicing
         if ctrl.persistently_exciting:
-            num_base_traj = (ctrl.initialization_horizon + ctrl.prediction_horizon) * ctrl.num_inputs
-            self.selected_trajectory_count = ctrl.num_traj - num_base_traj
-            selected_indices = deterministic_leverage_score_sampling(
-                np.vstack([self.full_input_matrix_past, self.full_input_matrix_future]), num_base_traj
-            )
-            not_selected_indices = np.setdiff1d(np.arange(self.full_input_matrix_past.shape[1]), selected_indices)
-            self.base_input_matrix_past = self.full_input_matrix_past[:, selected_indices]
-            self.base_input_matrix_future = self.full_input_matrix_future[:, selected_indices]
-            self.base_output_matrix_past = self.full_output_matrix_past[:, selected_indices]
-            self.base_output_matrix_future = self.full_output_matrix_future[:, selected_indices]
-            self.full_input_matrix_past = self.full_input_matrix_past[:, not_selected_indices]
-            self.full_output_matrix_past = self.full_output_matrix_past[:, not_selected_indices]
-            self.full_input_matrix_future = self.full_input_matrix_future[:, not_selected_indices]
-            self.full_output_matrix_future = self.full_output_matrix_future[:, not_selected_indices]
+            self.make_base_selection()
             self.logger.debug(
                 "Applied persistently_exciting slicing",
-                extra={"num_selected": len(selected_indices), "remaining": self.full_input_matrix_past.shape[1]},
+                extra={"num_selected": len(self.base_indices), "remaining": self.full_input_matrix_past.shape[1]},
             )
         else:
             self.selected_trajectory_count = ctrl.num_traj
 
-        if ctrl.sampling == "random":
-            selected_indices = random_sampling(
-                np.vstack(
-                    [
-                        self.full_input_matrix_past,
-                        self.full_output_matrix_past,
-                        self.full_input_matrix_future,
-                        self.full_output_matrix_future,
-                    ]
-                ),
-                self.selected_trajectory_count,
+        #Offline data sampling
+        if not ctrl.online_sampling:
+            [
+                self.input_matrix_past.value, self.input_matrix_future.value,
+                self.output_matrix_past.value, self.output_matrix_future.value,
+                meta
+            ] = sampler_selection.select_trajectories(
+                self.full_input_matrix_past, self.full_output_matrix_past,
+                self.full_input_matrix_future, self.full_output_matrix_future,
+                ctrl,
+                self.base_input_matrix_past, self.base_input_matrix_future,
+                self.base_output_matrix_past, self.base_output_matrix_future,
+                debug=self.debug
             )
-            self.logger.debug("Random sampling selected indices", extra={"count": len(selected_indices)})
-        elif ctrl.sampling == "leverage":
-            selected_indices = deterministic_leverage_score_sampling(
-                np.vstack(
-                    [
-                        self.full_input_matrix_past,
-                        self.full_output_matrix_past,
-                        self.full_input_matrix_future,
-                        self.full_output_matrix_future,
-                    ]
-                ),
-                self.selected_trajectory_count,
-            )
-            self.logger.debug("Leverage sampling selected indices", extra={"count": len(selected_indices)})
-        else:
-            selected_indices = np.arange(self.selected_trajectory_count)
-            self.logger.debug("No sampling: using full selection", extra={"count": len(selected_indices)})
 
-        try:
-            if ctrl.persistently_exciting:
-                self.input_matrix_past.value = np.hstack([self.base_input_matrix_past, self.full_input_matrix_past[:, selected_indices]])
-                self.input_matrix_future.value = np.hstack([self.base_input_matrix_future, self.full_input_matrix_future[:, selected_indices]])
-                self.output_matrix_past.value = np.hstack([self.base_output_matrix_past, self.full_output_matrix_past[:, selected_indices]])
-                self.output_matrix_future.value = np.hstack([self.base_output_matrix_future, self.full_output_matrix_future[:, selected_indices]])
-            else:
-                self.input_matrix_past.value = self.full_input_matrix_past[:, selected_indices]
-                self.input_matrix_future.value = self.full_input_matrix_future[:, selected_indices]
-                self.output_matrix_past.value = self.full_output_matrix_past[:, selected_indices]
-                self.output_matrix_future.value = self.full_output_matrix_future[:, selected_indices]
-
-            self.logger.debug("Parameter matrices assigned values", extra={
-                "input_matrix_past_shape": getattr(self.input_matrix_past.value, "shape", None),
-                "input_matrix_future_shape": getattr(self.input_matrix_future.value, "shape", None),
-                "output_matrix_past_shape": getattr(self.output_matrix_past.value, "shape", None),
-                "output_matrix_future_shape": getattr(self.output_matrix_future.value, "shape", None),
-            })
-        except Exception:
-            self.logger.exception("Failed to assign DPC parameter matrix values")
-            raise
+        self.logger.debug("Parameter matrices assigned values", extra={
+            "input_matrix_past_shape": getattr(self.input_matrix_past.value, "shape", None),
+            "input_matrix_future_shape": getattr(self.input_matrix_future.value, "shape", None),
+            "output_matrix_past_shape": getattr(self.output_matrix_past.value, "shape", None),
+            "output_matrix_future_shape": getattr(self.output_matrix_future.value, "shape", None),
+        })
 
         self.dpc_problem = cvxpy.Problem(cvxpy.Minimize(objective), constraints)
-        self.logger.debug("DPC optimization problem created", extra={"problem_is_dcp": self.dpc_problem.is_dcp() if hasattr(self.dpc_problem, "is_dcp") else None})
+        self.logger.debug("DPC optimization problem created", extra={
+            "problem_is_dcp": self.dpc_problem.is_dcp() if hasattr(self.dpc_problem, "is_dcp") else None})
 
-    def solve_dpc_problem(self, reference_trajectory, initial_inputs, initial_outputs, sim_step: Optional[int] = None, sim_time: Optional[float] = None):
+    ###------------------------------------------------------------------------------------------------------------
+    ### Initialization dpc problem help functions
+    ###-------------------------------------------------------------------------------------------------------------
+    def make_base_selection(self):
+        """
+        Perform deterministic base selection (persistently_exciting base set).
+        Caller should only call this if ctrl.persistently_exciting is True.
+        """
+        ctrl = self.config.controller
+
+        # validation
+        total_cols = self.full_input_matrix_past.shape[1]
+        num_base_traj = (ctrl.initialization_horizon + ctrl.prediction_horizon) * ctrl.num_inputs
+        if num_base_traj >= total_cols:
+            raise ValueError("num_base_traj >= available trajectories; reduce horizon or num_inputs or increase data.")
+
+        # Stack inputs (input_past and input_future) and compute leverage
+        stacked_inputs = np.vstack([self.full_input_matrix_past, self.full_input_matrix_future])
+        U, s, Vt = np.linalg.svd(stacked_inputs, full_matrices=False)
+        leverage_scores = np.sum(Vt ** 2, axis=0)
+        base_indices = np.argsort(leverage_scores)[-num_base_traj:]
+        base_indices = np.sort(base_indices).astype(np.int64)
+
+        not_selected_indices = np.setdiff1d(np.arange(total_cols, dtype=np.int64), base_indices, assume_unique=True)
+
+        self.base_input_matrix_past = self.full_input_matrix_past[:, base_indices]
+        self.base_input_matrix_future = self.full_input_matrix_future[:, base_indices]
+        self.base_output_matrix_past = self.full_output_matrix_past[:, base_indices]
+        self.base_output_matrix_future = self.full_output_matrix_future[:, base_indices]
+
+        self.full_input_matrix_past = self.full_input_matrix_past[:, not_selected_indices]
+        self.full_input_matrix_future = self.full_input_matrix_future[:, not_selected_indices]
+        self.full_output_matrix_past = self.full_output_matrix_past[:, not_selected_indices]
+        self.full_output_matrix_future = self.full_output_matrix_future[:, not_selected_indices]
+
+        # update self to remember base matrices if you want (optional)
+        self.base_indices = base_indices
+
+        self.selected_trajectory_count = int(ctrl.num_traj - num_base_traj)
+
+    ###Solver function
+
+    def solve_dpc_problem(self, reference_trajectory, initial_inputs, initial_outputs, sim_step: Optional[int] = None,
+                          sim_time: Optional[float] = None):
         """
         Solve the DPC problem. Optionally accepts sim_step and sim_time for logging.
         Captures CVXPY stdout/stderr (compilation and solver iterations) and logs them at DEBUG level.
@@ -303,7 +298,7 @@ class DPC:
         initial_inputs = np.array(initial_inputs)
         initial_outputs = np.array(initial_outputs)
 
-        DPC_plan_log = {} #creating a empty variable for logging data
+        DPC_plan_log = {}  #creating a empty variable for logging data
         self.reference_trajectory.value = reference_trajectory
         self.initial_inputs.value = initial_inputs
         self.initial_outputs.value = initial_outputs
@@ -315,31 +310,21 @@ class DPC:
         )
         DPC_plan_log['solveability'] = solveability
 
-        if ctrl.sampling == "contextual":
-            selected_indices = contextual_sampling(
-                self.full_output_matrix_past,
-                self.full_output_matrix_future,
-                np.matrix.flatten(self.initial_outputs.value, order="F"),
-                np.matrix.flatten(self.reference_trajectory.value, order="F"),
-                self.selected_trajectory_count,
-                self.weights.q_k,
-                ctrl.debug,
+        #Offline data sampling
+        if ctrl.online_sampling:
+            [
+                self.input_matrix_past.value, self.input_matrix_future.value,
+                self.output_matrix_past.value, self.output_matrix_future.value,
+                meta
+            ] = sampler_selection.select_trajectories(
+                self.full_input_matrix_past, self.full_output_matrix_past,
+                self.full_input_matrix_future, self.full_output_matrix_future,
+                ctrl,
+                self.base_input_matrix_past, self.base_input_matrix_future,
+                self.base_output_matrix_past, self.base_output_matrix_future,
+                debug=self.debug
             )
-            self.logger.debug("Contextual sampling selected", extra={"count": len(selected_indices)})
-
-            if ctrl.persistently_exciting:
-                self.input_matrix_past.value = np.hstack([self.base_input_matrix_past, self.full_input_matrix_past[:, selected_indices]])
-                self.input_matrix_future.value = np.hstack([self.base_input_matrix_future, self.full_input_matrix_future[:, selected_indices]])
-                self.output_matrix_past.value = np.hstack([self.base_output_matrix_past, self.full_output_matrix_past[:, selected_indices]])
-                self.output_matrix_future.value = np.hstack([self.base_output_matrix_future, self.full_output_matrix_future[:, selected_indices]])
-            else:
-                self.input_matrix_past.value = self.full_input_matrix_past[:, selected_indices]
-                self.input_matrix_future.value = self.full_input_matrix_future[:, selected_indices]
-                self.output_matrix_past.value = self.full_output_matrix_past[:, selected_indices]
-                self.output_matrix_future.value = self.full_output_matrix_future[:, selected_indices]
-
-            DPC_plan_log['contextual_sampling solveability'] = self.assess_solveability()
-
+            DPC_plan_log['online sampling solveability'] = self.assess_solveability()
 
         # Capture CVXPY textual output (compilation/solver) by redirecting stdout/stderr
         captured = io.StringIO()
@@ -347,11 +332,14 @@ class DPC:
         try:
             with contextlib.redirect_stdout(captured), contextlib.redirect_stderr(captured):
                 # pass verbose flag to let CVXPY print detailed messages; capture them.
-                self.dpc_problem.solve(solver=cvxpy.OSQP, verbose=self.config.controller.debug, warm_start=True, ignore_dpp=True)
+                self.dpc_problem.solve(solver=cvxpy.OSQP, verbose=self.config.controller.debug, warm_start=True,
+                                       ignore_dpp=True)
             elapsed = time.time() - start_time
             cvx_text = captured.getvalue()
             # Log captured CVXPY output at DEBUG, include simulation metadata
-            self.logger.debug("Captured CVXPY output", extra={"cvxpy_output": cvx_text, "sim_step": sim_step, "sim_time": sim_time, "elapsed_s": elapsed, "cvxpy_status": getattr(self.dpc_problem, "status", None)})
+            self.logger.debug("Captured CVXPY output",
+                              extra={"cvxpy_output": cvx_text, "sim_step": sim_step, "sim_time": sim_time,
+                                     "elapsed_s": elapsed, "cvxpy_status": getattr(self.dpc_problem, "status", None)})
             DPC_plan_log['dpc_problem_solve_time'] = elapsed
         except Exception:
             # If solver raises, capture whatever was written before the exception and log it
@@ -367,9 +355,11 @@ class DPC:
             output_matrix_past = self.output_matrix_past.value
             output_matrix_future = self.output_matrix_future.value
             DPC_plan_log['solution'] = 'optimal'
-            self.logger.debug("DPC solver returned optimal result", extra={"status": self.dpc_problem.status, "sim_step": sim_step, "sim_time": sim_time})
+            self.logger.debug("DPC solver returned optimal result",
+                              extra={"status": self.dpc_problem.status, "sim_step": sim_step, "sim_time": sim_time})
         else:
-            self.logger.warning("DPC solver status not optimal", extra={"status": self.dpc_problem.status, "sim_step": sim_step, "sim_time": sim_time})
+            self.logger.warning("DPC solver status not optimal",
+                                extra={"status": self.dpc_problem.status, "sim_step": sim_step, "sim_time": sim_time})
             DPC_plan_log['solution'] = 'non-optimal'
             try:
                 # Retry once with verbose output (capture again)
@@ -382,7 +372,9 @@ class DPC:
                 trajectory_weights = self.trajectory_weights.value
                 output_matrix_past = self.output_matrix_past.value
                 output_matrix_future = self.output_matrix_future.value
-                self.logger.info("DPC retry completed", extra={"status": self.dpc_problem.status, "retry_output": retry_text, "sim_step": sim_step, "sim_time": sim_time})
+                self.logger.info("DPC retry completed",
+                                 extra={"status": self.dpc_problem.status, "retry_output": retry_text,
+                                        "sim_step": sim_step, "sim_time": sim_time})
             except Exception:
                 #Todo create a tracking value for succesfol path planning and a usefull fallback solution as none destabalizes the system
                 self.logger.exception("DPC retry failed - returning None as fallback")
@@ -391,7 +383,7 @@ class DPC:
                 output_matrix_past = None
                 output_matrix_future = None
 
-        self.data_logger.stats_log(DPC_plan_log) #saving custom data_logger data
+        self.data_logger.stats_log(DPC_plan_log)  #saving custom data_logger data
         return (
             future_inputs,
             future_ouputs,
@@ -403,7 +395,6 @@ class DPC:
     def default_constraint_callback(self, past_inputs, past_outputs, future_inputs, future_ouputs):
         constraints = []
         return constraints
-
 
     ###------------------------------------------------------------------------------------------------------------
     ### DEBUG Help functions
