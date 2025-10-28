@@ -39,7 +39,7 @@ class DroneDPC:
         self.ctrl = self.cfg.controller
         self.logger = logger or logging.getLogger(__name__)
         self.data_logger = data_logger
-        self.data_logger.add_tracked_stats(['[DroneDPC] solver_result']) #addin tracking variables to datalogger
+        self.data_logger.add_tracked_stat('[DroneDPC] solver_result') #adding tracking variables to datalogger
         self.total_loops = 0
         self.ref_time_s = 0.0
         self.ref_path = None

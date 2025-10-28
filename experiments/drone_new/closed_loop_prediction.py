@@ -29,18 +29,18 @@ class ClosedLoopPrediction(BaseDroneExperiment):
         self.controller_mode_log = []
 
         if self.data is not None:
-            self.planner = DroneDPC(self.data, self.cfg, logger=self.run_logger, data_logger=self.data_logger)
+            self.planner = DroneDPC(self.data, self.cfg, logger=self.log, data_logger=self.data_logger)
             self.initial_outputs = [deque(maxlen=self.cfg.controller.initialization_horizon) for _ in range(self.planner.output_dim)]
             if not self.initial_inputs:
                 self.initial_inputs = [deque(maxlen=self.cfg.controller.initialization_horizon) for _ in range(self.cfg.controller.num_inputs)]
-            self.run_logger.info("Planner created", extra={"planner": "DroneDPC", "output_dim": getattr(self.planner, "output_dim", None)})
+            self.log.info("Planner created", extra={"planner": "DroneDPC", "output_dim": getattr(self.planner, "output_dim", None)})
         else:
-            self.run_logger.warning("No training data found; planner not created for this run")
+            self.log.warning("No training data found; planner not created for this run")
 
     def main_step_control(self, i: int, j: int, obs, action: np.ndarray):
         if len(self.initial_inputs[0]) < self.cfg.controller.initialization_horizon:
             self.controller_mode_log.append("PositionController")
-            self.run_logger.debug("Using PositionController (initialization)", extra={"t": i, "drone": j})
+            self.log.debug("Using PositionController (initialization)", extra={"t": i, "drone": j})
             target_rpy, target_thrust = self.position_ctrl[j].computeRPYandThrust(
                 control_timestep=self.env.CTRL_TIMESTEP,
                 cur_pos=obs[j][0:3],
@@ -52,12 +52,12 @@ class ClosedLoopPrediction(BaseDroneExperiment):
         elif self.counter < self.cfg.controller.prediction_horizon - 1 and self.roll is not None:
             self.controller_mode_log.append("DeePC_PredictionSequence")
             self.counter += 1
-            self.run_logger.debug("Following DeePC prediction sequence", extra={"t": i, "drone": j, "counter": self.counter})
+            self.log.debug("Following DeePC prediction sequence", extra={"t": i, "drone": j, "counter": self.counter})
             target_rpy = np.array([self.roll[self.counter], self.pitch[self.counter], self.yaw[self.counter]])
             target_thrust = self.thrust[self.counter]
         else:
             self.controller_mode_log.append("DeePC_PlanCall")
-            self.run_logger.info("Calling planner.plan()", extra={"t": i, "drone": j})
+            self.log.info("Calling planner.plan()", extra={"t": i, "drone": j})
             inputs_array = deques_to_padded_array(self.initial_inputs)
             outputs_array = deques_to_padded_array(self.initial_outputs)
             reference_traj = get_reference_horizon_segment(
@@ -78,7 +78,7 @@ class ClosedLoopPrediction(BaseDroneExperiment):
                 )
             except Exception:
                 #TODO, fix the fact that this will catch any excpetion and set the input output to zero
-                self.run_logger.exception("Planner.plan() raised an exception", extra={"t": i, "drone": j})
+                self.log.exception("Planner.plan() raised an exception", extra={"t": i, "drone": j})
                 self.roll = np.zeros(self.cfg.controller.prediction_horizon)
                 self.pitch = np.zeros(self.cfg.controller.prediction_horizon)
                 self.yaw = np.zeros(self.cfg.controller.prediction_horizon)
@@ -93,7 +93,7 @@ class ClosedLoopPrediction(BaseDroneExperiment):
             self.predicted_outputs[0].append(self.pred_x[self.counter])
             self.predicted_outputs[1].append(self.pred_y[self.counter])
             self.predicted_outputs[2].append(self.pred_z[self.counter])
-            self.run_logger.debug("Stored prediction head", extra={"t": i, "drone": j, "pred_x": float(self.pred_x[self.counter]) if hasattr(self.pred_x, "__len__") else None})
+            self.log.debug("Stored prediction head", extra={"t": i, "drone": j, "pred_x": float(self.pred_x[self.counter]) if hasattr(self.pred_x, "__len__") else None})
 
         return target_rpy, target_thrust
 
@@ -105,10 +105,10 @@ class ClosedLoopPrediction(BaseDroneExperiment):
                 self.measured_outputs[0].append(obs[j][0])
                 self.measured_outputs[1].append(obs[j][1])
                 self.measured_outputs[2].append(obs[j][2])
-                self.run_logger.debug("Appended measured outputs", extra={"t": i, "drone": j})
+                self.log.debug("Appended measured outputs", extra={"t": i, "drone": j})
 
     def end_experiment(self):
-        self.run_logger.info("Experiment finishing: plotting and saving", extra={"len_modes": len(self.controller_mode_log)})
+        self.log.info("Experiment finishing: plotting and saving", extra={"len_modes": len(self.controller_mode_log)})
         #self.plot_controller_modes()
         self.plot_trajectory_comparison(self.predicted_outputs, self.measured_outputs, output_folder=self.output_folder)
         super().end_experiment()

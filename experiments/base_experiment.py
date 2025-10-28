@@ -157,10 +157,7 @@ class BaseDroneExperiment:
         setup_logging(logging_cfg, run_meta, self.output_folder)
 
         # expose a base logger (plain Logger) for experiments to pass into components
-        self.run_logger = get_logger(f"experiment.{self.name}")
-        self.run_logger.add_tracked_stats = ['[EXP] control_time', '[EXP] env_timestep']
-        # convenience alias for existing code that uses self.log
-        self.log = self.run_logger
+        self.log = get_logger(f"experiment.{self.name}")
 
         # Keep env CSV/time-series logger separate
         self.data_logger = DataLogger(
@@ -169,6 +166,7 @@ class BaseDroneExperiment:
             output_folder=self.output_folder,
             colab=self.cfg.experiments.colab,
         )
+        self.data_logger.add_tracked_stats(['[EXP] control_time', '[EXP] env_timestep'])
 
     def setup_environment(self) -> None:
         """

@@ -255,6 +255,7 @@ class DPC:
             [
                 self.input_matrix_past.value, self.input_matrix_future.value,
                 self.output_matrix_past.value, self.output_matrix_future.value,
+                meta
             ] = sampler_selection.select_trajectories(
                 self.full_input_matrix_past, self.full_output_matrix_past,
                 self.full_input_matrix_future, self.full_output_matrix_future,
@@ -389,20 +390,21 @@ class DPC:
             [
                 self.input_matrix_past.value, self.input_matrix_future.value,
                 self.output_matrix_past.value, self.output_matrix_future.value,
+                meta
             ] = sampler_selection.select_trajectories(
                 self.full_input_matrix_past, self.full_output_matrix_past,
                 self.full_input_matrix_future, self.full_output_matrix_future,
                 self.config,
                 self.base_input_matrix_past, self.base_input_matrix_future,
                 self.base_output_matrix_past, self.base_output_matrix_future,
-                initial_outputs=initial_outputs,
+                initial_outputs=np.matrix.flatten(self.initial_outputs.value, order="F"),
+                reference_future=np.matrix.flatten(self.reference_trajectory.value, order="F"),
                 debug=self.debug
             )
             DPC_plan_log['[DPC] Online sampling solve-ability'] = self.diagnostic_assessment()
 
         # Single solve (captures stdout/stderr); verbosity controlled by config
-        primary_verbose = bool(self.config.controller.debug)
-        primary_result = self._solve_with_capture(self, verbose=primary_verbose,
+        primary_result = self._solve_with_capture(verbose=self.debug,
                                              solver_kwargs={"warm_start": True, "ignore_dpp": True})
 
         # Log captured text and time for primary attempt
@@ -424,8 +426,7 @@ class DPC:
         # Inspect status and return solution or fallback without any retry
         if getattr(self.dpc_problem, "status", None) in (cvxpy.OPTIMAL, cvxpy.OPTIMAL_INACCURATE):
             # Successful/usable solution
-            future_inputs, future_outputs, trajectory_weights, output_matrix_past, output_matrix_future = self._extract_solution(
-                self)
+            future_inputs, future_outputs, trajectory_weights, output_matrix_past, output_matrix_future = self._extract_solution()
             DPC_plan_log['[DPC] Solution type'] = 'optimal'
             self.logger.debug("DPC solver returned optimal result",
                               extra={"status": self.dpc_problem.status, "sim_step": sim_step, "sim_time": sim_time})

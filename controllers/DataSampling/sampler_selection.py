@@ -37,11 +37,11 @@ def select_trajectories(
     reduced_input_matrix_future: NDArray[np.float64],
     reduced_output_matrix_future: NDArray[np.float64],
     cfg,
-    base_input_matrix_past: Optional[NDArray[np.float64]] = None,
+    base_input_matrix_past: Optional[NDArray[np.float64]] = None, #contextual sampling variables
     base_input_matrix_future: Optional[NDArray[np.float64]] = None,
     base_output_matrix_past: Optional[NDArray[np.float64]] = None,
     base_output_matrix_future: Optional[NDArray[np.float64]] = None,
-    sampling_method_override: Optional[str] = None,
+    sampling_method_override: Optional[str] = None, #online control sampling variables
     initial_outputs: Optional[NDArray[np.float64]] = None,
     reference_future: Optional[NDArray[np.float64]] = None,
     debug: bool = False,
@@ -79,7 +79,7 @@ def select_trajectories(
         "selected_trajectory_count": int(selected_trajectory_count),
     }
 
-    if ctrl.persistently_exciting is not None:
+    if ctrl.persistently_exciting:
         input_matrix_past_value = np.hstack([base_input_matrix_past, reduced_input_matrix_past[:, selected_indices]])
         input_matrix_future_value = np.hstack([base_input_matrix_future, reduced_input_matrix_future[:, selected_indices]])
         output_matrix_past_value = np.hstack([base_output_matrix_past, reduced_output_matrix_past[:, selected_indices]])

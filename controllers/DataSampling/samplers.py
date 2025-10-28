@@ -125,10 +125,13 @@ def contextual_sampling(
     if reference_future.ndim != 1:
         raise ValueError("reference_future must be 1D")
 
+    # Compute distances on past (unweighted)
     diffs_p = output_matrix_past - initial_outputs[:, None]
     dists_p = np.linalg.norm(diffs_p, axis=0)
 
+    # Compute weighted distances on future
     if weight_matrix is None:
+        # uniform weights if none provided and future reference given
         weights = np.ones(Df)
     else:
         if weight_matrix.ndim == 1:
