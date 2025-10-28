@@ -231,9 +231,9 @@ def run(drone=DEFAULT_DRONES,
     #### Plot the simulation results ###########################
     if plot:
         #logger.plot()
-        plot_trajectory_comparison(predicted_outputs, measured_outputs)
+        plot_trajectory_comparison(predicted_outputs, measured_outputs, self.output_folder)
 
-def plot_trajectory_comparison(predicted_outputs, measured_outputs):
+def plot_trajectory_comparison(predicted_outputs, measured_outputs, output_folder=None, dpi=300,):
     """
     Compare predicted vs measured trajectories
 
@@ -322,6 +322,7 @@ def plot_trajectory_comparison(predicted_outputs, measured_outputs):
     plt.tight_layout()
 
     # Print statistics
+    #todo write these to an json file
     print("Trajectory Comparison Statistics:")
     print(f"Mean position error: {np.mean(position_error):.4f}")
     print(f"Max position error: {np.max(position_error):.4f}")
@@ -330,7 +331,10 @@ def plot_trajectory_comparison(predicted_outputs, measured_outputs):
     print(f"Mean Y error: {np.mean(np.abs(error_y)):.4f}")
     print(f"Mean Z error: {np.mean(np.abs(error_z)):.4f}")
 
-    plt.show()
+    if True: #todo create proper variable for this
+        plt.savefig(os.path.join(output_folder, '3D Trajectory Comparison.png'), dpi=dpi)
+    else:
+        plt.show()
 
 if __name__ == "__main__":
     #### Define and parse (optional) arguments for the script ##

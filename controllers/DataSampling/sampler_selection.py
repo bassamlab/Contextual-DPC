@@ -36,7 +36,7 @@ def select_trajectories(
     reduced_output_matrix_past: NDArray[np.float64],
     reduced_input_matrix_future: NDArray[np.float64],
     reduced_output_matrix_future: NDArray[np.float64],
-    ctrl,
+    cfg,
     base_input_matrix_past: Optional[NDArray[np.float64]] = None,
     base_input_matrix_future: Optional[NDArray[np.float64]] = None,
     base_output_matrix_past: Optional[NDArray[np.float64]] = None,
@@ -49,6 +49,7 @@ def select_trajectories(
     """
     Offline selection: sampler chooses indices, selection assembles matrices.
     """
+    ctrl = cfg.controller #shorthand notation for controller settings
     _validate_shapes(
         reduced_input_matrix_past,
         reduced_output_matrix_past,
@@ -99,7 +100,6 @@ def sample_by_method(
     full_output_matrix_future: NDArray[np.float64],
     num_samples: int,
     *,
-
     initial_outputs: Optional[NDArray[np.float64]] = None,
     reference_future: Optional[NDArray[np.float64]] = None,
     weight_matrix: Optional[NDArray[np.float64]] = None,
@@ -113,6 +113,7 @@ def sample_by_method(
       - "leverage" (deterministic)
       - "leverage-stochastic"
       - "contextual" (requires initial_outputs and reference_future)
+      - "path" / "path-distance" (requires initial_outputs and reference_future)
       - "none" / others -> first num_samples indices
     """
     method = (method or "none").lower()
@@ -140,6 +141,19 @@ def sample_by_method(
         if initial_outputs is None or reference_future is None:
             raise ValueError("Contextual sampling requires initial_outputs and reference_future")
         return contextual_sampling(
+            full_output_matrix_past,
+            full_output_matrix_future,
+            initial_outputs,
+            reference_future,
+            num_samples,
+            weight_matrix=weight_matrix,
+            debug=debug,
+        )
+    if method in ("path", "path-distance"):
+        if initial_outputs is None or reference_future is None:
+            raise ValueError("Path-distance sampling requires initial_outputs and reference_future")
+        # default call: use median scaling and default spread function; callers can call path_distance_sampling directly
+        return path_distance_sampling(
             full_output_matrix_past,
             full_output_matrix_future,
             initial_outputs,

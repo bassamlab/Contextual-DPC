@@ -228,7 +228,7 @@ class DPC:
             ] = sampler_selection.select_trajectories(
                 self.full_input_matrix_past, self.full_output_matrix_past,
                 self.full_input_matrix_future, self.full_output_matrix_future,
-                ctrl,
+                self.config,
                 self.base_input_matrix_past, self.base_input_matrix_future,
                 self.base_output_matrix_past, self.base_output_matrix_future,
                 debug=self.debug
@@ -319,7 +319,7 @@ class DPC:
             ] = sampler_selection.select_trajectories(
                 self.full_input_matrix_past, self.full_output_matrix_past,
                 self.full_input_matrix_future, self.full_output_matrix_future,
-                ctrl,
+                self.config,
                 self.base_input_matrix_past, self.base_input_matrix_future,
                 self.base_output_matrix_past, self.base_output_matrix_future,
                 debug=self.debug

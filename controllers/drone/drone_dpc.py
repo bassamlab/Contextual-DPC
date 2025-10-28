@@ -340,7 +340,7 @@ class DroneDPC:
                 ax.set_title("2D Trajectory (fallback)")
                 ax.legend()
                 plt.tight_layout()
-                plt.show()
+                #plt.show() #todo make proper hydra config for plotting this and plotting to folder
                 return
 
             fig = plt.figure(figsize=(11, 8))

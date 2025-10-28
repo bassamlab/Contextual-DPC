@@ -239,7 +239,8 @@ class CustomLogger(Logger):
 
         fig.suptitle("Drone Simulation Logs (with Control/Reference from Logger)", fontsize=title_fontsize)
         fig.subplots_adjust(left=0.06, bottom=0.05, right=0.99, top=0.97, wspace=0.15, hspace=0.18)
-        if self.COLAB:
-            plt.savefig(os.path.join('results', 'output_figure.png'), dpi=dpi)
+        if True: #todo create a proper hydra configuration for this
+            plt.savefig(os.path.join(self.OUTPUT_FOLDER
+                                     , 'output_figure.png'), dpi=dpi)
         else:
             plt.show()

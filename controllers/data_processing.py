@@ -511,7 +511,7 @@ def plot_contextual_sampling(
     ax.legend()
     ax.grid(True)
     plt.tight_layout()
-    plt.show()
+    #plt.show() #todo create proper hydra config
 
 
 def make_hankel_matrix(trajectory, subtrajectory_length):

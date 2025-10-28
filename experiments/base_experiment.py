@@ -26,6 +26,7 @@ import uuid
 import hydra
 from omegaconf import OmegaConf, DictConfig
 from hydra.core.hydra_config import HydraConfig
+from pathlib import Path
 import logging as hydralog
 
 
@@ -49,9 +50,24 @@ class BaseDroneExperiment:
         """
         Initialize experiment with config.
         """
-        #Configuration and logging
-        self.cfg: DictConfig = cfg
-        self.output_folder = HydraConfig.get().run.dir
+        self.cfg: DictConfig = cfg#saving the config
+        # Retrieve Hydra runtime info
+        hydra_cfg = HydraConfig.get()
+        mode = hydra_cfg.mode
+
+        # Select output directory depending on mode
+        if mode.name == "MULTIRUN":
+            # For multirun jobs, each child has its own folder
+            self.output_folder = Path(hydra_cfg.runtime.output_dir)
+            sweep_parent = Path(hydra_cfg.sweep.dir)  # common parent for all runs
+            print(f"[MULTIRUN] Parent folder: {sweep_parent}") #todo make this use the logger
+            print(f"[MULTIRUN] Current run folder: {self.output_folder}")
+        else:
+            # For normal single runs
+            self.output_folder = Path(hydra_cfg.runtime.output_dir)
+            print(f"[SINGLE RUN] Output folder: {self.output_folder}")
+
+
         self.log = hydralog.getLogger(__name__)
         self.verbose: bool = getattr(cfg, "verbose", False)
 
@@ -79,9 +95,6 @@ class BaseDroneExperiment:
         self.initial_outputs: Optional[List[deque]] = []
 
         self.verbose = cfg.verbose
-        if self.verbose:
-            print("[INFO] BaseDroneExperiment initialized with config:")
-            print(self.cfg)
 
     def run(self) -> None:
         """

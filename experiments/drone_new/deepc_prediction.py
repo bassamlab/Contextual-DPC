@@ -104,7 +104,7 @@ def plot_prediction_example(preds, trues, init_outputs=None, label_suffix="", sh
         ax.set_title(f"3D prediction vs true {label_suffix}")
         ax.legend()
         plt.tight_layout()
-    plt.show()
+    #plt.show()
 
 
 # --------------------------

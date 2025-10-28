@@ -1,5 +1,6 @@
 import copy
 import logging
+import os
 from collections import deque
 from experiments.base_experiment import BaseDroneExperiment
 import numpy as np
@@ -108,8 +109,8 @@ class ClosedLoopPrediction(BaseDroneExperiment):
 
     def end_experiment(self):
         self.run_logger.info("Experiment finishing: plotting and saving", extra={"len_modes": len(self.controller_mode_log)})
-        self.plot_controller_modes()
-        self.plot_trajectory_comparison(self.predicted_outputs, self.measured_outputs)
+        #self.plot_controller_modes()
+        self.plot_trajectory_comparison(self.predicted_outputs, self.measured_outputs, output_folder=self.output_folder)
         super().end_experiment()
 
     def plot_controller_modes(self):
@@ -126,7 +127,7 @@ class ClosedLoopPrediction(BaseDroneExperiment):
 
     #TODO creat a general plotting class and implement data augmentation
     @staticmethod
-    def plot_trajectory_comparison(predicted_outputs, measured_outputs):
+    def plot_trajectory_comparison(predicted_outputs, measured_outputs, output_folder):
         pred_x, pred_y, pred_z = predicted_outputs[0], predicted_outputs[1], predicted_outputs[2]
         meas_x, meas_y, meas_z = measured_outputs[0], measured_outputs[1], measured_outputs[2]
         min_len = min(len(pred_x), len(meas_x))
@@ -194,7 +195,11 @@ class ClosedLoopPrediction(BaseDroneExperiment):
         print(f"Mean X error: {np.mean(np.abs(error_x)):.4f}")
         print(f"Mean Y error: {np.mean(np.abs(error_y)):.4f}")
         print(f"Mean Z error: {np.mean(np.abs(error_z)):.4f}")
-        plt.show()
+        if True:
+            plt.savefig(os.path.join(output_folder, '3D trajectoryPlot.png'))
+        else:
+            plt.show()
+
 
 
 

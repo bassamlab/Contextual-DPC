@@ -17,8 +17,8 @@ random_sine_superposition:
 
 random_spherical:
   center: [0.0, -0.3, 0.6]
-  radius: 0.10
-  surf_speed: 1.5
+  radius: 0.20
+  surf_speed: 2
   tau: 1.0
   sigma: 0.2
   z_min: 0.1

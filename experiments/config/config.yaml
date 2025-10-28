@@ -24,4 +24,13 @@ verbose: true
 # mode: "interactive" -> show console menu at runtime
 experiment:
   mode: "config"         # "config" or "interactive" #CollectPEData
-  name: "DeePCprediction"  # name of the experiment class to run (e.g. DeePCprediction, ClosedLoopPrediction, BaseDroneExperiment)
+  name: "ClosedLoopPrediction"  # name of the experiment class to run (e.g. DeePCprediction, ClosedLoopPrediction, BaseDroneExperiment)
+
+
+#directory settings and multirun file
+hydra:
+  run:
+    dir: ./outputs/single/${now:%Y-%m-%d_%H-%M-%S}
+  sweep:
+    dir: ./outputs/multirun/${now:%Y-%m-%d_%H-%M-%S} #file folder
+    subdir: lambda_g=${controller.lambda_g}_lambda_sigma=${controller.lambda_sigma} #Naming using

@@ -89,4 +89,4 @@ def plot_drone_trajectories(matrix, num_outputs):
     ax.set_title("3D Trajectories")
     # ax.legend()
     plt.tight_layout()
-    plt.show()
+    #plt.show() #todo create a proper config for this
