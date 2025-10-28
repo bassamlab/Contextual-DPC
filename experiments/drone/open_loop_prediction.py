@@ -7,7 +7,7 @@ from matplotlib import pyplot as plt
 
 from controllers.base.dpc import DPCdata
 from controllers.base.dpc_predictor import DPCPredictor
-from controllers.data_processing import contextual_sampling, random_sampling, make_input_output_matrices, read_data, \
+from controllers.data_processing import contextual_sampling, make_input_output_matrices, read_data, \
     normalize_data, normalize_inputs, normalize_outputs, denormalize_outputs
 from controllers.drone.configs import drone_dpc_config
 from controllers.drone.drone_data_processing import align_drone_output_matrix, align_drone_outputs, \
@@ -68,7 +68,7 @@ def main():
 
             normalized_future_inputs = normalize_inputs(normalized_future_inputs, input_mean, input_std)
 
-
+        #todo update this function to use new sampling function
         if config.SAMPLING == "contextual":
             selected_indices = contextual_sampling(training_output_matrix[:config.INITIALIZATION_HORIZON*config.NUM_OUTPUTS], normalized_initial_outputs.T.ravel(), 100)
             data.input_matrix = training_input_matrix[:, selected_indices]

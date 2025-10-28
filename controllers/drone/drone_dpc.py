@@ -176,11 +176,9 @@ class DroneDPC:
             "sim_step": sim_step, "sim_time": sim_time,
         })
 
-        #todo create a seperate data modification function to make code clearer
         if self.ctrl.alignment:
             u0 = initial_inputs[:, -1].copy()
             x0 = initial_outputs[:, -1].copy()
-
             initial_inputs = align_drone_inputs(initial_inputs, u0, x0)
             initial_outputs = align_drone_outputs(initial_outputs, u0, x0, self.output_dim)
             reference_trajectory = align_drone_outputs(reference_trajectory, u0, x0, self.output_dim)

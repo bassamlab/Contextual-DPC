@@ -35,8 +35,6 @@ import numpy as np
 from numpy.typing import NDArray
 from typing import Tuple
 
-
-#TODO research of code and simplify imports and usage of this modele next to implementation general data_processing module
 def compute_state_space_distance(
     trajectory: np.ndarray,
     trajectory_matrix: np.ndarray,
@@ -293,79 +291,6 @@ def compute_curvature_distance(
     # Return mean, variance, and standard deviation
     return distances
 
-
-def contextual_sampling(
-    output_matrix_past: np.ndarray,
-    output_matrix_future: np.ndarray,
-    initial_outputs: np.ndarray,
-    reference_future: np.ndarray,
-    num_samples: int,
-    weight_matrix: np.ndarray = None,
-    debug: bool = False,
-) -> np.ndarray:
-    """
-    Contextual sampling combining past matching and weighted future matching.
-
-    Args:
-      output_matrix_past: shape (m * T_ini, N), stacked past output segments
-      output_matrix_future: shape (m * Np, N), stacked future output segments
-      initial_outputs: shape (m * T_ini,), current history window
-      reference_future: shape (m * Np,), desired future trajectory
-      num_samples: number of trajectories to select
-      weight_matrix: (m, m) diagonal weight matrix for future outputs
-      (optional)
-      debug: if True, can plot or log sample diagnostics (requires plot utility)
-
-    Returns:
-      indices: array of length num_samples of selected columns from the matrices
-    """
-    # Basic dimensional checks
-    Dp, N = output_matrix_past.shape
-    Df, N2 = output_matrix_future.shape
-    assert N == N2, "Mismatched column count between past and future"
-
-    # Check consistent shape assumptions
-    assert Dp % initial_outputs.shape[0] == 0, "Past-horizon mismatch"
-    assert Df % reference_future.shape[0] == 0, "Future-horizon mismatch"
-
-    # Compute distances on past (unweighted)
-    diffs_p = output_matrix_past - initial_outputs[:, None]  # shape (Dp, N)
-    dists_p = np.linalg.norm(diffs_p, axis=0)  # shape (N,)
-
-    # Compute weighted distances on future
-    if weight_matrix is None:
-        # uniform weights if none provided and future reference given
-        weights = np.ones(Df)
-    else:
-        assert weight_matrix.shape == (
-            weight_matrix.shape[0],
-            weight_matrix.shape[0],
-        ), "W must be square"
-        channel_weights = np.diag(weight_matrix)
-        Tp = reference_future.shape[0] // channel_weights.shape[0]
-        weights = np.tile(channel_weights, Tp)  # shape (Df,)
-    diffs_f = (output_matrix_future - reference_future[:, None]) * weights[
-        :, None
-    ]
-    dists_f = np.linalg.norm(diffs_f, axis=0)
-
-    # Combine metrics: normalized, then sum
-    dists_p_norm = (dists_p - np.mean(dists_p)) / (np.std(dists_p) + 1e-8)
-    dists_f_norm = (dists_f - np.mean(dists_f)) / (np.std(dists_f) + 1e-8)
-    combined = dists_p_norm + dists_f_norm
-
-    indices = np.argsort(combined)[:num_samples]
-
-    if debug:
-        pass
-        # For debug: optionally visualize past/future closeness or log
-        # print("Selected indices:", indices)
-        # Optionally call plotting utilities:
-        # plot_contextual_sampling(...)
-
-    return indices
-
-
 def leverage_score_sampling(
     input_matrix: NDArray[np.float64],
     output_matrix: NDArray[np.float64],
@@ -445,74 +370,6 @@ def plot_output_matrix(output_matrix):
                 "Training Trajectory" if idx == 0 else None
             ),  # Add legend only once
         )
-
-
-def plot_contextual_sampling(
-    output_matrix,
-    output_trajectory,
-    sampled_output_matrix,
-    horizon=9,
-    num_outputs=6,
-):
-    """
-    Plot the output trajectory vs selected (sampled) and not selected trajectories in 3D (x, y, z).
-
-    Args:
-        output_matrix (ndarray): Full matrix of shape (3*horizon, N), where
-        each column is a trajectory.
-        output_trajectory (ndarray): Array of shape (3*horizon,) representing the current
-        trajectory.
-        sampled_output_matrix (ndarray): Subset of output_matrix, closest trajectories.
-        horizon (int): Number of timesteps in each trajectory.
-    """
-
-    fig = plt.figure(figsize=(10, 7))
-    ax = fig.add_subplot(111, projection="3d")
-
-    # Plot all trajectories in gray
-    for i in range(output_matrix.shape[1]):
-        traj = output_matrix[:, i].reshape(horizon, num_outputs)
-        ax.plot(
-            traj[:, 0],
-            traj[:, 1],
-            traj[:, 2],
-            color="lightgray",
-            linewidth=0.5,
-            alpha=0.5,
-        )
-
-    # Plot selected trajectories in red
-    for i in range(sampled_output_matrix.shape[1]):
-        traj = sampled_output_matrix[:, i].reshape(horizon, num_outputs)
-        ax.plot(
-            traj[:, 0],
-            traj[:, 1],
-            traj[:, 2],
-            color="red",
-            linewidth=1.0,
-            label="Sampled" if i == 0 else "",
-            alpha=0.8,
-        )
-
-    # Plot current trajectory in blue
-    ax.plot(
-        output_trajectory[0::num_outputs],
-        output_trajectory[1::num_outputs],
-        output_trajectory[2::num_outputs],
-        color="blue",
-        linewidth=2.0,
-        label="Current",
-    )
-
-    ax.set_xlabel("X")
-    ax.set_ylabel("Y")
-    ax.set_zlabel("Z")
-    ax.set_title("Contextual Sampling Debug Plot")
-    ax.legend()
-    ax.grid(True)
-    plt.tight_layout()
-    #plt.show() #todo create proper hydra config
-
 
 def make_hankel_matrix(trajectory, subtrajectory_length):
     """
@@ -702,99 +559,6 @@ def get_nparray_from_matrix(x):
         numpy.ndarray: A flattened 1D numpy array.
     """
     return np.array(x).flatten()
-
-
-def random_sampling(
-    matrix: NDArray[np.float64],
-    num_columns_to_sample: int,
-) -> (
-    NDArray[np.float64],
-):
-    """
-    Randomly selects a subset of columns from both the input and output matrices.
-
-    This function ensures that the input and output matrices have the same
-    number of columns before performing random sampling. The specified number
-    of columns (`num_columns_to_sample`) is selected without replacement from
-    both matrices.
-
-    Args:
-        input_matrix (NDArray[np.float64]): The input matrix from which columns
-            are to be sampled.
-        output_matrix (NDArray[np.float64]): The output matrix from which
-            corresponding columns are to be sampled.
-        num_columns_to_sample (int): The number of columns to sample from both
-            matrices. This value must be less than or equal to the number of
-            columns in the input and output matrices.
-
-    Returns:
-        Tuple[NDArray[np.float64], NDArray[np.float64]]: A tuple containing two
-        matrices:
-            - The reduced input matrix containing the sampled columns.
-            - The reduced output matrix containing the corresponding sampled
-              columns.
-
-    Raises:
-        ValueError: If the input and output matrices do not have the same number
-            of columns.
-        ValueError: If `num_columns_to_sample` is greater than the number of
-            columns in the matrices.
-    """
-
-    # Randomly select indices without leverage scores
-    selected_indices = np.random.choice(
-        matrix.shape[1], size=num_columns_to_sample, replace=False
-    )
-
-    return (
-        selected_indices
-    )
-
-
-def deterministic_leverage_score_sampling(
-    matrix: NDArray[np.float64],
-    num_columns_to_sample: int,
-) -> (
-    NDArray[np.float64],
-):
-    """
-    Performs deterministic leverage score sampling on the input and output matrices,
-    reducing their dimensions
-    by selecting columns with the largest leverage scores. Leverage scores are
-    computed using Singular Value
-    Decomposition (SVD). The selection process ensures that the most important
-    columns according to these scores
-    are retained.
-
-    Args:
-        input_matrix (NDArray[np.float64]): The input matrix with rows as
-        features and columns as samples.
-        output_matrix (NDArray[np.float64]): The output matrix with rows as
-        features and columns as samples,
-            aligned with the input_matrix by the number of respective columns.
-        num_columns_to_sample (int): The number of columns to be selected
-        based on leverage scores.
-
-    Returns:
-        Tuple[NDArray[np.float64], NDArray[np.float64]]: A tuple containing two matrices:
-            - The reduced input matrix consisting of the selected columns.
-            - The reduced output matrix consisting of the corresponding
-            selected columns.
-
-    Raises:
-        ValueError: If the input and output matrices do not have the same number of columns.
-        ValueError: If num_columns_to_sample exceeds the number of columns in the matrices.
-    """
-    # Compute leverage scores using SVD on the output matrix
-    U, s, Vt = np.linalg.svd(matrix, full_matrices=False)
-    leverage_scores = np.sum(Vt**2, axis=0)
-
-    # Select the indices of the top columns by leverage score
-    selected_indices = np.argsort(leverage_scores)[-num_columns_to_sample:]
-    selected_indices = np.sort(selected_indices)
-
-    return selected_indices
-
 
 def normalize_data(
     input_matrix, output_matrix, init_horizon, num_inputs, num_outputs
