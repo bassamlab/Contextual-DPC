@@ -1,5 +1,6 @@
 # (Updated to accept sim_step/sim_time and forward them into DPC.solve_dpc_problem)
 import logging
+from experiments.custom_logger import CustomLogger as DataLogger
 from copy import deepcopy
 from typing import Optional, Tuple
 
@@ -32,13 +33,13 @@ import matplotlib.pyplot as plt
 class DroneDPC:
     def __init__(self, data: np.ndarray, cfg,
                  logger: Optional[logging.Logger] = None,
-                 data_logger: Optional[logging.Logger] = None
+                 data_logger: Optional[DataLogger] = None
                  ):
         self.cfg = cfg
         self.ctrl = self.cfg.controller
         self.logger = logger or logging.getLogger(__name__)
-        self.data_logger = data_logger or logging.getLogger(__name__)
-        self.data_logger.add_tracked_stats['[DroneDPC] solver_result'] #addin tracking variables to datalogger
+        self.data_logger = data_logger
+        self.data_logger.add_tracked_stats(['[DroneDPC] solver_result']) #addin tracking variables to datalogger
         self.total_loops = 0
         self.ref_time_s = 0.0
         self.ref_path = None

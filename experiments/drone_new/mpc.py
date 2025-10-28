@@ -79,7 +79,7 @@ class MPC(BaseDroneExperiment):
             dynamics_matrices={"A": A, "B": B, "C": C, "D": D},
             cfg=self.cfg,
             logger=self.run_logger,
-            data_logger=self.env_logger
+            data_logger=self.data_logger
         )
 
         self.initial_inputs = [deque(maxlen=self.cfg.controller.initialization_horizon) for _ in

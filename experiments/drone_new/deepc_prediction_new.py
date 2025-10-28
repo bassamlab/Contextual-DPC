@@ -31,7 +31,7 @@ class DeePCprediction(BaseDroneExperiment):
         self.setup_logger()
         self.setup_data_and_planner()
         self.split_data()
-        self.planner = DroneDPC(self.train_raw, self.cfg, logger=self.run_logger, data_logger=self.env_logger)
+        self.planner = DroneDPC(self.train_raw, self.cfg, logger=self.run_logger, data_logger=self.data_logger)
         self.save_training_matrices()
         self.setup_test_matrices()
         pred, meas, input, outputs, indices, examples_for_plot = self.main_loop()

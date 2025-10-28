@@ -29,7 +29,7 @@ class ClosedLoopPrediction(BaseDroneExperiment):
         self.controller_mode_log = []
 
         if self.data is not None:
-            self.planner = DroneDPC(self.data, self.cfg, logger=self.run_logger, data_logger=self.env_logger)
+            self.planner = DroneDPC(self.data, self.cfg, logger=self.run_logger, data_logger=self.data_logger)
             self.initial_outputs = [deque(maxlen=self.cfg.controller.initialization_horizon) for _ in range(self.planner.output_dim)]
             if not self.initial_inputs:
                 self.initial_inputs = [deque(maxlen=self.cfg.controller.initialization_horizon) for _ in range(self.cfg.controller.num_inputs)]

@@ -28,7 +28,7 @@ Last Modified: 2025-07-04
 
 from dataclasses import dataclass
 import logging
-from typing import Optional
+from typing import Optional, Tuple
 import time
 import io
 import contextlib
@@ -37,7 +37,6 @@ from copy import deepcopy
 import cvxpy
 import numpy as np
 from scipy.sparse import block_diag
-
 from controllers.DataSampling import sampler_selection
 
 
@@ -148,21 +147,28 @@ class DPC:
             },
         )
 
-        # Variables and parameters
+        # future io and weights
         self.future_inputs = cvxpy.Variable((ctrl.num_inputs, ctrl.prediction_horizon))
         self.future_outputs = cvxpy.Variable((self.output_dim, ctrl.prediction_horizon))
         self.trajectory_weights = cvxpy.Variable(ctrl.num_traj)
+
+        # slack variables
         self.output_slack_past = cvxpy.Variable((self.output_dim, ctrl.initialization_horizon))
         self.input_slack_past = cvxpy.Variable((ctrl.num_inputs, ctrl.initialization_horizon))
         self.output_slack_future = cvxpy.Variable((self.output_dim, ctrl.prediction_horizon))
         self.input_slack_future = cvxpy.Variable((ctrl.num_inputs, ctrl.prediction_horizon))
 
-        objective = 0.0
-        constraints = []
+        objective = 0.0 # Objective value of the optimization problem, set to zero
 
-        # Set up input and output matrices as cvxpy Parameters and initialize .value
+        # DeePC Initialize contextual matrices
+        self.input_matrix_past = cvxpy.Parameter((ctrl.initialization_horizon * ctrl.num_inputs, ctrl.num_traj))
+        self.input_matrix_past.value = np.zeros((ctrl.initialization_horizon * ctrl.num_inputs, ctrl.num_traj))
+
         self.output_matrix_past = cvxpy.Parameter((ctrl.initialization_horizon * self.output_dim, ctrl.num_traj))
         self.output_matrix_past.value = np.zeros((ctrl.initialization_horizon * self.output_dim, ctrl.num_traj))
+
+        self.input_matrix_future = cvxpy.Parameter((ctrl.prediction_horizon * ctrl.num_inputs, ctrl.num_traj))
+        self.input_matrix_future.value = np.zeros((ctrl.prediction_horizon * ctrl.num_inputs, ctrl.num_traj))
 
         self.output_matrix_future = cvxpy.Parameter((ctrl.prediction_horizon * self.output_dim, ctrl.num_traj))
         self.output_matrix_future.value = np.zeros((ctrl.prediction_horizon * self.output_dim, ctrl.num_traj))
@@ -191,6 +197,7 @@ class DPC:
                               "Q_block_shape": getattr(Q_block, "shape", None),
                           })
 
+        #slack weights
         trajectory_weight_penalty = ctrl.lambda_g
         output_slack_penalty = ctrl.lambda_sigma
         input_slack_penalty = ctrl.lambda_sigma
@@ -213,6 +220,7 @@ class DPC:
         )
 
         # setting constraints
+        constraints = []  # Create constraints array
         constraints += [
             self.input_matrix_past @ self.trajectory_weights == cvxpy.vec(self.initial_inputs),
             self.output_matrix_past @ self.trajectory_weights
@@ -307,34 +315,76 @@ class DPC:
 
         self.selected_trajectory_count = int(ctrl.num_traj - num_base_traj)
 
-    def solve_dpc_problem(self, reference_trajectory, initial_inputs, initial_outputs, sim_step: Optional[int] = None,
-                          sim_time: Optional[float] = None):
+    def _extract_solution(self):
+        """Read solution-related cvxpy Parameters/Variables once."""
+        return (
+            getattr(self.future_inputs, "value", None),
+            getattr(self.future_outputs, "value", None),
+            getattr(self.trajectory_weights, "value", None),
+            getattr(self.output_matrix_past, "value", None),
+            getattr(self.output_matrix_future, "value", None),
+        )
+
+    def _solve_with_capture(self, verbose: bool, solver_kwargs: Optional[dict] = None) -> dict:
         """
-        Solve the DPC problem. Optionally accepts sim_step and sim_time for logging.
-        Captures CVXPY stdout/stderr (compilation and solver iterations) and logs them at DEBUG level.
+        Run the CVXPY solve while capturing stdout/stderr.
+
+        Returns a dict:
+          {
+            "status": "ok" | "exception",
+            "exception": Exception or None,
+            "cvx_text": str,
+            "elapsed": float
+          }
+        """
+        solver_kwargs = solver_kwargs or {}
+        captured = io.StringIO()
+        start_time = time.time()
+        try:
+            with contextlib.redirect_stdout(captured), contextlib.redirect_stderr(captured):
+                # keep consistent solver selection; allow caller to change verbosity/warm_start
+                self.dpc_problem.solve(solver=cvxpy.OSQP, verbose=verbose, **solver_kwargs)
+            elapsed = time.time() - start_time
+            return {"status": "ok", "exception": None, "cvx_text": captured.getvalue(), "elapsed": elapsed}
+        except Exception as exc:
+            elapsed = time.time() - start_time
+            return {"status": "exception", "exception": exc, "cvx_text": captured.getvalue(), "elapsed": elapsed}
+
+    def solve_dpc_problem(self, reference_trajectory, initial_inputs, initial_outputs,
+                          sim_step: Optional[int] = None, sim_time: Optional[float] = None
+                          ) -> Tuple[
+        Optional[np.ndarray], Optional[np.ndarray], Optional[np.ndarray], Optional[np.ndarray], Optional[np.ndarray]]:
+        """
+        Solve the DPC problem with clearer, non-redundant handling of solver calls.
+
+        Behavior:
+          - Set parameters & optionally perform offline sampling (unchanged).
+          - Run a single solve with verbosity controlled by config.controller.debug.
+          - If the solve raised an exception, re-raise after logging captured text.
+          - If the solve completed but status is non-optimal, return fallback Nones (no retry).
         """
         ctrl = self.config.controller
+        DPC_plan_log = {} #logging dictionary
 
-        initial_inputs = np.array(initial_inputs)
-        initial_outputs = np.array(initial_outputs)
-
-        DPC_plan_log = {}  # creating an empty variable for logging data
-        # Set cvxpy Parameter values (assume initialize_dpc_problem set them up)
+        # Ensure the cvxpy Parameter objects are present
         if self.reference_trajectory is None or self.initial_inputs is None or self.initial_outputs is None:
             raise RuntimeError("DPC was not initialized correctly; cvxpy parameters are missing.")
 
+        # Converting inputs
+        initial_inputs = np.array(initial_inputs)
+        initial_outputs = np.array(initial_outputs)
+
+        # Assign Parameter values
         self.reference_trajectory.value = reference_trajectory
         self.initial_inputs.value = initial_inputs
         self.initial_outputs.value = initial_outputs
 
+        # Diagnostic + logging
         is_solvable = self.diagnostic_assessment()
-        self.logger.debug(
-            "Solving DPC problem (prepare inputs/params)",
-            extra=deepcopy(is_solvable),
-        )
+        self.logger.debug("Solving DPC problem (prepare inputs/params)", extra=deepcopy(is_solvable))
         DPC_plan_log['[DPC] solve-ability'] = is_solvable
 
-        # Offline data sampling if online_sampling is enabled
+        # Offline data sampling if enabled
         if ctrl.online_sampling:
             [
                 self.input_matrix_past.value, self.input_matrix_future.value,
@@ -345,70 +395,54 @@ class DPC:
                 self.config,
                 self.base_input_matrix_past, self.base_input_matrix_future,
                 self.base_output_matrix_past, self.base_output_matrix_future,
+                initial_outputs=initial_outputs,
                 debug=self.debug
             )
             DPC_plan_log['[DPC] Online sampling solve-ability'] = self.diagnostic_assessment()
 
-        # Capture CVXPY textual output (compilation/solver) by redirecting stdout/stderr
-        captured = io.StringIO()
-        start_time = time.time()
-        try:
-            with contextlib.redirect_stdout(captured), contextlib.redirect_stderr(captured):
-                # pass verbose flag to let CVXPY print detailed messages; capture them.
-                self.dpc_problem.solve(solver=cvxpy.OSQP, verbose=self.config.controller.debug, warm_start=True,
-                                       ignore_dpp=True)
-            elapsed = time.time() - start_time
-            cvx_text = captured.getvalue()
-            # Log captured CVXPY output at DEBUG, include simulation metadata
-            self.logger.debug("Captured CVXPY output",
-                              extra={"cvxpy_output": cvx_text, "sim_step": sim_step, "sim_time": sim_time,
-                                     "elapsed_s": elapsed, "cvxpy_status": getattr(self.dpc_problem, "status", None)})
-            DPC_plan_log['[DPC] Problem solve time'] = elapsed
-        except Exception:
-            # If the solver raises, capture whatever was written before the exception and log it
-            cvx_text = captured.getvalue()
-            self.logger.exception("Exception during DPC solver invocation; captured CVXPY output: %s", cvx_text)
-            DPC_plan_log['[DPC] Solution type'] = 'exception'
-            raise
+        # Single solve (captures stdout/stderr); verbosity controlled by config
+        primary_verbose = bool(self.config.controller.debug)
+        primary_result = self._solve_with_capture(self, verbose=primary_verbose,
+                                             solver_kwargs={"warm_start": True, "ignore_dpp": True})
 
-        if self.dpc_problem.status in (cvxpy.OPTIMAL, cvxpy.OPTIMAL_INACCURATE):
-            future_outputs = self.future_outputs.value
-            future_inputs = self.future_inputs.value
-            trajectory_weights = self.trajectory_weights.value
-            output_matrix_past = self.output_matrix_past.value
-            output_matrix_future = self.output_matrix_future.value
+        # Log captured text and time for primary attempt
+        self.logger.debug("Captured CVXPY output (primary solve)",
+                          extra={"cvxpy_output": primary_result["cvx_text"],
+                                 "sim_step": sim_step, "sim_time": sim_time,
+                                 "elapsed_s": primary_result["elapsed"],
+                                 "cvxpy_status": getattr(self.dpc_problem, "status", None)})
+        DPC_plan_log['[DPC] Problem solve time'] = primary_result["elapsed"]
+
+        if primary_result["status"] == "exception":
+            # If the solver crashed, log the captured text and re-raise the underlying exception.
+            self.logger.exception("Exception during DPC solver invocation; captured CVXPY output: %s",
+                                  primary_result["cvx_text"])
+            DPC_plan_log['[DPC] Solution type'] = 'exception'
+            # Re-raise to preserve behavior of the original code
+            raise primary_result["exception"]
+
+        # Inspect status and return solution or fallback without any retry
+        if getattr(self.dpc_problem, "status", None) in (cvxpy.OPTIMAL, cvxpy.OPTIMAL_INACCURATE):
+            # Successful/usable solution
+            future_inputs, future_outputs, trajectory_weights, output_matrix_past, output_matrix_future = self._extract_solution(
+                self)
             DPC_plan_log['[DPC] Solution type'] = 'optimal'
             self.logger.debug("DPC solver returned optimal result",
                               extra={"status": self.dpc_problem.status, "sim_step": sim_step, "sim_time": sim_time})
         else:
+            # Non-optimal result -> no retry, return fallback
+            DPC_plan_log['[DPC] Solution type'] = 'non-optimal'
             self.logger.warning("DPC solver status not optimal",
                                 extra={"status": self.dpc_problem.status, "sim_step": sim_step, "sim_time": sim_time})
-            DPC_plan_log['[DPC] Solution type'] = 'non-optimal'
-            try:
-                # Retry once with verbose output (capture again)
-                retry_cap = io.StringIO()
-                with contextlib.redirect_stdout(retry_cap), contextlib.redirect_stderr(retry_cap):
-                    self.dpc_problem.solve(solver=cvxpy.OSQP, verbose=True, warm_start=True)
-                retry_text = retry_cap.getvalue()
-                future_outputs = self.future_outputs.value
-                future_inputs = self.future_inputs.value
-                trajectory_weights = self.trajectory_weights.value
-                output_matrix_past = self.output_matrix_past.value
-                output_matrix_future = self.output_matrix_future.value
-                self.logger.info("DPC retry completed",
-                                 extra={"status": self.dpc_problem.status, "retry_output": retry_text,
-                                        "sim_step": sim_step, "sim_time": sim_time})
-            except Exception:
-                DPC_plan_log['[DPC] Solution type'] = 'failed'
-                self.logger.exception("DPC retry failed - returning None as fallback")
-                future_inputs, future_outputs = None, None
-                trajectory_weights = None
-                output_matrix_past = None
-                output_matrix_future = None
+            # Guard optional data_logger before returning
+            if self.data_logger is not None and hasattr(self.data_logger, "stats_log"):
+                self.data_logger.stats_log(DPC_plan_log)
+            return None, None, None, None, None
 
         # Guard optional data_logger
         if self.data_logger is not None and hasattr(self.data_logger, "stats_log"):
-            self.data_logger.stats_log(DPC_plan_log)  # saving custom data_logger data
+            self.data_logger.stats_log(DPC_plan_log)
+
         return (
             future_inputs,
             future_outputs,

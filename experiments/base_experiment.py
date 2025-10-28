@@ -18,7 +18,7 @@ from controllers.drone.drone_attitude_controller import DroneAttitudeController
 from experiments.paths import *
 
 #logging
-from experiments.custom_logger import CustomLogger as EnvLogger
+from experiments.custom_logger import CustomLogger as DataLogger
 from experiments.central_logger import setup_logging, get_logger, stop_logging
 import uuid
 
@@ -73,7 +73,7 @@ class BaseDroneExperiment:
 
         #Control environment variables
         self.env: Optional[CtrlAviary] = None
-        self.env_logger: Optional[EnvLogger] = None
+        self.data_logger: Optional[DataLogger] = None
         self.position_ctrl: Optional[List[DronePositionController]] = None
         self.attitude_ctrl: Optional[List[DroneAttitudeController]] = None
         self.PYB_CLIENT: Optional[Any] = None
@@ -123,7 +123,7 @@ class BaseDroneExperiment:
             self.render_step()
             self.sync_step(i, environment_start_time)
             dt = (time.time() - start_time)
-            self.env_logger.stats_log({'[EXP] env_timestep': dt})
+            self.data_logger.stats_log({'[EXP] env_timestep': dt})
         self.end_experiment()
         if self.verbose: print("[INFO] Experiment finished.")
 
@@ -163,7 +163,7 @@ class BaseDroneExperiment:
         self.log = self.run_logger
 
         # Keep env CSV/time-series logger separate
-        self.env_logger = EnvLogger(
+        self.data_logger = DataLogger(
             logging_freq_hz=self.cfg.experiments.control_freq_hz,
             num_drones=self.cfg.experiments.num_drones,
             output_folder=self.output_folder,
@@ -325,7 +325,7 @@ class BaseDroneExperiment:
                 start_time = time.time()
                 self.target_rpy, self.target_thrust = self.main_step_control(i, j, obs, action)
                 dt = (time.time() - start_time)
-                self.env_logger.stats_log({'[EXP] control_time': dt})
+                self.data_logger.stats_log({'[EXP] control_time': dt})
                 self.post_step_control(i, j, obs, action)
 
                 # increasing waypoint counter
@@ -389,7 +389,7 @@ class BaseDroneExperiment:
         if self.verbose and i % 10 == 0:
             print(f"[INFO] Step {i}: log_step called. obs: {obs}")
         for j in range(self.cfg.experiments.num_drones):
-            self.env_logger.log(
+            self.data_logger.log(
                 drone=j,
                 timestamp=i / self.env.CTRL_FREQ,
                 state=obs[j],
@@ -423,9 +423,9 @@ class BaseDroneExperiment:
         """
         if self.verbose: print("[INFO] Ending experiment. Saving logs and plotting if requested.")
         self.env.close()
-        self.env_logger.save_as_csv(self.name)
+        self.data_logger.save_as_csv(self.name)
         if self.cfg.plot:
-            self.env_logger.plot()
+            self.data_logger.plot()
 
 
         # stop centralized logging (flush & close)
