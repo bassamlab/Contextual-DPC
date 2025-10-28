@@ -1,37 +1,32 @@
+#!/usr/bin/env python3
 """
 sweep_visualize.py
 
-Search a hyperparameter sweep outputs folder for per-run summary files (stats-summary.jsonl or stats-summary.csv),
-extract two hyperparameters from run folder names, build a 2D grid of a chosen metric (e.g. 'mean_position_error'),
-plot a heatmap and report the best (lowest) value and the run path that produced it.
+Improved sweep visualizer with robust parameter detection and fallback behavior.
 
-Example usage:
-    python sweep_visualize.py \
-        --base outputs/multirun/2025-10-28_17-04-01 \
-        --param_x lambda_g --param_y lambda_sigma \
-        --metric mean_position_error \
-        --file jsonl \
-        --agg min \
-        --out sweep_result.png
+Changes vs previous version:
+- More robust extraction of param key/value pairs from run folder names.
+- Automatic detection of the two most varying parameters when the user doesn't provide both.
+- If user provides param_x/param_y but many runs miss those parsed values, the script will try
+  to extract parameter values from other sources (folder names, summary fields, or suffix matches).
+- Better logging / warnings so you can see why some runs were ignored.
 
-Notes:
-- The script looks recursively under --base for files named 'stats-summary.jsonl' (preferred) or
-  'stats-summary.csv' depending on --file.
-- It parses hyperparameters from directory names that contain "key=value" pairs joined by underscores,
-  e.g. "lambda_g=0.01_lambda_sigma=0.01".
-- If multiple runs exist for the same (param_x, param_y) pair, aggregation (--agg) chooses how to combine
-  multiple metric values for a cell; default is 'min' (you asked for lowest error).
-- Saves a PNG heatmap and prints the best run details.
+Usage examples (same as before). See --help for options.
 """
 from __future__ import annotations
 import argparse
 import json
+import os
+import re
 from pathlib import Path
-from typing import Dict, Optional, Tuple, Any
+from typing import Dict, List, Optional, Any, Tuple, Iterable, Counter
 
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
+import yaml
+from collections import Counter
+from matplotlib.colors import LogNorm, SymLogNorm
 
 try:
     import seaborn as sns
@@ -40,33 +35,71 @@ except Exception:
     _HAS_SEABORN = False
 
 
-def find_summary_files(base: Path, file_type: str = "jsonl"):
+# -----------------------
+# Helpers: file discovery
+# -----------------------
+def find_multirun_yaml(start: Path) -> Optional[Path]:
+    for p in [start, *start.parents]:
+        candidate = p / "multirun.yaml"
+        if candidate.exists():
+            return candidate
+    return None
+
+
+def find_summary_files(base: Path, file_type: str = "jsonl") -> List[Path]:
+    pattern = "stats-summary.jsonl" if file_type == "jsonl" else "stats-summary.csv"
+    # allow stats dir directly under each run folder (typical Hydra multirun layout)
+    return list(base.rglob(f"*/stats/{pattern}"))
+
+
+# -----------------------
+# Parse helpers
+# -----------------------
+FOLDER_KV_RE = re.compile(r'([A-Za-z0-9_.\-]+)=([^_\/]+)')  # matches key=value in folder names
+
+
+def parse_params_from_path(path: Path) -> Dict[str, str]:
     """
-    Recursively find stats-summary.{jsonl,csv} files under base.
-    Returns list of Path objects.
+    Extract all key=value pairs from path components (closest to leaf first).
+    Example folder: lambda_g=0.01_lambda_sigma=0.01 -> {'lambda_g': '0.01', 'lambda_sigma': '0.01'}
     """
-    patterns = {
-        "jsonl": "stats-summary.jsonl",
-        "csv": "stats-summary.csv"
-    }
-    if file_type not in patterns:
-        raise ValueError("file_type must be 'jsonl' or 'csv'")
-    files = list(base.rglob(patterns[file_type]))
-    return files
+    params: Dict[str, str] = {}
+    for part in reversed(path.parts):
+        for m in FOLDER_KV_RE.finditer(part):
+            k, v = m.group(1), m.group(2)
+            params[k] = v
+    return params
+
+
+def try_numeric(s: Any):
+    if s is None:
+        return None
+    if isinstance(s, (int, float, np.floating, np.integer)):
+        return float(s)
+    try:
+        s_str = str(s)
+        if s_str.lower() in ("nan", "none", ""):
+            return None
+        # prefer float when decimal or scientific notation present
+        if re.search(r'[\.eE]', s_str):
+            return float(s_str)
+        # otherwise try int
+        return int(s_str)
+    except Exception:
+        try:
+            return float(s_str)
+        except Exception:
+            return s
 
 
 def read_last_jsonl(path: Path) -> Optional[Dict[str, Any]]:
-    """
-    Read the last non-empty JSON line from a .jsonl file and return parsed dict.
-    """
     last = None
     try:
         with path.open("r", encoding="utf-8") as f:
             for line in f:
                 line = line.strip()
-                if not line:
-                    continue
-                last = line
+                if line:
+                    last = line
     except Exception:
         return None
     if last is None:
@@ -78,149 +111,172 @@ def read_last_jsonl(path: Path) -> Optional[Dict[str, Any]]:
 
 
 def read_last_csv(path: Path) -> Optional[Dict[str, Any]]:
-    """
-    Read the last row of a csv file into a dict (pandas used if available).
-    """
     try:
         df = pd.read_csv(path)
         if df.empty:
             return None
         row = df.iloc[-1].to_dict()
-        # convert numpy types to python native for consistency
         return {k: (None if pd.isna(v) else (v.item() if hasattr(v, "item") else v)) for k, v in row.items()}
     except Exception:
-        # fallback manual streaming
-        try:
-            with path.open("r", encoding="utf-8") as f:
-                lines = [l.strip() for l in f if l.strip()]
-                if len(lines) < 2:
-                    return None
-                import csv as _csv
-                reader = _csv.DictReader(lines)
-                rows = list(reader)
-                if not rows:
-                    return None
-                return rows[-1]
-        except Exception:
-            return None
-
-
-def parse_params_from_path(path: Path) -> Dict[str, str]:
-    """
-    Try to extract key=value pairs from the path components.
-    Looks for components that contain '=' and '_' (e.g. "lambda_g=0.01_lambda_sigma=0.01"),
-    or components that individually look like "key=val".
-    Returns a dict mapping key -> string value.
-    """
-    params: Dict[str, str] = {}
-    for part in path.parts[::-1]:  # iterate from leaf upward (so we prefer param folder near file)
-        if "=" in part:
-            # two possibilities:
-            # - parts like "k1=1_k2=2"
-            # - parts like "k1=1" (single pair)
-            pieces = part.split("_")
-            any_valid = False
-            for piece in pieces:
-                if "=" in piece:
-                    k, v = piece.split("=", 1)
-                    k = k.strip()
-                    v = v.strip()
-                    if k:
-                        params[k] = v
-                        any_valid = True
-            if any_valid:
-                # keep collecting as we go up, but allow earlier (closer to root) to provide additional keys
-                # continue scanning other path components in case some param keys are in different components
-                continue
-    return params
-
-
-def try_numeric(s: Any):
-    """
-    Convert string-like to float/int when possible, else return original.
-    """
-    if s is None:
         return None
-    if isinstance(s, (int, float, np.floating, np.integer)):
-        return float(s)
+
+
+# -----------------------
+# Multirun YAML parsing
+# -----------------------
+def parse_multirun_yaml(path: Path) -> Tuple[List[str], Dict[str, List[Any]]]:
+    with path.open("r", encoding="utf-8") as f:
+        doc = yaml.safe_load(f)
+
+    ordered: List[str] = []
+    values: Dict[str, List[Any]] = {}
+
+    # try subdir template first (preserves display order)
+    subdir = None
     try:
-        s_str = str(s)
-        if s_str.lower() in ("nan", "none", ""):
-            return None
-        if "." in s_str or "e" in s_str.lower():
-            return float(s_str)
-        else:
-            iv = int(s_str)
-            return iv
+        subdir = doc.get("hydra", {}).get("sweep", {}).get("subdir")
     except Exception:
-        try:
-            return float(s_str)
-        except Exception:
-            return s
+        subdir = None
+
+    if isinstance(subdir, str):
+        # find left= ${...} pairs
+        pairs = re.findall(r'([^_=\/\s]+)=\$\{([^}]+)\}', subdir)
+        for left, inside in pairs:
+            inside_key = inside.split(".")[-1]
+            ordered.append(left if left else inside_key)
+
+    # parse overrides.task for sweep values
+    try:
+        overrides = doc.get("hydra", {}).get("overrides", {}).get("task", []) or []
+    except Exception:
+        overrides = []
+
+    for o in overrides:
+        if not isinstance(o, str) or "=" not in o:
+            continue
+        left, right = o.split("=", 1)
+        param_name = left.split(".")[-1].strip()
+        vals = [it.strip() for it in right.split(",") if it.strip() != ""]
+        if vals:
+            values[param_name] = vals
+        if param_name not in ordered:
+            ordered.append(param_name)
+
+    return ordered, values
 
 
-def build_dataframe(base: Path, param_x: str, param_y: str, metric: str, file_type: str = "jsonl"):
+# -----------------------
+# Auto-detect varying params
+# -----------------------
+def detect_top_varying_params(base: Path, file_type: str = "jsonl", top_k: int = 2) -> List[str]:
     """
-    Walk base, find summary files, extract param_x/param_y and metric into a DataFrame.
+    Scan run folders under base for key=value pairs and return the top_k keys
+    with the largest number of unique values (i.e., likely swept params).
     """
+    files = find_summary_files(base, file_type=file_type)
+    if not files:
+        return []
+    all_params: Dict[str, set] = {}
+    for f in files:
+        # parent of stats is usually the run folder
+        p = f.parent.parent  # stats/ -> run folder
+        parsed = parse_params_from_path(p)
+        for k, v in parsed.items():
+            all_params.setdefault(k, set()).add(v)
+    # produce counts
+    counts = {k: len(vs) for k, vs in all_params.items()}
+    if not counts:
+        return []
+    # sort by descending unique value count
+    sorted_keys = sorted(counts.keys(), key=lambda k: counts[k], reverse=True)
+    return sorted_keys[:top_k]
+
+
+# -----------------------
+# Build DataFrame (robust)
+# -----------------------
+def find_key_in_record(rec: Dict[str, Any], key: str) -> Optional[Any]:
+    """
+    Try to find a matching key in the record for requested param name.
+    - Exact match
+    - Suffix match (e.g., 'controller.lambda_g' -> 'lambda_g')
+    - Case-insensitive match
+    """
+    if key in rec:
+        return rec[key]
+    # suffix match
+    for k in rec:
+        if isinstance(k, str) and k.split(".")[-1] == key:
+            return rec[k]
+    # case-insensitive
+    for k in rec:
+        if isinstance(k, str) and k.lower() == key.lower():
+            return rec[k]
+    return None
+
+
+def build_dataframe(base: Path, param_x: str, param_y: str, metric: str, file_type: str = "jsonl") -> pd.DataFrame:
     files = find_summary_files(base, file_type=file_type)
     rows = []
     for f in files:
-        if file_type == "jsonl":
-            rec = read_last_jsonl(f)
-        else:
-            rec = read_last_csv(f)
+        rec = read_last_jsonl(f) if file_type == "jsonl" else read_last_csv(f)
         if not rec:
             continue
-        params = parse_params_from_path(f.parent)  # look at the folder containing stats/
-        # some users might have saved metadata in the summary itself; prefer explicit fields if present
-        # (e.g., many frameworks include hyperparams in summary file)
-        # update params with any keys present in rec that look like hyperparams (key=val), but don't overwrite parsed params
-        # we only use param_x/param_y explicitly so it's fine
-        # extract param_x and param_y values
-        valx = None
-        valy = None
-        if param_x in params:
-            valx = try_numeric(params[param_x])
-        elif param_x in rec:
-            valx = try_numeric(rec[param_x])
+        run_folder = f.parent.parent  # stats/ -> run folder
+        params_from_path = parse_params_from_path(run_folder)
+        # try several strategies to get param_x / param_y:
+        def extract_param(name: str):
+            if not name:
+                return None
+            # 1) from folder parse
+            if name in params_from_path:
+                return try_numeric(params_from_path[name])
+            # 2) from record by exact/suffix match
+            v = find_key_in_record(rec, name)
+            if v is not None:
+                return try_numeric(v)
+            # 3) sometimes param appears in folder with different short name, try fuzzy: search for keys that endwith name
+            for k, kv in params_from_path.items():
+                if k.endswith(name):
+                    return try_numeric(kv)
+            # 4) last resort: scan all parsed folder keys for candidate whose name contains the requested name
+            for k, kv in params_from_path.items():
+                if name in k:
+                    return try_numeric(kv)
+            return None
 
-        if param_y in params:
-            valy = try_numeric(params[param_y])
-        elif param_y in rec:
-            valy = try_numeric(rec[param_y])
+        valx = extract_param(param_x) if param_x else None
+        valy = extract_param(param_y) if param_y else None
 
-        # metric may be absent in the summary; try fallback keys if user is sweeping by final_position_error etc.
         metric_val = None
         if metric in rec:
             metric_val = try_numeric(rec[metric])
         else:
-            # try common alternatives: last values under 'final_*' or 'mean_*'
-            metric_val = None
+            # attempt to find metric field by suffix match (e.g. 'mean_position_error' might be present)
+            mv = find_key_in_record(rec, metric)
+            metric_val = try_numeric(mv) if mv is not None else None
 
         rows.append({
             "path": str(f),
             "param_x": valx,
             "param_y": valy,
             "metric": metric_val,
-            **{k: v for k, v in rec.items()}  # include all summary entries if needed later
+            **{k: v for k, v in rec.items()}
         })
 
     df = pd.DataFrame(rows)
-    # Filter-out rows missing required params or metric (we'll keep them but warn)
     return df
 
 
-def summarize_grid(df: pd.DataFrame, agg: str = "min"):
-    """
-    Aggregate multiple runs for same (param_x, param_y) cell.
-    agg: 'min' | 'mean' | 'median'
-    """
+# -----------------------
+# Aggregation & plotting
+# -----------------------
+def summarize_grid(df: pd.DataFrame, agg: str = "min") -> Optional[pd.DataFrame]:
     if df.empty:
-        return df, None
+        return None
     valid = df.dropna(subset=["param_x", "param_y", "metric"])
     if valid.empty:
-        return df, None
+        return None
     if agg == "min":
         grouped = valid.groupby(["param_y", "param_x"])["metric"].min().reset_index()
     elif agg == "mean":
@@ -230,66 +286,104 @@ def summarize_grid(df: pd.DataFrame, agg: str = "min"):
     else:
         raise ValueError("agg must be one of 'min', 'mean', 'median'")
     pivot = grouped.pivot(index="param_y", columns="param_x", values="metric")
-    return df, pivot
+    return pivot
 
 
-def plot_heatmap(pivot: pd.DataFrame, param_x: str, param_y: str, metric: str, out: Optional[Path] = None):
-    """
-    Plot the pivot table as a heatmap. Missing values are masked.
-    """
+def plot_heatmap(pivot: pd.DataFrame, param_x: str, param_y: str, metric: str,
+                 x_order: Optional[List[Any]] = None, y_order: Optional[List[Any]] = None,
+                 out: Optional[Path] = None, log_color: bool = False):
     if pivot is None or pivot.empty:
-        print("No pivot data to plot.")
-        return None
+        print("No grid data to plot.")
+        return
+    if x_order is not None:
+        cols = [c for c in x_order if c in pivot.columns] + [c for c in pivot.columns if c not in (x_order or [])]
+        pivot = pivot.reindex(columns=cols)
+    if y_order is not None:
+        idx = [i for i in (y_order or []) if i in pivot.index] + [i for i in pivot.index if i not in (y_order or [])]
+        pivot = pivot.reindex(index=idx)
 
     fig, ax = plt.subplots(figsize=(10, 8))
-    # sort numeric axes if possible
-    try:
-        # pivot.index and pivot.columns could be numeric types already
-        x_vals = list(pivot.columns)
-        y_vals = list(pivot.index)
-        # seaborn heatmap likes data as matrix with rows corresponding to y (index) in order
-        data = pivot.values
-        if _HAS_SEABORN:
-            # mask NaNs
-            mask = np.isnan(data)
-            sns.heatmap(data, mask=mask, ax=ax, cmap="viridis", cbar_kws={"label": metric},
-                        xticklabels=[str(x) for x in x_vals], yticklabels=[str(y) for y in y_vals],
-                        annot=True, fmt=".4g")
+    data = pivot.values.astype(float)
+    x_vals = [str(c) for c in pivot.columns]
+    y_vals = [str(r) for r in pivot.index]
+
+    # determine normalization for log color scale if requested
+    norm = None
+    if log_color:
+        finite_mask = np.isfinite(data)
+        if not finite_mask.any():
+            print("Warning: no finite data values found; falling back to linear color scale.")
+            norm = None
+        else:
+            finite_vals = data[finite_mask]
+            pos_mask = finite_vals > 0
+            has_pos = np.any(pos_mask)
+            has_neg = np.any(finite_vals < 0)
+            has_zero = np.any(finite_vals == 0)
+
+            if has_neg:
+                # data contains negative and (maybe) positive -> use symmetric log normalization
+                max_abs = max(abs(np.nanmin(finite_vals)), abs(np.nanmax(finite_vals)))
+                linthresh = max_abs * 1e-3 if max_abs > 0 else 1e-3
+                norm = SymLogNorm(linthresh=linthresh, vmin=np.nanmin(finite_vals), vmax=np.nanmax(finite_vals))
+                print(f"Using SymLogNorm (linthresh={linthresh}) because data contains negative values.")
+            elif has_pos:
+                # no negatives, has positive values
+                vmin_pos = finite_vals[finite_vals > 0].min()
+                vmax = finite_vals.max()
+                # if there are zeros, shift vmin to a small positive to avoid log(0)
+                if has_zero:
+                    vmin = vmin_pos * 1e-3 if vmin_pos > 0 else 1e-12
+                    print("Data contains zeros; using a small vmin to avoid log(0).")
+                else:
+                    vmin = vmin_pos
+                if vmin <= 0:
+                    vmin = max(1e-12, abs(vmax) * 1e-12)
+                norm = LogNorm(vmin=vmin, vmax=vmax)
+                print(f"Using LogNorm (vmin={vmin}, vmax={vmax}).")
+            else:
+                # no positive values at all (all zeros or NaNs) -> cannot use log
+                print("Warning: no positive values found; cannot apply logarithmic color scale. Falling back to linear.")
+                norm = None
+
+    if _HAS_SEABORN:
+        mask = np.isnan(data)
+        # seaborn.heatmap accepts 'norm' which is forwarded to matplotlib; only include if not None
+        kwargs = dict(mask=mask, ax=ax, cmap="viridis", cbar_kws={"label": metric},
+                      xticklabels=x_vals, yticklabels=y_vals, annot=True, fmt=".4g")
+        if norm is not None:
+            kwargs["norm"] = norm
+        sns.heatmap(data, **kwargs)
+    else:
+        if norm is not None:
+            im = ax.imshow(data, aspect='auto', origin='lower', cmap="viridis", norm=norm)
         else:
             im = ax.imshow(data, aspect='auto', origin='lower', cmap="viridis")
-            cbar = fig.colorbar(im, ax=ax)
-            cbar.set_label(metric)
-            ax.set_xticks(np.arange(len(x_vals)))
-            ax.set_yticks(np.arange(len(y_vals)))
-            ax.set_xticklabels([str(x) for x in x_vals], rotation=45, ha="right")
-            ax.set_yticklabels([str(y) for y in y_vals])
-            # annotate numeric cells
-            for i in range(len(y_vals)):
-                for j in range(len(x_vals)):
-                    val = data[i, j]
-                    if not (isinstance(val, float) and np.isnan(val)):
-                        ax.text(j, i, f"{val:.4g}", ha="center", va="center", color="w", fontsize=8)
-        ax.set_xlabel(param_x)
-        ax.set_ylabel(param_y)
-        ax.set_title(f"{metric}: {param_y} vs {param_x}")
-        fig.tight_layout()
-    except Exception as e:
-        print("Plotting failed:", e)
-        return None
+        cbar = fig.colorbar(im, ax=ax)
+        cbar.set_label(metric)
+        ax.set_xticks(np.arange(len(x_vals)))
+        ax.set_yticks(np.arange(len(y_vals)))
+        ax.set_xticklabels(x_vals, rotation=45, ha="right")
+        ax.set_yticklabels(y_vals)
+        for i in range(len(y_vals)):
+            for j in range(len(x_vals)):
+                val = data[i, j]
+                if not np.isnan(val):
+                    ax.text(j, i, f"{val:.4g}", ha="center", va="center", color="w", fontsize=8)
 
+    ax.set_xlabel(param_x or "param_x")
+    ax.set_ylabel(param_y or "param_y")
+    ax.set_title(f"{metric}: {param_y} vs {param_x}")
+    fig.tight_layout()
     if out:
         fig.savefig(str(out), dpi=200)
         print(f"Saved heatmap to {out}")
     else:
         plt.show()
     plt.close(fig)
-    return fig
 
 
 def find_best(df: pd.DataFrame) -> Optional[pd.Series]:
-    """
-    Return the row (from original df) corresponding to the best (lowest) metric value.
-    """
     if df.empty:
         return None
     valid = df.dropna(subset=["metric"])
@@ -299,16 +393,19 @@ def find_best(df: pd.DataFrame) -> Optional[pd.Series]:
     return valid.loc[idx]
 
 
+# -----------------------
+# CLI
+# -----------------------
 def main():
     p = argparse.ArgumentParser(description="Visualize 2D hyperparameter sweep and return best (lowest) metric.")
     p.add_argument("--base", required=True, help="Base sweep folder (e.g. outputs/multirun/DATE_TIME)")
-    p.add_argument("--param_x", required=True, help="Hyperparameter name to use as X (e.g. lambda_g)")
-    p.add_argument("--param_y", required=True, help="Hyperparameter name to use as Y (e.g. lambda_sigma)")
-    p.add_argument("--metric", default="mean_position_error", help="Metric name to visualize / minimize (default: mean_position_error)")
+    p.add_argument("--param_x", default=None, help="Hyperparameter name to use as X (e.g. lambda_g).")
+    p.add_argument("--param_y", default=None, help="Hyperparameter name to use as Y (e.g. lambda_sigma).")
+    p.add_argument("--metric", default="mean_position_error", help="Metric to visualize / minimize (default: mean_position_error)")
     p.add_argument("--file", choices=["jsonl", "csv"], default="jsonl", help="Which summary file type to read (jsonl preferred)")
-    p.add_argument("--agg", choices=["min", "mean", "median"], default="min", help="Agg function if multiple runs per cell (default: min)")
+    p.add_argument("--agg", choices=["min", "mean", "median"], default="min", help="Agg function if multiple runs per cell")
     p.add_argument("--out", default=None, help="Output image file path for heatmap (PNG). If omitted, opens plot window.")
-    p.add_argument("--save-csv", default=None, help="Optional path to save aggregated CSV of grid cells.")
+    p.add_argument("--log_color", action="store_true", help="Use a logarithmic color scale for the heatmap (handles positives/negatives).")
     args = p.parse_args()
 
     base = Path(args.base)
@@ -316,15 +413,53 @@ def main():
         print("Base path does not exist:", base)
         return
 
-    df = build_dataframe(base, args.param_x, args.param_y, args.metric, file_type=args.file)
+    # Try to parse multirun.yaml first (for ordering / param lists)
+    multirun_path = find_multirun_yaml(base)
+    ordered_params: List[str] = []
+    param_values_map: Dict[str, List[Any]] = {}
+    if multirun_path:
+        try:
+            ordered_params, param_values_map = parse_multirun_yaml(multirun_path)
+            print(f"Found multirun.yaml at {multirun_path}; detected ordered params: {ordered_params}")
+        except Exception as e:
+            print(f"Failed to parse multirun.yaml: {e}")
+
+    # If user didn't set both params, try to detect top-2 varying params automatically
+    param_x = args.param_x
+    param_y = args.param_y
+    if (param_x is None) or (param_y is None):
+        detected = detect_top_varying_params(base, file_type=args.file, top_k=2)
+        if detected and (param_x is None and param_y is None):
+            if len(detected) >= 2:
+                param_x, param_y = detected[0], detected[1]
+                print(f"Auto-detected top varying params: {param_x}, {param_y}")
+        elif detected:
+            # only one param provided; choose complementary param
+            if param_x is None:
+                for cand in detected:
+                    if cand != param_y:
+                        param_x = cand
+                        break
+            if param_y is None:
+                for cand in detected:
+                    if cand != param_x:
+                        param_y = cand
+                        break
+
+    if param_x is None or param_y is None:
+        print("Warning: Could not determine two parameters to use as axes automatically.")
+        print("Please provide --param_x and --param_y explicitly.")
+        # but continue: build df with whatever was provided; it may still find param values in summaries
+    else:
+        print(f"Using param_x={param_x}, param_y={param_y}")
+
+    df = build_dataframe(base, param_x or "", param_y or "", args.metric, file_type=args.file)
     if df.empty:
         print("No summary files found under base path.")
         return
 
-    # make sure metric column is numeric (coerce invalid to NaN)
+    # ensure numeric conversion
     df["metric"] = pd.to_numeric(df["metric"], errors="coerce")
-
-    # If param_x/param_y are strings, try to cast to numeric if possible for sorting/pivoting.
     df["param_x"] = df["param_x"].apply(try_numeric)
     df["param_y"] = df["param_y"].apply(try_numeric)
 
@@ -332,37 +467,35 @@ def main():
     df_valid = df.dropna(subset=["param_x", "param_y", "metric"])
     dropped = orig_count - len(df_valid)
     if dropped > 0:
-        print(f"Warning: {dropped} runs missing param_x/param_y/metric were ignored for grid aggregation; they are still in the detailed df.")
+        print(f"Warning: {dropped} runs missing param_x/param_y/metric were ignored for grid aggregation; they remain in the full table.")
 
-    df_all = df  # keep full df for returning best run details
-    df, pivot = summarize_grid(df_all, agg=args.agg)
+    pivot = summarize_grid(df, agg=args.agg)
     if pivot is None or pivot.empty:
         print("Couldn't build pivot grid - not enough valid data for param_x/param_y/metric.")
-        print("Found rows (first 10):")
-        print(df_all.head(10))
+        print("Sample rows found (first 20):")
+        with pd.option_context('display.max_columns', 200, 'display.width', 180):
+            print(df.head(20))
+        # Still print best run across all (by metric only)
+        best = find_best(df)
+        if best is not None:
+            print("\nBest run across all found runs (ignoring missing params):")
+            print(f"  metric ({args.metric}) = {best['metric']}")
+            print(f"  summary file = {best['path']}")
         return
 
-    # sort index and columns if numeric
-    try:
-        pivot = pivot.reindex(sorted(pivot.index), axis=0)
-    except Exception:
-        pass
-    try:
-        pivot = pivot.reindex(sorted(pivot.columns), axis=1)
-    except Exception:
-        pass
+    # try to respect ordering from multirun.yaml when available
+    x_order = None
+    y_order = None
+    if param_values_map and param_x in param_values_map:
+        x_order = [try_numeric(v) for v in param_values_map[param_x]]
+    if param_values_map and param_y in param_values_map:
+        y_order = [try_numeric(v) for v in param_values_map[param_y]]
 
     out_path = Path(args.out) if args.out else None
-    fig = plot_heatmap(pivot, args.param_x, args.param_y, args.metric, out=out_path)
+    plot_heatmap(pivot, param_x or "param_x", param_y or "param_y", args.metric,
+                 x_order=x_order, y_order=y_order, out=out_path, log_color=args.log_color)
 
-    # Save aggregated grid as csv if requested
-    if args.save_csv:
-        csv_out = Path(args.save_csv)
-        pivot.to_csv(csv_out)
-        print(f"Wrote aggregated grid CSV to {csv_out}")
-
-    # find best run (lowest metric) across raw rows (not aggregated)
-    best = find_best(df_all)
+    best = find_best(df)
     if best is None:
         print("No best run found (no numeric metric values).")
         return
@@ -370,20 +503,12 @@ def main():
     print("\nBest run (lowest metric) FOUND:")
     print(f"  metric ({args.metric}) = {best['metric']}")
     print(f"  summary file = {best['path']}")
-    # print parsed params if present
-    print(f"  parsed {args.param_x} = {best.get('param_x')}, parsed {args.param_y} = {best.get('param_y')}")
-    print("\nYou can inspect the JSON/CSV summary to see other recorded fields.")
-
-    # Also print full contents of the summary file row (if present in df All)
-    try:
-        # we stored summary fields as extra columns too (when reading jsonl/csv)
-        keys = [k for k in best.index if k not in ("path", "param_x", "param_y", "metric")]
-        if keys:
-            print("\nOther summary fields (sample):")
-            for k in keys[:20]:
-                print(f"  {k}: {best[k]}")
-    except Exception:
-        pass
+    print(f"  parsed {param_x} = {best.get('param_x')}, parsed {param_y} = {best.get('param_y')}")
+    extras = [k for k in best.index if k not in ("path", "param_x", "param_y", "metric")]
+    if extras:
+        print("\nOther summary fields (sample):")
+        for k in extras[:20]:
+            print(f"  {k}: {best[k]}")
 
 
 if __name__ == "__main__":
