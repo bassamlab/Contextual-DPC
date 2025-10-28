@@ -38,7 +38,7 @@ class DroneDPC:
         self.ctrl = self.cfg.controller
         self.logger = logger or logging.getLogger(__name__)
         self.data_logger = data_logger or logging.getLogger(__name__)
-
+        self.data_logger.add_tracked_stats['[DroneDPC] solver_result'] #addin tracking variables to datalogger
         self.total_loops = 0
         self.ref_time_s = 0.0
         self.ref_path = None
@@ -162,6 +162,7 @@ class DroneDPC:
         """
         Added optional sim_step and sim_time which will be forwarded to DPC.solve_dpc_problem and included in logs.
         """
+        DroneDPC_plan_log = {} #creating empty log for data_logger()
         reference_trajectory = self.pad_reference_trajectory(reference_trajectory, self.output_dim)
         self.ref_path = deepcopy(reference_trajectory)
 
@@ -191,31 +192,34 @@ class DroneDPC:
             self.logger.debug("Normalized initial inputs/outputs/reference")
 
         # call solver (DPC) and forward sim metadata
-        self.logger.debug("Calling DPC.solve_dpc_problem", extra={"reference_shape": getattr(reference_trajectory, "shape", None), "sim_step": sim_step, "sim_time": sim_time})
-        result = self.dpc.solve_dpc_problem(reference_trajectory, initial_inputs, initial_outputs, sim_step=sim_step, sim_time=sim_time)
+        self.logger.debug(
+            "Calling DPC.solve_dpc_problem",
+            extra={"reference_shape": getattr(reference_trajectory, "shape", None), "sim_step": sim_step,
+                   "sim_time": sim_time},)
 
-        # Handle solver failure safely (same logic, but log instead of printing)
-        #todo asses the necesity of the solver failure
+        # Call the solver directly and let unexpected exceptions propagate so real bugs aren't swallowed.
+        result = self.dpc.solve_dpc_problem(
+            reference_trajectory, initial_inputs, initial_outputs, sim_step=sim_step, sim_time=sim_time
+        )
+
+        # Handle solver signalling failure via None (or tuple containing None) with a fallback.
         if result is None or (isinstance(result, tuple) and any(r is None for r in result)):
             msg = "DPC solver returned None (failed to find a solution). Using fallback: repeat last known input/output over the horizon."
-            if hasattr(self.ctrl, "debug") and self.ctrl.debug:
+            if getattr(self.ctrl, "debug", False):
                 self.logger.warning(msg, extra={"sim_step": sim_step, "sim_time": sim_time})
             horizon = getattr(self.ctrl, "prediction_horizon", initial_inputs.shape[1])
-            try:
-                last_u = initial_inputs[:, -1]
-            except Exception:
-                last_u = np.zeros((getattr(self.ctrl, "num_inputs", initial_inputs.shape[0]),))
-                #todo potentially set this to previous outputs for stability
-            try:
-                last_y = initial_outputs[:, -1]
-            except Exception:
-                last_y = np.zeros((self.output_dim,))
+            last_u = initial_inputs[:, -1]
+            last_y = initial_outputs[:, -1]
             inputs = np.tile(last_u.reshape(-1, 1), (1, horizon))
             outputs = np.tile(last_y.reshape(-1, 1), (1, horizon))
             trajectory_weights = np.zeros((self.output_dim, horizon))
             output_matrix_past = None
             output_matrix_future = None
-            self.logger.debug("Fallback generated", extra={"horizon": horizon, "last_u": last_u.tolist() if hasattr(last_u, "tolist") else None, "sim_step": sim_step})
+            self.logger.debug(
+                "Fallback generated",
+                extra={"horizon": horizon, "last_u": last_u.tolist() if hasattr(last_u, "tolist") else None,
+                       "sim_step": sim_step},
+            )
         else:
             (inputs, outputs, trajectory_weights, output_matrix_past, output_matrix_future) = result
 
@@ -261,6 +265,7 @@ class DroneDPC:
         except Exception:
             self.logger.exception("Failed to log prediction head")
 
+        self.data_logger.stats_log(DroneDPC_plan_log) #saving the logged results
         return roll, pitch, yaw, thrust, x, y, z
 
     def deques_to_padded_array(deques, pad_value=0.0):
