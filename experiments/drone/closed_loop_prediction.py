@@ -320,9 +320,6 @@ def plot_trajectory_comparison(predicted_outputs, measured_outputs, output_folde
     ax6.grid(True)
 
     plt.tight_layout()
-
-    # Print statistics
-    #todo write these to an json file
     print("Trajectory Comparison Statistics:")
     print(f"Mean position error: {np.mean(position_error):.4f}")
     print(f"Max position error: {np.max(position_error):.4f}")
@@ -331,7 +328,7 @@ def plot_trajectory_comparison(predicted_outputs, measured_outputs, output_folde
     print(f"Mean Y error: {np.mean(np.abs(error_y)):.4f}")
     print(f"Mean Z error: {np.mean(np.abs(error_z)):.4f}")
 
-    if True: #todo create proper variable for this
+    if True:
         plt.savefig(os.path.join(output_folder, '3D Trajectory Comparison.png'), dpi=dpi)
     else:
         plt.show()

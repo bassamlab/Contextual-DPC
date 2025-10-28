@@ -2,8 +2,6 @@ from itertools import product
 from concurrent.futures import ProcessPoolExecutor, as_completed
 import copy
 
-#TODO reimplement evaluation usign run configurations and foces on diferent types of outputs
-
 # 1) Define your search space
 PARAM_GRID = {
     "PREDICTION_HORIZON": [15],

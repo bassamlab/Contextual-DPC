@@ -68,7 +68,6 @@ def main():
 
             normalized_future_inputs = normalize_inputs(normalized_future_inputs, input_mean, input_std)
 
-        #todo update this function to use new sampling function
         if config.SAMPLING == "contextual":
             selected_indices = contextual_sampling(training_output_matrix[:config.INITIALIZATION_HORIZON*config.NUM_OUTPUTS], normalized_initial_outputs.T.ravel(), 100)
             data.input_matrix = training_input_matrix[:, selected_indices]
