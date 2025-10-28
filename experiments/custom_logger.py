@@ -23,9 +23,20 @@ class CustomLogger(Logger):
         # Stats subfolder
         self.stats_folder = os.path.join(self.OUTPUT_FOLDER, "stats")
         os.makedirs(self.stats_folder, exist_ok=True)
-        self.stats_log_path = os.path.join(self.stats_folder, "stats.log")
-        self.stats_csv_path = os.path.join(self.stats_folder, "stats-summary.csv")
+
+        # Single files for logging events and summaries (JSONL and CSV)
+        self.stats_log_path = os.path.join(self.stats_folder, "stats.log")  # jsonl of events
+        self.stats_summary_jsonl_path = os.path.join(self.stats_folder, "stats-summary.jsonl")  # appendable json lines for summaries
+        self.stats_summary_csv_path = os.path.join(self.stats_folder, "stats-summary.csv")  # single csv summary file (one row per summary)
+
+        # Open file handles for append (line-buffered)
         self._stats_log_file = open(self.stats_log_path, "a", encoding="utf-8", buffering=1)
+        self._stats_summary_jsonl_file = open(self.stats_summary_jsonl_path, "a", encoding="utf-8", buffering=1)
+
+        # NEW: deferred summary storage and written flag
+        # Use log_summary(..., write_now=False) to defer and merge into save_stats final summary
+        self._deferred_summary = None
+        self._summary_written = False
 
     def log(self, drone: int, timestamp, state, control=np.zeros(12), extra_data=None):
         super().log(drone, timestamp, state, control)
@@ -42,24 +53,17 @@ class CustomLogger(Logger):
         if isinstance(val, np.ndarray):
             return val.tolist()
         if hasattr(val, "item"):
-            return val.item()
+            try:
+                return val.item()
+            except Exception:
+                return val
         return val
 
     def add_tracked_stat(self, name):
-        """
-        Register a new tracking variable name.
-
-        - Accepts a single string or an iterable of strings.
-        - Raises a KeyError (exception) if any provided name already exists (either in tracked_stats or stats).
-          This will stop execution unless caught by the caller.
-        - On success, the new key(s) are added to self.tracked_stats and an empty list is created in self.stats.
-        """
-        # allow passing an iterable of names
         if name is None:
             raise ValueError("name cannot be None")
 
         if isinstance(name, (list, tuple, set)):
-            # add each one individually so duplicates raise clearly
             for n in name:
                 self.add_tracked_stat(n)
             return
@@ -68,30 +72,18 @@ class CustomLogger(Logger):
             raise TypeError(f"Tracked stat name must be a string, got {type(name)}")
 
         if name in self.tracked_stats or name in self.stats:
-            # Stop the program by raising an exception as requested
             raise KeyError(f"Tracked stat '{name}' already exists. Aborting to avoid duplicate keys.")
 
-        # register new stat
         self.tracked_stats.add(name)
         self.stats[name] = []
 
     def add_tracked_stats(self, names):
-        """
-        Convenience wrapper to add multiple tracked stat names at once.
-        Will raise if any name already exists.
-        """
         if not hasattr(names, '__iter__') or isinstance(names, str):
             raise TypeError("add_tracked_stats expects an iterable of strings")
         for n in names:
             self.add_tracked_stat(n)
 
     def stats_log(self, data_dict=None):
-        """
-        Log a dictionary of stats. Keys that are registered in self.tracked_stats are appended to
-        their time-series lists; unknown keys are emitted as a warning.
-
-        Note: data_dict default changed to None to avoid mutable default argument.
-        """
         if data_dict is None:
             data_dict = {}
 
@@ -103,6 +95,7 @@ class CustomLogger(Logger):
                 event[key] = value
             else:
                 unknown_keys.append(key)
+                event[key] = value
 
         event = {k: self._to_python(v) for k, v in event.items()}
         self.stats_events.append(event)
@@ -112,10 +105,93 @@ class CustomLogger(Logger):
             self.logger.warning(warning_msg)
             print(warning_msg)
 
+    @staticmethod
+    def _flatten_dict(d, parent_key="", sep="."):
+        items = {}
+        for k, v in d.items():
+            new_key = f"{parent_key}{sep}{k}" if parent_key else k
+            if isinstance(v, dict):
+                items.update(CustomLogger._flatten_dict(v, new_key, sep=sep))
+            else:
+                items[new_key] = v
+        return items
+
+    def log_summary(self, summary_dict, write_now=True):
+        """
+        Log a summary.
+
+        - If write_now=True (default): write a JSONL line and append a CSV row immediately.
+        - If write_now=False: store the flattened summary in memory and it will be merged into the
+          final summary written by save_stats() (so you get a single combined summary line).
+        """
+        if summary_dict is None:
+            summary_dict = {}
+
+        summary_flat = self._flatten_dict(self._to_python(summary_dict))
+
+        # Add timestamp (user-call timestamp)
+        flat = {"timestamp": datetime.now().isoformat(), **summary_flat}
+
+        if not write_now:
+            # store/merge to deferred summary (don't write now)
+            if self._deferred_summary is None:
+                self._deferred_summary = {}
+            self._deferred_summary.update(flat)
+            self.logger.info("[CustomLogger] Deferred summary stored (will be merged on save()).")
+            return
+
+        # write immediately (backward-compatible)
+        try:
+            self._stats_summary_jsonl_file.write(json.dumps(flat) + "\n")
+        except Exception:
+            with open(self.stats_summary_jsonl_path, "a", encoding="utf-8") as jf:
+                jf.write(json.dumps(flat) + "\n")
+
+        self._append_summary_row_csv(flat)
+        self._summary_written = True
+        self.logger.info("[CustomLogger] Immediate summary written to stats-summary files.")
+
+    def _append_summary_row_csv(self, row_dict):
+        row_dict = {k: self._to_python(v) for k, v in row_dict.items()}
+
+        if not os.path.exists(self.stats_summary_csv_path):
+            keys = sorted(row_dict.keys())
+            with open(self.stats_summary_csv_path, "w", newline='', encoding="utf-8") as f:
+                writer = csv.DictWriter(f, fieldnames=keys)
+                writer.writeheader()
+                writer.writerow({k: row_dict.get(k, "") for k in keys})
+            return
+
+        with open(self.stats_summary_csv_path, "r", newline='', encoding="utf-8") as f:
+            reader = csv.DictReader(f)
+            existing_fields = reader.fieldnames or []
+            existing_rows = list(reader)
+
+        all_keys = sorted(set(existing_fields) | set(row_dict.keys()))
+        if set(all_keys) != set(existing_fields):
+            with open(self.stats_summary_csv_path, "w", newline='', encoding="utf-8") as f:
+                writer = csv.DictWriter(f, fieldnames=all_keys)
+                writer.writeheader()
+                for r in existing_rows:
+                    out_row = {k: r.get(k, "") for k in all_keys}
+                    writer.writerow(out_row)
+                writer.writerow({k: row_dict.get(k, "") for k in all_keys})
+        else:
+            with open(self.stats_summary_csv_path, "a", newline='', encoding="utf-8") as f:
+                writer = csv.DictWriter(f, fieldnames=existing_fields)
+                writer.writerow({k: row_dict.get(k, "") for k in existing_fields})
+
     def save(self):
         super().save()
         self.save_stats()
-        self._stats_log_file.close()
+        try:
+            self._stats_log_file.close()
+        except Exception:
+            pass
+        try:
+            self._stats_summary_jsonl_file.close()
+        except Exception:
+            pass
 
     def save_as_csv(self, comment: str = ""):
         super().save_as_csv()
@@ -125,26 +201,11 @@ class CustomLogger(Logger):
                           ref_idx=None, max_timesteps=None,
                           linewidth=2.5, color_actual='#d62728', color_ref='black', style_ref='--',
                           fontdict=None):
-        """
-        Plot actual state and (optionally) reference/control values stored in self.controls.
-
-        Parameters:
-        - ax: matplotlib axis
-        - t: time vector
-        - states: states array (NUM_DRONES x state_dim x timesteps)
-        - label: y-axis label
-        - idx: index in states to plot (e.g., 0 for x, 6 for roll)
-        - drones: number of drones to plot
-        - ref_idx: if not None, index in self.controls corresponding to the reference/control
-                   to plot alongside the actual state (e.g., 0 for pos_x, 6 for roll)
-        - max_timesteps: how many timesteps from the logs to consider (len(t) usually)
-        """
+        # (unchanged plotting method...)
         max_timesteps = max_timesteps or states.shape[2]
         for j in range(drones):
             ax.plot(t, states[j, idx, :max_timesteps], color=color_actual, linewidth=linewidth, label=f"drone_{j} actual")
-            # Plot the control/reference stored in self.controls if requested
             if ref_idx is not None:
-                # Ensure controls array is large enough; if shorter, pad with last value
                 ref_vals = self.controls[j, ref_idx, :max_timesteps]
                 ax.plot(t, ref_vals, color=color_ref, linestyle=style_ref, linewidth=linewidth,
                         label=f"drone_{j} ref")
@@ -154,9 +215,8 @@ class CustomLogger(Logger):
         ax.legend(fontsize=fontdict.get('fontsize', 14) if fontdict else 14, loc='upper right', frameon=True)
 
     def save_stats(self):
-        # Save time series for each stat
+        # Save time series for each stat (per-stat files)
         for key, values in self.stats.items():
-            # If values are dicts, flatten keys for CSV header
             if values and isinstance(values[0], dict):
                 subkeys = sorted({sk for v in values for sk in v.keys()})
                 csvfile = os.path.join(self.stats_folder, f"{key}-timeseries.csv")
@@ -168,30 +228,50 @@ class CustomLogger(Logger):
                         row += [v.get(sk, "") for sk in subkeys]
                         writer.writerow(row)
             else:
-                # Scalar or string values
                 csvfile = os.path.join(self.stats_folder, f"{key}-timeseries.csv")
                 with open(csvfile, "w", newline='', encoding="utf-8") as f:
                     writer = csv.writer(f)
                     writer.writerow(["step", key])
                     for i, v in enumerate(values):
                         writer.writerow([i, v])
-        # Save summary (last value per stat, flattened if dict)
-        with open(self.stats_csv_path, "w", newline='', encoding="utf-8") as f:
-            writer = csv.writer(f)
-            flat_header = []
-            flat_row = []
-            for key, values in self.stats.items():
-                last_val = values[-1] if values else None
-                if isinstance(last_val, dict):
-                    for subkey, subval in last_val.items():
-                        flat_header.append(f"{key}.{subkey}")
-                        flat_row.append(subval)
-                else:
-                    flat_header.append(key)
-                    flat_row.append(last_val)
-            writer.writerow(flat_header)
-            writer.writerow(flat_row)
-        # Print summary
+
+        # Build a single final summary (flattened last values per stat)
+        final_summary = {}
+        for key, values in self.stats.items():
+            last_val = values[-1] if values else None
+            if isinstance(last_val, dict):
+                for subkey, subval in last_val.items():
+                    final_summary[f"{key}.{subkey}"] = self._to_python(subval)
+            else:
+                final_summary[key] = self._to_python(last_val)
+
+        # Merge deferred summary if present (deferred keys override)
+        if self._deferred_summary:
+            # remove the timestamp coming from deferred to use fresh timestamp for final line
+            deferred = {k: v for k, v in self._deferred_summary.items() if k != "timestamp"}
+            final_summary.update(deferred)
+
+        # Add timestamp for final summary
+        final_summary = {"timestamp": datetime.now().isoformat(), **final_summary}
+
+        # Decide whether to write:
+        # - If user already wrote an immediate summary (_summary_written==True) and didn't defer anything,
+        #   skip writing to avoid producing a duplicate summary line.
+        if self._summary_written and not self._deferred_summary:
+            self.logger.info("[CustomLogger] Summary already written earlier; skipping final write to avoid duplicate.")
+        else:
+            # JSONL (append)
+            try:
+                self._stats_summary_jsonl_file.write(json.dumps(final_summary) + "\n")
+            except Exception:
+                with open(self.stats_summary_jsonl_path, "a", encoding="utf-8") as jf:
+                    jf.write(json.dumps(final_summary) + "\n")
+
+            # CSV single-file summary (append/merge header if needed)
+            self._append_summary_row_csv(final_summary)
+            self._summary_written = True
+
+        # Print summary to stdout and to logger
         print("==== Experiment Statistics Summary ====")
         for key, values in self.stats.items():
             last_val = values[-1] if values else None

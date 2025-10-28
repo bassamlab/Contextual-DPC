@@ -111,6 +111,8 @@ class ClosedLoopPrediction(BaseDroneExperiment):
         self.log.info("Experiment finishing: plotting and saving", extra={"len_modes": len(self.controller_mode_log)})
         #self.plot_controller_modes()
         self.plot_trajectory_comparison(self.predicted_outputs, self.measured_outputs, output_folder=self.output_folder)
+
+        #super closes and saves the loggers
         super().end_experiment()
 
     def plot_controller_modes(self):
@@ -125,9 +127,8 @@ class ClosedLoopPrediction(BaseDroneExperiment):
         plt.tight_layout()
         plt.show()
 
-    #TODO creat a general plotting class and implement data augmentation
-    @staticmethod
-    def plot_trajectory_comparison(predicted_outputs, measured_outputs, output_folder):
+    #Todo centralize this data logging into the custom logger
+    def plot_trajectory_comparison(self, predicted_outputs, measured_outputs, output_folder):
         pred_x, pred_y, pred_z = predicted_outputs[0], predicted_outputs[1], predicted_outputs[2]
         meas_x, meas_y, meas_z = measured_outputs[0], measured_outputs[1], measured_outputs[2]
         min_len = min(len(pred_x), len(meas_x))
@@ -188,13 +189,24 @@ class ClosedLoopPrediction(BaseDroneExperiment):
         ax6.legend()
         ax6.grid(True)
         plt.tight_layout()
-        print("Trajectory Comparison Statistics:")
-        print(f"Mean position error: {np.mean(position_error):.4f}")
-        print(f"Max position error: {np.max(position_error):.4f}")
-        print(f"Final position error: {position_error[-1]:.4f}")
-        print(f"Mean X error: {np.mean(np.abs(error_x)):.4f}")
-        print(f"Mean Y error: {np.mean(np.abs(error_y)):.4f}")
-        print(f"Mean Z error: {np.mean(np.abs(error_z)):.4f}")
+        stats = {
+            "mean_position_error": float(np.mean(position_error)),
+            "max_position_error": float(np.max(position_error)),
+            "final_position_error": float(position_error[-1]),
+            "mean_x_error": float(np.mean(np.abs(error_x))),
+            "mean_y_error": float(np.mean(np.abs(error_y))),
+            "mean_z_error": float(np.mean(np.abs(error_z))),
+        }
+        # print result to console
+        print("Trajectory Comparison Statistics:") #todo add some verbose level to this
+        print(f"Mean position error: {stats['mean_position_error']:.4f}")
+        print(f"Max position error: {stats['max_position_error']:.4f}")
+        print(f"Final position error: {stats['final_position_error']:.4f}")
+        print(f"Mean X error: {stats['mean_x_error']:.4f}")
+        print(f"Mean Y error: {stats['mean_y_error']:.4f}")
+        print(f"Mean Z error: {stats['mean_z_error']:.4f}")
+
+        self.data_logger.log_summary(stats, write_now=False)
         if True:
             plt.savefig(os.path.join(output_folder, '3D trajectoryPlot.png'))
         else:
