@@ -4,7 +4,7 @@ from copy import deepcopy
 from typing import Optional, Tuple
 
 import numpy as np
-from controllers.base.dpc import DPC, dpc_data, DPCWeights
+from controllers.base.dpc import DPC, DPCdata, DPCWeights
 from controllers.data_processing import (
     make_input_output_matrices,
     get_nparray_from_matrix,
@@ -120,7 +120,7 @@ class DroneDPC:
                 "output_mean_shape": getattr(getattr(self, "output_mean", None), "shape", None),
             })
 
-        data_matrix = dpc_data(self.full_input_matrix, self.full_output_matrix)
+        data_matrix = DPCdata(self.full_input_matrix, self.full_output_matrix)
         self.dpc_weights = DPCWeights(
             q_k=self.q_k,
             q_fk=self.q_fk,

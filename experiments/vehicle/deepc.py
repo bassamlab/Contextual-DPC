@@ -7,7 +7,7 @@ import pandas as pd
 from copy import deepcopy
 from f1tenth_gym.envs import F110Env
 
-from controllers.base.dpc import dpc_data
+from controllers.base.dpc import DPCdata
 from controllers.vehicle.configs import vehicle_dpc_config
 from controllers.vehicle.vehicle_dpc import VehicleDPC
 from controllers.vehicle.kinematic_mpc import KineamticMPCPlanner
@@ -95,7 +95,7 @@ def main():
         #                                                                           config.PREDICTION_HORIZON)
         #print(training_input_matrix.shape)
 
-        #data = dpc_data(training_input_matrix, training_output_matrix)
+        #data = DPCdata(training_input_matrix, training_output_matrix)
 
         # Track and environment setup
         track = SaoPaolo()

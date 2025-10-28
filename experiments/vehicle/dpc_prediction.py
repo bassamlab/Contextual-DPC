@@ -5,7 +5,7 @@ from math import floor
 import numpy as np
 from matplotlib import pyplot as plt
 
-from controllers.base.dpc import dpc_data
+from controllers.base.dpc import DPCdata
 from controllers.base. dpc_predictor import DPCPredictor
 from controllers.vehicle.configs import vehicle_dpc_config
 from controllers.vehicle.vehicle_data_processing import align_vehicle_data, normalize_heading_angle, \
@@ -37,7 +37,7 @@ def main():
                                                                                config.INITIALIZATION_HORIZON,
                                                                                config.PREDICTION_HORIZON)
 
-    data = dpc_data(training_input_matrix, training_output_matrix)
+    data = DPCdata(training_input_matrix, training_output_matrix)
 
     predictor = DPCPredictor(data, config)
 

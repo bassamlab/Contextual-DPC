@@ -5,7 +5,7 @@ from math import floor
 import numpy as np
 from matplotlib import pyplot as plt
 
-from controllers.base.dpc import dpc_data
+from controllers.base.dpc import DPCdata
 from controllers.base.dpc_predictor import DPCPredictor
 from controllers.data_processing import contextual_sampling, random_sampling, make_input_output_matrices, read_data, \
     normalize_data, normalize_inputs, normalize_outputs, denormalize_outputs
@@ -39,7 +39,7 @@ def main():
                                                                                config.INITIALIZATION_HORIZON,
                                                                                config.PREDICTION_HORIZON, number_of_inputs=config.NUM_INPUTS)
 
-    data = dpc_data(training_input_matrix, training_output_matrix)
+    data = DPCdata(training_input_matrix, training_output_matrix)
 
     predictor = DPCPredictor(data, config)
 

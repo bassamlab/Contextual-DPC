@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from controllers.base.dpc import DPC, dpc_data
+from controllers.base.dpc import DPC, DPCdata
 
 
 # Fake config for testing
@@ -35,7 +35,7 @@ def dpc_controller():
         config.NUM_OUTPUTS * (config.INITIALIZATION_HORIZON + config.PREDICTION_HORIZON),
         config.NUM_TRAJ
     )
-    data = dpc_data(input_matrix=input_matrix, output_matrix=output_matrix)
+    data = DPCdata(input_matrix=input_matrix, output_matrix=output_matrix)
     return DPC(data, config=config, debug=False)
 
 

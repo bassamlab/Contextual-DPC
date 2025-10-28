@@ -39,7 +39,7 @@ import numpy as np
 from copy import deepcopy
 
 # Internal
-from controllers.base.dpc import DPC, dpc_data
+from controllers.base.dpc import DPC, DPCdata
 from controllers.vehicle.configs import vehicle_dpc_config
 from controllers.vehicle.vehicle_data_processing import (
     align_vehicle_data,
@@ -288,7 +288,7 @@ class VehicleDPC:
                     self.config.MAX_DSTEER - self.input_mean[1]
                 ) / self.input_std[1]
 
-        data_matrix = dpc_data(self.full_input_matrix, self.full_output_matrix)
+        data_matrix = DPCdata(self.full_input_matrix, self.full_output_matrix)
 
         # DeePC Normalize initial yaw to always be 0
         # self.data.output_matrix = normalize_heading_angle(self.data.output_matrix, self.config.INITIALIZATION_HORIZON, self.config.NUM_OUTPUTS)
