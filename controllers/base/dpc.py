@@ -69,6 +69,7 @@ class DPC:
     ):
         self.logger = logger or logging.getLogger(__name__)
         self.data_logger = data_logger
+        self.data_logger.add_tracked_stats(['[DPC] solution type','[DPC] Problem solve time','[DPC] Online sampling solveability','[DPC] solveability'])
         self.debug = debug
         self.config = config
         self.output_dim = output_dim
@@ -308,7 +309,7 @@ class DPC:
             "Solving DPC problem (prepare inputs/params)",
             extra=deepcopy(solveability),
         )
-        DPC_plan_log['solveability'] = solveability
+        DPC_plan_log['[DPC] solveability'] = solveability
 
         #Offline data sampling
         if ctrl.online_sampling:
@@ -324,7 +325,7 @@ class DPC:
                 self.base_output_matrix_past, self.base_output_matrix_future,
                 debug=self.debug
             )
-            DPC_plan_log['online sampling solveability'] = self.assess_solveability()
+            DPC_plan_log['[DPC] Online sampling solveability'] = self.assess_solveability()
 
         # Capture CVXPY textual output (compilation/solver) by redirecting stdout/stderr
         captured = io.StringIO()
@@ -340,12 +341,12 @@ class DPC:
             self.logger.debug("Captured CVXPY output",
                               extra={"cvxpy_output": cvx_text, "sim_step": sim_step, "sim_time": sim_time,
                                      "elapsed_s": elapsed, "cvxpy_status": getattr(self.dpc_problem, "status", None)})
-            DPC_plan_log['dpc_problem_solve_time'] = elapsed
+            DPC_plan_log['[DPC] Problem solve time'] = elapsed
         except Exception:
             # If solver raises, capture whatever was written before the exception and log it
             cvx_text = captured.getvalue()
             self.logger.exception("Exception during DPC solver invocation; captured CVXPY output: %s", cvx_text)
-            DPC_plan_log['solution'] = 'exception'
+            DPC_plan_log['[DPC] Solution type'] = 'exception'
             raise
 
         if self.dpc_problem.status in (cvxpy.OPTIMAL, cvxpy.OPTIMAL_INACCURATE):
@@ -354,13 +355,13 @@ class DPC:
             trajectory_weights = self.trajectory_weights.value
             output_matrix_past = self.output_matrix_past.value
             output_matrix_future = self.output_matrix_future.value
-            DPC_plan_log['solution'] = 'optimal'
+            DPC_plan_log['[DPC] Solution type'] = 'optimal'
             self.logger.debug("DPC solver returned optimal result",
                               extra={"status": self.dpc_problem.status, "sim_step": sim_step, "sim_time": sim_time})
         else:
             self.logger.warning("DPC solver status not optimal",
                                 extra={"status": self.dpc_problem.status, "sim_step": sim_step, "sim_time": sim_time})
-            DPC_plan_log['solution'] = 'non-optimal'
+            DPC_plan_log['[DPC] Solution type'] = 'non-optimal'
             try:
                 # Retry once with verbose output (capture again)
                 retry_cap = io.StringIO()
@@ -376,7 +377,7 @@ class DPC:
                                  extra={"status": self.dpc_problem.status, "retry_output": retry_text,
                                         "sim_step": sim_step, "sim_time": sim_time})
             except Exception:
-                #Todo create a tracking value for succesfol path planning and a usefull fallback solution as none destabalizes the system
+                DPC_plan_log['[DPC] Solution type'] = 'failed'
                 self.logger.exception("DPC retry failed - returning None as fallback")
                 future_inputs, future_ouputs = None, None
                 trajectory_weights = None

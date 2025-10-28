@@ -123,7 +123,7 @@ class BaseDroneExperiment:
             self.render_step()
             self.sync_step(i, environment_start_time)
             dt = (time.time() - start_time)
-            self.env_logger.stats_log({'env_timestep': dt})
+            self.env_logger.stats_log({'[EXP] env_timestep': dt})
         self.end_experiment()
         if self.verbose: print("[INFO] Experiment finished.")
 
@@ -137,7 +137,6 @@ class BaseDroneExperiment:
         # --- create run metadata and save config snapshot ---
         run_id = str(uuid.uuid4())
         os.makedirs(self.output_folder, exist_ok=True)
-        cfg_path = None
         try:
             cfg_path = os.path.join(self.output_folder, "run_config.yaml")
             with open(cfg_path, "w") as f:
@@ -159,6 +158,7 @@ class BaseDroneExperiment:
 
         # expose a base logger (plain Logger) for experiments to pass into components
         self.run_logger = get_logger(f"experiment.{self.name}")
+        self.run_logger.add_tracked_stats = ['[EXP] control_time', '[EXP] env_timestep']
         # convenience alias for existing code that uses self.log
         self.log = self.run_logger
 
@@ -325,7 +325,7 @@ class BaseDroneExperiment:
                 start_time = time.time()
                 self.target_rpy, self.target_thrust = self.main_step_control(i, j, obs, action)
                 dt = (time.time() - start_time)
-                self.env_logger.stats_log({'control_time': dt})
+                self.env_logger.stats_log({'[EXP] control_time': dt})
                 self.post_step_control(i, j, obs, action)
 
                 # increasing waypoint counter

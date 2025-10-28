@@ -8,13 +8,16 @@ import csv
 import json
 from datetime import datetime
 
+
 class CustomLogger(Logger):
     def __init__(self, logging_freq_hz, output_folder="results", num_drones=1, duration_sec=0, colab=False, tracked_stats=None):
         super().__init__(logging_freq_hz, output_folder, num_drones, duration_sec, colab)
-
-        #todo make this easier to adjust using cfg
-        self.tracked_stats = set(tracked_stats or ["solution","solveability", "contextual_sampling solveability", "dpc_problem_solve_time",'control_time','env_timestep'])
-        self.stats = {k: [] for k in self.tracked_stats}  # Store as list for time series
+        # tracked_stats can be None, iterable of names, or a single name
+        initial = tracked_stats or []
+        # keep a set for fast membership tests
+        self.tracked_stats = set(initial)
+        # stats holds time series lists for each tracked stat
+        self.stats = {k: [] for k in self.tracked_stats}
         self.stats_events = []
         self.logger = logging.getLogger("experiment.stats")
         # Stats subfolder
@@ -23,7 +26,6 @@ class CustomLogger(Logger):
         self.stats_log_path = os.path.join(self.stats_folder, "stats.log")
         self.stats_csv_path = os.path.join(self.stats_folder, "stats-summary.csv")
         self._stats_log_file = open(self.stats_log_path, "a", encoding="utf-8", buffering=1)
-
 
     def log(self, drone: int, timestamp, state, control=np.zeros(12), extra_data=None):
         super().log(drone, timestamp, state, control)
@@ -43,7 +45,56 @@ class CustomLogger(Logger):
             return val.item()
         return val
 
-    def stats_log(self, data_dict=dict()):
+    def add_tracked_stat(self, name):
+        """
+        Register a new tracking variable name.
+
+        - Accepts a single string or an iterable of strings.
+        - Raises a KeyError (exception) if any provided name already exists (either in tracked_stats or stats).
+          This will stop execution unless caught by the caller.
+        - On success, the new key(s) are added to self.tracked_stats and an empty list is created in self.stats.
+        """
+        # allow passing an iterable of names
+        if name is None:
+            raise ValueError("name cannot be None")
+
+        if isinstance(name, (list, tuple, set)):
+            # add each one individually so duplicates raise clearly
+            for n in name:
+                self.add_tracked_stat(n)
+            return
+
+        if not isinstance(name, str):
+            raise TypeError(f"Tracked stat name must be a string, got {type(name)}")
+
+        if name in self.tracked_stats or name in self.stats:
+            # Stop the program by raising an exception as requested
+            raise KeyError(f"Tracked stat '{name}' already exists. Aborting to avoid duplicate keys.")
+
+        # register new stat
+        self.tracked_stats.add(name)
+        self.stats[name] = []
+
+    def add_tracked_stats(self, names):
+        """
+        Convenience wrapper to add multiple tracked stat names at once.
+        Will raise if any name already exists.
+        """
+        if not hasattr(names, '__iter__') or isinstance(names, str):
+            raise TypeError("add_tracked_stats expects an iterable of strings")
+        for n in names:
+            self.add_tracked_stat(n)
+
+    def stats_log(self, data_dict=None):
+        """
+        Log a dictionary of stats. Keys that are registered in self.tracked_stats are appended to
+        their time-series lists; unknown keys are emitted as a warning.
+
+        Note: data_dict default changed to None to avoid mutable default argument.
+        """
+        if data_dict is None:
+            data_dict = {}
+
         unknown_keys = []
         event = {"timestamp": datetime.now().isoformat()}
         for key, value in data_dict.items():
@@ -53,7 +104,6 @@ class CustomLogger(Logger):
             else:
                 unknown_keys.append(key)
 
-
         event = {k: self._to_python(v) for k, v in event.items()}
         self.stats_events.append(event)
         self._stats_log_file.write(json.dumps(event) + "\n")
@@ -62,14 +112,12 @@ class CustomLogger(Logger):
             self.logger.warning(warning_msg)
             print(warning_msg)
 
-
     def save(self):
         super().save()
         self.save_stats()
         self._stats_log_file.close()
 
-
-    def save_as_csv(self,comment: str=""):
+    def save_as_csv(self, comment: str = ""):
         super().save_as_csv()
         self.save_stats()
 
@@ -239,8 +287,7 @@ class CustomLogger(Logger):
 
         fig.suptitle("Drone Simulation Logs (with Control/Reference from Logger)", fontsize=title_fontsize)
         fig.subplots_adjust(left=0.06, bottom=0.05, right=0.99, top=0.97, wspace=0.15, hspace=0.18)
-        if True: #todo create a proper hydra configuration for this
-            plt.savefig(os.path.join(self.OUTPUT_FOLDER
-                                     , 'output_figure.png'), dpi=dpi)
+        if True:
+            plt.savefig(os.path.join(self.OUTPUT_FOLDER, 'output_figure.png'), dpi=dpi)
         else:
             plt.show()
