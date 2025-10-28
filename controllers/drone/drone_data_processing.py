@@ -1,3 +1,5 @@
+import os
+
 import numpy as np
 from matplotlib import pyplot as plt
 from typing import Tuple
@@ -7,7 +9,8 @@ def align_drone_data(
     input_matrix: np.ndarray,
     output_matrix: np.ndarray,
     init_horizon: int,
-    num_outputs: int
+    num_outputs: int,
+    output_dir = 'outputs'
 ) -> Tuple[np.ndarray, np.ndarray]:
     """
     Aligns drone output trajectories so that the initial position becomes [0, 0, 1].
@@ -31,8 +34,7 @@ def align_drone_data(
         trajectory[1::num_outputs] -= init_pos[1]  # y
         trajectory[2::num_outputs] -= init_pos[2] - 1  # z
 
-    #todo make this plot a debug option, and use this plot in the data generation part
-    plot_drone_trajectories(output_matrix, num_outputs)
+    plot_drone_trajectories(output_matrix, num_outputs, output_dir)
     return input_matrix, output_matrix
 
 
@@ -68,7 +70,7 @@ def unalign_drone_outputs(outputs, u0, y0, num_outputs):
     return outputs
 
 
-def plot_drone_trajectories(matrix, num_outputs):
+def plot_drone_trajectories(matrix, num_outputs, output_dir):
     """
     matrix: shape (3*T, N), each column is [x1,y1,z1,...,xT,yT,zT]
     T: number of time steps
@@ -89,4 +91,4 @@ def plot_drone_trajectories(matrix, num_outputs):
     ax.set_title("3D Trajectories")
     # ax.legend()
     plt.tight_layout()
-    #plt.show() #todo create a proper config for this
+    plt.savefig(os.path.join(output_dir,"drone_trajectories.png"))

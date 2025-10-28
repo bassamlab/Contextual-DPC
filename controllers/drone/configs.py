@@ -2,9 +2,6 @@ from dataclasses import dataclass, field
 import numpy as np
 from controllers.base.dpc_predictor import DPCConfig
 
-
-#TODO implement into yaml run configurator (a lot of refactoring work and not necessary at this moment
-
 @dataclass
 class drone_dpc_config(DPCConfig):
     NUM_TRAJECTORIES: int = 1

@@ -74,11 +74,6 @@ class DeepcData:
     input_matrix: np.ndarray
     output_matrix: np.ndarray
 
-
-#TODO investigate if a generalized state system can be created, or on that can easily be configured through parameters
-# * For a example a dictionary file might also be sufficient and more adaptable
-
-
 @dataclass
 class State:
     """
