@@ -5,7 +5,7 @@ num_drones: 1
 physics: "pyb"
 
 #simulation configurations
-duration_sec: 20
+duration_sec: 2
 obstacles: false
 
 #Controller parameters

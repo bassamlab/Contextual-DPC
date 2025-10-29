@@ -24,19 +24,17 @@ class CustomLogger(Logger):
         self.stats_folder = os.path.join(self.OUTPUT_FOLDER, "stats")
         os.makedirs(self.stats_folder, exist_ok=True)
 
-        # Single files for logging events and summaries (JSONL and CSV)
+        # Single file for logging events (JSONL)
         self.stats_log_path = os.path.join(self.stats_folder, "stats.log")  # jsonl of events
-        self.stats_summary_jsonl_path = os.path.join(self.stats_folder, "stats-summary.jsonl")  # appendable json lines for summaries
-        self.stats_summary_csv_path = os.path.join(self.stats_folder, "stats-summary.csv")  # legacy wide summary (one row per run)
+
         # New aggregated summary CSV where rows are metric entries and columns are mean, spread, min, max
         self.stats_summary_aggregated_path = os.path.join(self.stats_folder, "stats-summary-aggregated.csv")
 
-        # Open file handles for append (line-buffered)
+        # Open file handle for append (line-buffered) for events only
         self._stats_log_file = open(self.stats_log_path, "a", encoding="utf-8", buffering=1)
-        self._stats_summary_jsonl_file = open(self.stats_summary_jsonl_path, "a", encoding="utf-8", buffering=1)
 
         # NEW: deferred summary storage and written flag
-        # Use log_summary(..., write_now=False) to defer and merge into save_stats final summary
+        # All summaries are deferred now and merged into save_stats final summary
         self._deferred_summary = None
         self._summary_written = False
 
@@ -131,76 +129,30 @@ class CustomLogger(Logger):
         """
         Log a summary.
 
-        - If write_now=True (default): write a JSONL line and append a CSV row immediately.
-        - If write_now=False: store the flattened summary in memory and it will be merged into the
-          final summary written by save_stats() (so you get a single combined summary line).
+        NOTE: Immediate writes to stats-summary.jsonl and stats-summary.csv have been removed.
+        Summaries are now always deferred: they are merged into a single final summary and written on save().
+        Calling log_summary(...) will merge the provided summary into the deferred summary.
         """
         if summary_dict is None:
             summary_dict = {}
 
         summary_flat = self._flatten_dict(self._to_python(summary_dict))
 
-        # Add timestamp (user-call timestamp)
+        # Add timestamp (user-call timestamp) into the flat dict; the final summary will get a fresh timestamp
         flat = {"timestamp": datetime.now().isoformat(), **summary_flat}
 
-        if not write_now:
-            # store/merge to deferred summary (don't write now)
-            if self._deferred_summary is None:
-                self._deferred_summary = {}
-            self._deferred_summary.update(flat)
-            self.logger.info("[CustomLogger] Deferred summary stored (will be merged on save()).")
-            return
-
-        # write immediately (backward-compatible)
-        try:
-            self._stats_summary_jsonl_file.write(json.dumps(flat) + "\n")
-        except Exception:
-            with open(self.stats_summary_jsonl_path, "a", encoding="utf-8") as jf:
-                jf.write(json.dumps(flat) + "\n")
-
-        self._append_summary_row_csv(flat)
-        self._summary_written = True
-        self.logger.info("[CustomLogger] Immediate summary written to stats-summary files.")
-
-    def _append_summary_row_csv(self, row_dict):
-        row_dict = {k: self._to_python(v) for k, v in row_dict.items()}
-
-        if not os.path.exists(self.stats_summary_csv_path):
-            keys = sorted(row_dict.keys())
-            with open(self.stats_summary_csv_path, "w", newline='', encoding="utf-8") as f:
-                writer = csv.DictWriter(f, fieldnames=keys)
-                writer.writeheader()
-                writer.writerow({k: row_dict.get(k, "") for k in keys})
-            return
-
-        with open(self.stats_summary_csv_path, "r", newline='', encoding="utf-8") as f:
-            reader = csv.DictReader(f)
-            existing_fields = reader.fieldnames or []
-            existing_rows = list(reader)
-
-        all_keys = sorted(set(existing_fields) | set(row_dict.keys()))
-        if set(all_keys) != set(existing_fields):
-            with open(self.stats_summary_csv_path, "w", newline='', encoding="utf-8") as f:
-                writer = csv.DictWriter(f, fieldnames=all_keys)
-                writer.writeheader()
-                for r in existing_rows:
-                    out_row = {k: r.get(k, "") for k in all_keys}
-                    writer.writerow(out_row)
-                writer.writerow({k: row_dict.get(k, "") for k in all_keys})
-        else:
-            with open(self.stats_summary_csv_path, "a", newline='', encoding="utf-8") as f:
-                writer = csv.DictWriter(f, fieldnames=existing_fields)
-                writer.writerow({k: row_dict.get(k, "") for k in existing_fields})
+        # Store/merge to deferred summary (don't write to per-run json/csv anymore)
+        if self._deferred_summary is None:
+            self._deferred_summary = {}
+        self._deferred_summary.update(flat)
+        self._summary_written = True  # indicate that the user provided a summary (so we don't create duplicates)
+        self.logger.info("[CustomLogger] Summary deferred (will be merged and written on save()).")
 
     def save(self):
         super().save()
         self.save_stats()
         try:
             self._stats_log_file.close()
-        except Exception:
-            pass
-        try:
-            self._stats_summary_jsonl_file.close()
         except Exception:
             pass
 
@@ -289,7 +241,7 @@ class CustomLogger(Logger):
             mz = np.array([m["z"] for m in meas[:min_len]])
 
             # Save per-step CSV for predicted vs measured
-            csv_pm = os.path.join(self.stats_folder, f"predicted_vs_measured_drone{d}.csv")
+            csv_pm = os.path.join(self.stats_folder, f"[LOGGER] predicted_vs_measured_drone{d}.csv")
             with open(csv_pm, "w", newline='', encoding="utf-8") as f:
                 writer = csv.writer(f)
                 writer.writerow(["step", "pred_x", "pred_y", "pred_z", "meas_x", "meas_y", "meas_z"])
@@ -370,7 +322,7 @@ class CustomLogger(Logger):
             ax6.grid(True)
 
             plt.tight_layout()
-            plot_path = os.path.join(self.stats_folder, f"pred_vs_meas_drone{d}.png")
+            plot_path = os.path.join(self.OUTPUT_FOLDER, f"pred_vs_meas_drone{d}.png")
             fig.savefig(plot_path)
             plt.close(fig)
             self.logger.info(f"[CustomLogger] Saved prediction vs measured plot for drone {d} to {plot_path}")
@@ -380,7 +332,7 @@ class CustomLogger(Logger):
             if tracking_for_d:
                 tr_errs = np.array([e["tracking_error"] for e in tracking_for_d])
                 # save tracking per-step CSV
-                csv_t = os.path.join(self.stats_folder, f"tracking_error_drone{d}.csv")
+                csv_t = os.path.join(self.stats_folder, f"[LOGGER] tracking_error_drone{d}.csv")
                 with open(csv_t, "w", newline='', encoding="utf-8") as f:
                     writer = csv.writer(f)
                     writer.writerow(["step", "tracking_error"])
@@ -398,7 +350,10 @@ class CustomLogger(Logger):
         # add stats to deferred summary so they will be merged into final summary line
         if overall_stats:
             # convert keys to flat dict (they already are) and log deferred
-            self.log_summary(overall_stats, write_now=False)
+            if self._deferred_summary is None:
+                self._deferred_summary = {}
+            self._deferred_summary.update(overall_stats)
+            self.logger.info("[CustomLogger] Prediction/tracking stats merged into deferred summary.")
 
     def _write_aggregated_summary_csv(self, final_summary):
         """
@@ -530,22 +485,9 @@ class CustomLogger(Logger):
         # Add timestamp for final summary
         final_summary = {"timestamp": datetime.now().isoformat(), **final_summary}
 
-        # Decide whether to write:
-        # - If user already wrote an immediate summary (_summary_written==True) and didn't defer anything,
-        #   skip writing to avoid producing a duplicate summary line.
-        if self._summary_written and not self._deferred_summary:
-            self.logger.info("[CustomLogger] Summary already written earlier; skipping final write to avoid duplicate.")
-        else:
-            # JSONL (append)
-            try:
-                self._stats_summary_jsonl_file.write(json.dumps(final_summary) + "\n")
-            except Exception:
-                with open(self.stats_summary_jsonl_path, "a", encoding="utf-8") as jf:
-                    jf.write(json.dumps(final_summary) + "\n")
-
-            # CSV single-file summary (wide row) - keep for backward compatibility
-            self._append_summary_row_csv(final_summary)
-            self._summary_written = True
+        # Previously this class wrote immediate JSONL and a wide CSV row. Those writes were removed.
+        # We'll always persist aggregated summary CSV (per-metric rows) and per-stat timeseries above.
+        # If the user explicitly logged a summary earlier, it's already merged into final_summary.
 
         # Write aggregated summary CSV where rows are metric names and columns are mean, spread, min, max
         try:
