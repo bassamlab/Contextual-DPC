@@ -2,11 +2,30 @@ import os
 import logging
 import matplotlib.pyplot as plt
 import numpy as np
+import pandas as pd
 import csv
 import json
+from dataclasses import dataclass
 from datetime import datetime
+from typing import Optional, List
 from gym_pybullet_drones.utils.Logger import Logger
 from cycler import cycler
+
+
+@dataclass
+class PoseEntry:
+    drone: int
+    step: Optional[int]
+    x: float
+    y: float
+    z: float
+
+
+@dataclass
+class TrackingEntry:
+    drone: int
+    step: Optional[int]
+    tracking_error: float
 
 
 class CustomLogger(Logger):
@@ -38,14 +57,14 @@ class CustomLogger(Logger):
         self._deferred_summary = None
         self._summary_written = False
 
-        # prediction storage (list of dict entries with x,y,z per step, optionally per drone)
-        # Each appended entry is {'drone': int, 'step': int, 'x': float, 'y': float, 'z': float}
-        self.predicted_positions = []
-        self.measured_positions = []
-        # reference positions logged (if provided)
-        self.reference_positions = []
-        # tracking error entries (drone, step, tracking_error)
-        self.tracking_entries = []
+        # prediction storage (list of dataclass entries with x,y,z per step, optionally per drone)
+        # Each appended PoseEntry is PoseEntry(drone, step, x, y, z)
+        self.predicted_positions: List[PoseEntry] = []
+        self.measured_positions: List[PoseEntry] = []
+        # reference positions logged (if provided) -- keep as PoseEntry if used
+        self.reference_positions: List[PoseEntry] = []
+        # tracking error entries (TrackingEntry) - kept for backward compatibility
+        self.tracking_entries: List[TrackingEntry] = []
 
     def log(self, drone: int, timestamp, state, control=np.zeros(12), extra_data=None):
         super().log(drone, timestamp, state, control)
@@ -198,162 +217,230 @@ class CustomLogger(Logger):
         except Exception:
             raise ValueError("measured must be an iterable of three numeric values")
 
-        entry_pred = {"drone": int(drone), "step": int(step) if step is not None else None, "x": px, "y": py, "z": pz}
-        entry_meas = {"drone": int(drone), "step": int(step) if step is not None else None, "x": mx, "y": my, "z": mz}
+        entry_pred = PoseEntry(drone=int(drone),
+                               step=int(step) if step is not None else None,
+                               x=px, y=py, z=pz)
+        entry_meas = PoseEntry(drone=int(drone),
+                               step=int(step) if step is not None else None,
+                               x=mx, y=my, z=mz)
         self.predicted_positions.append(entry_pred)
         self.measured_positions.append(entry_meas)
 
         if reference is not None:
             try:
                 rx, ry, rz = (float(reference[0]), float(reference[1]), float(reference[2]))
-                tracking_err = float(np.linalg.norm(np.array([mx, my, mz]) - np.array([rx, ry, rz])))
-                tref_entry = {"drone": int(drone), "step": int(step) if step is not None else None, "rx": rx, "ry": ry, "rz": rz}
+                # keep reference as PoseEntry so we can compute per-step components later
+                tref_entry = PoseEntry(drone=int(drone),
+                                       step=int(step) if step is not None else None,
+                                       x=rx, y=ry, z=rz)
                 self.reference_positions.append(tref_entry)
-                self.tracking_entries.append({"drone": int(drone), "step": int(step) if step is not None else None, "tracking_error": tracking_err})
+                # also keep a scalar tracking entry to preserve backward compatibility
+                tracking_err = float(np.linalg.norm(np.array([mx, my, mz]) - np.array([rx, ry, rz])))
+                self.tracking_entries.append(TrackingEntry(drone=int(drone),
+                                                           step=int(step) if step is not None else None,
+                                                           tracking_error=tracking_err))
             except Exception:
                 self.logger.warning("[CustomLogger] reference provided but failed to parse for tracking error calculation")
 
+    # ---------------- Private helpers (converted from inner helpers) ----------------
+    def _df_to_csv(self, df: pd.DataFrame, path: str):
+        try:
+            df.to_csv(path, index=False)
+        except Exception:
+            self.logger.exception(f"[CustomLogger] Failed to write CSV {path}")
+
+    def _compute_prediction_errors(self, px: np.ndarray, py: np.ndarray, pz: np.ndarray,
+                                   mx: np.ndarray, my: np.ndarray, mz: np.ndarray):
+        """
+        Compute per-step prediction errors (component-wise and absolute).
+        NOTE: this returns raw per-step error arrays but does NOT compute aggregates.
+        Aggregation is left to the aggregated summary writer.
+        """
+        err_x = px - mx
+        err_y = py - my
+        err_z = pz - mz
+        abs_err = np.sqrt(err_x ** 2 + err_y ** 2 + err_z ** 2)
+        return err_x, err_y, err_z, abs_err
+
+    def _plot_prediction_drone(self, px, py, pz, mx, my, mz, position_error, drone_idx):
+        fig = plt.figure(figsize=(14, 8))
+        ax1 = fig.add_subplot(2, 3, 1, projection='3d')
+        ax1.plot(px, py, pz, 'b--', linewidth=2, label='Predicted', marker='o', markersize=3)
+        ax1.plot(mx, my, mz, 'r-', linewidth=2, label='Measured', marker='s', markersize=3)
+        ax1.set_xlabel('X Position'); ax1.set_ylabel('Y Position'); ax1.set_zlabel('Z Position')
+        ax1.set_title(f'Drone {drone_idx} 3D Trajectory Comparison (prediction vs realized)'); ax1.legend(); ax1.grid(True)
+
+        ax2 = fig.add_subplot(2, 3, 2)
+        ax2.plot(px, py, 'b--', linewidth=2, label='Predicted', marker='o', markersize=4)
+        ax2.plot(mx, my, 'r-', linewidth=2, label='Measured', marker='s', markersize=4)
+        ax2.set_xlabel('X Position'); ax2.set_ylabel('Y Position'); ax2.set_title('XY Trajectory Comparison'); ax2.legend(); ax2.grid(True); ax2.axis('equal')
+
+        ax3 = fig.add_subplot(2, 3, 3)
+        time_steps = np.arange(px.size)
+        ax3.plot(time_steps, position_error, 'g-', linewidth=2, marker='d', markersize=4)
+        ax3.set_xlabel('Time Step'); ax3.set_ylabel('Position Error (prediction vs realized)'); ax3.set_title('Prediction Error Over Time'); ax3.grid(True)
+
+        ax4 = fig.add_subplot(2, 3, 4)
+        ax4.plot(time_steps, px, 'b--', linewidth=2, label='Predicted X'); ax4.plot(time_steps, mx, 'r-', linewidth=2, label='Measured X')
+        ax4.set_xlabel('Time Step'); ax4.set_ylabel('X Position'); ax4.set_title('X Position Comparison'); ax4.legend(); ax4.grid(True)
+
+        ax5 = fig.add_subplot(2, 3, 5)
+        ax5.plot(time_steps, py, 'b--', linewidth=2, label='Predicted Y'); ax5.plot(time_steps, my, 'r-', linewidth=2, label='Measured Y')
+        ax5.set_xlabel('Time Step'); ax5.set_ylabel('Y Position'); ax5.set_title('Y Position Comparison'); ax5.legend(); ax5.grid(True)
+
+        ax6 = fig.add_subplot(2, 3, 6)
+        ax6.plot(time_steps, pz, 'b--', linewidth=2, label='Predicted Z'); ax6.plot(time_steps, mz, 'r-', linewidth=2, label='Measured Z')
+        ax6.set_xlabel('Time Step'); ax6.set_ylabel('Z Position'); ax6.set_title('Z Position Comparison'); ax6.legend(); ax6.grid(True)
+
+        plt.tight_layout()
+        plot_path = os.path.join(self.OUTPUT_FOLDER, f"pred_vs_meas_drone{drone_idx}.png")
+        try:
+            fig.savefig(plot_path)
+            self.logger.info(f"[CustomLogger] Saved prediction vs measured plot for drone {drone_idx} to {plot_path}")
+        except Exception:
+            self.logger.exception(f"[CustomLogger] Failed to save plot for drone {drone_idx}")
+        finally:
+            plt.close(fig)
+
+    def _save_tracking_csv(self, d: int):
+        """
+        Save per-step tracking components (rx,ry,rz vs meas mx,my,mz) and compute per-step errors:
+        err_x = mx - rx, err_y = my - ry, err_z = mz - rz, abs_err = norm(err_x,err_y,err_z).
+
+        This function writes the per-step CSV with components and absolute error and appends
+        per-step error dicts to self.stats under key 'drone{d}.[LOG-TRAC].tracking' so the final summarizer
+        (the aggregated CSV writer) can compute mean/spread/min/max over those per-step entries.
+
+        IMPORTANT: Do NOT compute final aggregated statistics here (mean/max/etc.). Those are left
+        to the aggregator which will compute them consistently from self.stats or the per-step CSV.
+        """
+        refs = [e for e in self.reference_positions if e.drone == d]
+        meas = [e for e in self.measured_positions if e.drone == d]
+        min_len = min(len(refs), len(meas))
+        if min_len == 0:
+            return None
+
+        rx = np.array([r.x for r in refs[:min_len]], dtype=float)
+        ry = np.array([r.y for r in refs[:min_len]], dtype=float)
+        rz = np.array([r.z for r in refs[:min_len]], dtype=float)
+
+        mx = np.array([m.x for m in meas[:min_len]], dtype=float)
+        my = np.array([m.y for m in meas[:min_len]], dtype=float)
+        mz = np.array([m.z for m in meas[:min_len]], dtype=float)
+
+        err_x = mx - rx
+        err_y = my - ry
+        err_z = mz - rz
+        abs_err = np.sqrt(err_x ** 2 + err_y ** 2 + err_z ** 2)
+
+        steps = [(r.step if r.step is not None else i) for i, r in enumerate(refs[:min_len])]
+        df_t = pd.DataFrame({
+            "step": steps,
+            "ref_x": rx, "ref_y": ry, "ref_z": rz,
+            "meas_x": mx, "meas_y": my, "meas_z": mz,
+            "err_x": err_x, "err_y": err_y, "err_z": err_z,
+            "abs_tracking_error": abs_err
+        })
+        csv_t = os.path.join(self.stats_folder, f"[LOGGER] tracking_error_components_drone{d}.csv")
+        self._df_to_csv(df_t, csv_t)
+        self.logger.info(f"[CustomLogger] Wrote tracking components CSV for drone {d} to {csv_t}")
+
+        # Append per-step dicts to self.stats so the aggregator computes aggregates later.
+        stats_key = f"drone{d}.[LOG-TRAC].tracking"
+        if stats_key not in self.stats:
+            self.stats[stats_key] = []
+
+        for i in range(min_len):
+            entry = {
+                "err_x": float(err_x[i]),
+                "err_y": float(err_y[i]),
+                "err_z": float(err_z[i]),
+                "abs_tracking_error": float(abs_err[i])
+            }
+            self.stats[stats_key].append(entry)
+
+        # Do not compute or return aggregated stats here.
+        return None
+
+    # ---------------- End helpers ----------------
+
     def _save_prediction_plots_and_stats(self):
         """
-        Create plots comparing predicted vs measured trajectories and compute summary statistics.
-        Saves per-drone PNG and adds a deferred summary (via log_summary(write_now=False)).
-        Also saves per-step CSV files for predictions, measurements, and tracking errors.
+        Vectorized, pandas-backed implementation:
+         - writes per-drone predicted_vs_measured CSV via pandas
+         - computes per-step prediction errors and appends them to self.stats under
+           'drone{d}.[LOG-PRED].prediction' so the aggregator will compute mean/spread/min/max.
+         - plots via the private plotting helper
+         - writes tracking per-step component CSVs (err_x, err_y, err_z, abs_err) and appends per-step
+           errors into self.stats under 'drone{d}.[LOG-TRAC].tracking' so the aggregator will compute aggregates.
+         - IMPORTANT: the logger will not compute aggregated summary statistics for tracking or prediction here;
+           aggregation is done centrally by _write_aggregated_summary_csv from self.stats and final_summary.
         """
         if not self.predicted_positions or not self.measured_positions:
             self.logger.info("[CustomLogger] No prediction/measurement data to plot.")
             return
 
-        # Save per-drone CSV of predictions and measurements
-        drones = sorted({e["drone"] for e in (self.predicted_positions + self.measured_positions + self.tracking_entries)})
-        overall_stats = {}
+        # determine drones present (include references too)
+        drones = sorted({e.drone for e in (self.predicted_positions + self.measured_positions + self.reference_positions + self.tracking_entries)})
+        # We DO NOT create per-run aggregated prediction/tracking statistics here.
+        # Instead we append per-step entries into self.stats and write per-step CSVs.
         for d in drones:
-            preds = [e for e in self.predicted_positions if e["drone"] == d]
-            meas = [e for e in self.measured_positions if e["drone"] == d]
-            # align by index order, use min length
+            preds = [e for e in self.predicted_positions if e.drone == d]
+            meas = [e for e in self.measured_positions if e.drone == d]
             min_len = min(len(preds), len(meas))
             if min_len == 0:
                 continue
-            px = np.array([p["x"] for p in preds[:min_len]])
-            py = np.array([p["y"] for p in preds[:min_len]])
-            pz = np.array([p["z"] for p in preds[:min_len]])
-            mx = np.array([m["x"] for m in meas[:min_len]])
-            my = np.array([m["y"] for m in meas[:min_len]])
-            mz = np.array([m["z"] for m in meas[:min_len]])
 
-            # Save per-step CSV for predicted vs measured
+            # convert to numpy arrays (Nx)
+            px = np.array([p.x for p in preds[:min_len]], dtype=float)
+            py = np.array([p.y for p in preds[:min_len]], dtype=float)
+            pz = np.array([p.z for p in preds[:min_len]], dtype=float)
+            mx = np.array([m.x for m in meas[:min_len]], dtype=float)
+            my = np.array([m.y for m in meas[:min_len]], dtype=float)
+            mz = np.array([m.z for m in meas[:min_len]], dtype=float)
+
+            # write predicted_vs_measured CSV using pandas
             csv_pm = os.path.join(self.stats_folder, f"[LOGGER] predicted_vs_measured_drone{d}.csv")
-            with open(csv_pm, "w", newline='', encoding="utf-8") as f:
-                writer = csv.writer(f)
-                writer.writerow(["step", "pred_x", "pred_y", "pred_z", "meas_x", "meas_y", "meas_z"])
-                for idx in range(min_len):
-                    step_val = preds[idx].get("step", idx)
-                    writer.writerow([step_val, px[idx], py[idx], pz[idx], mx[idx], my[idx], mz[idx]])
+            steps = [(p.step if p.step is not None else i) for i, p in enumerate(preds[:min_len])]
+            df_pm = pd.DataFrame({
+                "step": steps,
+                "pred_x": px,
+                "pred_y": py,
+                "pred_z": pz,
+                "meas_x": mx,
+                "meas_y": my,
+                "meas_z": mz
+            })
+            self._df_to_csv(df_pm, csv_pm)
 
-            error_x = px - mx
-            error_y = py - my
-            error_z = pz - mz
-            position_error = np.sqrt(error_x ** 2 + error_y ** 2 + error_z ** 2)
-            stats = {
-                f"drone{d}.mean_prediction_error": float(np.mean(position_error)),
-                f"drone{d}.max_prediction_error": float(np.max(position_error)),
-                f"drone{d}.final_prediction_error": float(position_error[-1]),
-                f"drone{d}.mean_abs_prediction_x_error": float(np.mean(np.abs(error_x))),
-                f"drone{d}.mean_abs_prediction_y_error": float(np.mean(np.abs(error_y))),
-                f"drone{d}.mean_abs_prediction_z_error": float(np.mean(np.abs(error_z))),
-                f"drone{d}.prediction_samples": int(min_len)
-            }
-            overall_stats.update(stats)
+            # compute per-step prediction errors and append to self.stats (no aggregation here)
+            err_x, err_y, err_z, abs_err = self._compute_prediction_errors(px, py, pz, mx, my, mz)
 
-            # plotting predicted vs measured
-            fig = plt.figure(figsize=(14, 8))
-            ax1 = fig.add_subplot(2, 3, 1, projection='3d')
-            ax1.plot(px, py, pz, 'b--', linewidth=2, label='Predicted', marker='o', markersize=3)
-            ax1.plot(mx, my, mz, 'r-', linewidth=2, label='Measured', marker='s', markersize=3)
-            ax1.set_xlabel('X Position')
-            ax1.set_ylabel('Y Position')
-            ax1.set_zlabel('Z Position')
-            ax1.set_title(f'Drone {d} 3D Trajectory Comparison (prediction vs realized)')
-            ax1.legend()
-            ax1.grid(True)
+            stats_key = f"drone{d}.[LOG-PRED].prediction"
+            if stats_key not in self.stats:
+                self.stats[stats_key] = []
 
-            ax2 = fig.add_subplot(2, 3, 2)
-            ax2.plot(px, py, 'b--', linewidth=2, label='Predicted', marker='o', markersize=4)
-            ax2.plot(mx, my, 'r-', linewidth=2, label='Measured', marker='s', markersize=4)
-            ax2.set_xlabel('X Position')
-            ax2.set_ylabel('Y Position')
-            ax2.set_title('XY Trajectory Comparison')
-            ax2.legend()
-            ax2.grid(True)
-            ax2.axis('equal')
-
-            ax3 = fig.add_subplot(2, 3, 3)
-            time_steps = range(min_len)
-            ax3.plot(time_steps, position_error, 'g-', linewidth=2, marker='d', markersize=4)
-            ax3.set_xlabel('Time Step')
-            ax3.set_ylabel('Position Error (prediction vs realized)')
-            ax3.set_title('Prediction Error Over Time')
-            ax3.grid(True)
-
-            ax4 = fig.add_subplot(2, 3, 4)
-            ax4.plot(time_steps, px, 'b--', linewidth=2, label='Predicted X', marker='o', markersize=3)
-            ax4.plot(time_steps, mx, 'r-', linewidth=2, label='Measured X', marker='s', markersize=3)
-            ax4.set_xlabel('Time Step')
-            ax4.set_ylabel('X Position')
-            ax4.set_title('X Position Comparison')
-            ax4.legend()
-            ax4.grid(True)
-
-            ax5 = fig.add_subplot(2, 3, 5)
-            ax5.plot(time_steps, py, 'b--', linewidth=2, label='Predicted Y', marker='o', markersize=3)
-            ax5.plot(time_steps, my, 'r-', linewidth=2, label='Measured Y', marker='s', markersize=3)
-            ax5.set_xlabel('Time Step')
-            ax5.set_ylabel('Y Position')
-            ax5.set_title('Y Position Comparison')
-            ax5.legend()
-            ax5.grid(True)
-
-            ax6 = fig.add_subplot(2, 3, 6)
-            ax6.plot(time_steps, pz, 'b--', linewidth=2, label='Predicted Z', marker='o', markersize=3)
-            ax6.plot(time_steps, mz, 'r-', linewidth=2, label='Measured Z', marker='s', markersize=3)
-            ax6.set_xlabel('Time Step')
-            ax6.set_ylabel('Z Position')
-            ax6.set_title('Z Position Comparison')
-            ax6.legend()
-            ax6.grid(True)
-
-            plt.tight_layout()
-            plot_path = os.path.join(self.OUTPUT_FOLDER, f"pred_vs_meas_drone{d}.png")
-            fig.savefig(plot_path)
-            plt.close(fig)
-            self.logger.info(f"[CustomLogger] Saved prediction vs measured plot for drone {d} to {plot_path}")
-
-            # tracking error stats for this drone (if tracking entries exist)
-            tracking_for_d = [e for e in self.tracking_entries if e["drone"] == d]
-            if tracking_for_d:
-                tr_errs = np.array([e["tracking_error"] for e in tracking_for_d])
-                # save tracking per-step CSV
-                csv_t = os.path.join(self.stats_folder, f"[LOGGER] tracking_error_drone{d}.csv")
-                with open(csv_t, "w", newline='', encoding="utf-8") as f:
-                    writer = csv.writer(f)
-                    writer.writerow(["step", "tracking_error"])
-                    for e in tracking_for_d:
-                        writer.writerow([e.get("step", ""), e.get("tracking_error", "")])
-
-                t_stats = {
-                    f"drone{d}.mean_tracking_error": float(np.mean(tr_errs)),
-                    f"drone{d}.max_tracking_error": float(np.max(tr_errs)),
-                    f"drone{d}.final_tracking_error": float(tr_errs[-1]),
-                    f"drone{d}.tracking_samples": int(len(tr_errs))
+            for i in range(min_len):
+                entry = {
+                    "err_x": float(err_x[i]),
+                    "err_y": float(err_y[i]),
+                    "err_z": float(err_z[i]),
+                    "abs_prediction_error": float(abs_err[i])
                 }
-                overall_stats.update(t_stats)
+                self.stats[stats_key].append(entry)
 
-        # add stats to deferred summary so they will be merged into final summary line
-        if overall_stats:
-            # convert keys to flat dict (they already are) and log deferred
-            if self._deferred_summary is None:
-                self._deferred_summary = {}
-            self._deferred_summary.update(overall_stats)
-            self.logger.info("[CustomLogger] Prediction/tracking stats merged into deferred summary.")
+            # also prepare position_error for plotting (absolute prediction error)
+            position_error = abs_err
+
+            # plot and save
+            self._plot_prediction_drone(px, py, pz, mx, my, mz, position_error, d)
+
+            # write tracking per-step components CSV (if reference/measured pairs exist for this drone)
+            # and append per-step errors into self.stats so aggregator can compute aggregates later.
+            self._save_tracking_csv(d)
+
+        # IMPORTANT: do not merge any prediction/tracking aggregated metrics into the deferred summary here.
+        self.logger.info("[CustomLogger] Per-step prediction and tracking data written; aggregation deferred to summarizer.")
 
     def _write_aggregated_summary_csv(self, final_summary):
         """
@@ -362,7 +449,7 @@ class CustomLogger(Logger):
 
         Data sources:
         - self.stats: time series for tracked stats (compute mean/spread/min/max).
-        - self.tracking_entries / predicted/measured time-series were already turned into deferred final_summary
+        - self.tracking entries / predicted/measured time-series were already turned into deferred final_summary
           by _save_prediction_plots_and_stats -> so final_summary may contain single-valued metrics; treat them
           as deterministic (mean=value, spread=0, min=value, max=value).
         """
