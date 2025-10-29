@@ -1,24 +1,22 @@
+#!/usr/bin/env python3
 """
 sweep_visualize.py
 
 Improved sweep visualizer with robust parameter detection and fallback behavior.
 
-Changes vs previous version:
-- More robust extraction of param key/value pairs from run folder names.
-- Automatic detection of the two most varying parameters when the user doesn't provide both.
-- If user provides param_x/param_y but many runs miss those parsed values, the script will try
-  to extract parameter values from other sources (folder names, summary fields, or suffix matches).
-- Better logging / warnings so you can see why some runs were ignored.
-- Optional scientific notation for axis tick labels and cell annotations (enabled with --sci).
-
-Usage examples (same as before). See --help for options.
-python evaluation/evaluate_sweep.py --base outputs/multirun/2025-10-29_10-51-13 --param_x lambda_g --param_y lambda_sigma --metric drone0.[LOG-TRAC].tracking.abs_tracking_error --log_color --sci
+Notable recent changes:
+- Support for stats-summary-aggregated.csv (with header) and ability to pick named column (e.g. "mean").
+- CLI option --agg_field to choose the summary column name (default: "mean").
+- CLI option --agg_col still available for 1-based index fallback when header/field not present.
+- Robust matching from metric name -> record key (handles bracketed tags like [LOG-TRAC]).
+- Scientific formatting options for axis ticks and annotations (--sci).
 """
 from __future__ import annotations
 import argparse
 import json
 import os
 import re
+import csv
 from pathlib import Path
 from typing import Dict, List, Optional, Any, Tuple
 
@@ -52,7 +50,7 @@ def find_summary_files(base: Path, file_type: str = "jsonl") -> List[Path]:
       - stats-summary.jsonl
       - stats-summary.csv
       - stats-summary-aggregated.csv  (new format)
-    The file_type parameter still prefers jsonl or csv, but aggregated files are always considered.
+    Aggregated CSV is always considered; file_type controls the preferred other pattern.
     """
     patterns = []
     if file_type == "jsonl":
@@ -88,10 +86,6 @@ FOLDER_KV_RE = re.compile(r'([A-Za-z0-9_.\-]+)=([^_\/]+)')  # matches key=value 
 
 
 def parse_params_from_path(path: Path) -> Dict[str, str]:
-    """
-    Extract all key=value pairs from path components (closest to leaf first).
-    Example folder: lambda_g=0.01_lambda_sigma=0.01 -> {'lambda_g': '0.01', 'lambda_sigma': '0.01'}
-    """
     params: Dict[str, str] = {}
     for part in reversed(path.parts):
         for m in FOLDER_KV_RE.finditer(part):
@@ -140,9 +134,6 @@ def read_last_jsonl(path: Path) -> Optional[Dict[str, Any]]:
 
 
 def read_last_csv(path: Path) -> Optional[Dict[str, Any]]:
-    """
-    Read a conventional stats-summary.csv which is a single-row summary. Return dict of column->value for last row.
-    """
     try:
         df = pd.read_csv(path)
         if df.empty:
@@ -153,46 +144,110 @@ def read_last_csv(path: Path) -> Optional[Dict[str, Any]]:
         return None
 
 
-def read_aggregated_csv(path: Path, agg_col_idx: int = 1) -> Optional[Dict[str, Any]]:
+def read_aggregated_csv(path: Path, agg_col_idx: int = 1, agg_field: Optional[str] = None) -> Optional[Dict[str, Any]]:
     """
-    Parse stats-summary-aggregated.csv which has no header, each row:
-      metric_name, val0, val1, val2, ...
-    We pick the column at agg_col_idx if it exists and return mapping metric_name -> value (or None).
-    agg_col_idx is 0-based; default 1 corresponds to the second CSV column (commonly the mean).
+    Parse stats-summary-aggregated.csv.
+
+    Behavior:
+      - If the CSV contains a header row (first cell equals 'metric' case-insensitive),
+        then try to select the column named by agg_field (case-insensitive). If not found,
+        fall back to agg_col_idx.
+      - If there is no header, treat the file as headerless and use agg_col_idx (0-based).
+      - Returns mapping metric_name -> selected_value (or None).
+    agg_col_idx is 0-based (internal), agg_field is a case-insensitive column name (e.g. "mean").
     """
+    # Read the first line to detect header
     try:
-        # Read without header, preserve strings so we can parse 'None' etc.
-        df = pd.read_csv(path, header=None, dtype=str, keep_default_na=False)
+        with path.open("r", encoding="utf-8") as f:
+            first_line = f.readline()
     except Exception as e:
-        print(f"Failed to read aggregated CSV {path}: {e}")
+        print(f"Failed to open aggregated CSV {path}: {e}")
         return None
 
+    has_header = False
+    first_token = ""
+    if first_line:
+        first_token = first_line.strip().split(",")[0].strip().lower()
+        if first_token == "metric" or first_token == "name":
+            has_header = True
+
     out: Dict[str, Any] = {}
+
+    if has_header:
+        # Read with header and string dtype
+        try:
+            df = pd.read_csv(path, dtype=str).fillna('')
+        except Exception as e:
+            print(f"Failed to read aggregated CSV with header {path}: {e}")
+            return None
+
+        # Choose column: prefer agg_field if provided
+        col_to_use = None
+        if agg_field:
+            # try case-insensitive exact match
+            cols_lower = {c.lower(): c for c in df.columns}
+            if agg_field.lower() in cols_lower:
+                col_to_use = cols_lower[agg_field.lower()]
+            else:
+                # try more permissive normalization (remove brackets, non-alnum)
+                def normalize(s: str) -> str:
+                    return re.sub(r'[^a-z0-9]', '', s.lower())
+                cols_norm = {normalize(c): c for c in df.columns}
+                key_norm = normalize(agg_field)
+                if key_norm in cols_norm:
+                    col_to_use = cols_norm[key_norm]
+
+        if col_to_use is None:
+            # fallback to agg_col_idx if it exists (agg_col_idx is absolute CSV column index, 0-based)
+            if 0 <= agg_col_idx < len(df.columns):
+                col_to_use = df.columns[agg_col_idx]
+            else:
+                # if requested column index out-of-range, try the second column if present
+                if len(df.columns) >= 2:
+                    col_to_use = df.columns[1]
+                else:
+                    col_to_use = df.columns[0]
+
+        # Build mapping: first column is metric name
+        metric_col = df.columns[0]
+        for _, row in df.iterrows():
+            name = str(row[metric_col]).strip()
+            if name == "":
+                continue
+            candidate = str(row[col_to_use]).strip()
+            out[name] = try_numeric(candidate)
+        print(f"Info: using aggregated CSV column '{col_to_use}' from file {path}")
+        return out
+
+    # No header: treat as headerless, read with header=None
+    try:
+        df = pd.read_csv(path, header=None, dtype=str, keep_default_na=False)
+    except Exception as e:
+        print(f"Failed to read aggregated CSV (no header) {path}: {e}")
+        return None
+
     for idx, row in df.iterrows():
         if len(row) == 0:
             continue
         name = str(row.iloc[0]).strip()
-        # skip empty metric names
         if name == "":
             continue
         value = None
         try:
-            if agg_col_idx < len(row):
+            if 0 <= agg_col_idx < len(row):
                 candidate = str(row.iloc[agg_col_idx]).strip()
-                val = try_numeric(candidate)
-                value = val
+                value = try_numeric(candidate)
             else:
                 # scan for the first numeric / non-empty column after the name
                 for j in range(1, len(row)):
                     cand = str(row.iloc[j]).strip()
                     if cand.lower() not in ("", "none", "nan"):
-                        val = try_numeric(cand)
-                        value = val
+                        value = try_numeric(cand)
                         break
         except Exception:
             value = None
-
         out[name] = value
+    print(f"Info: using aggregated CSV column index {agg_col_idx} from file {path}")
     return out
 
 
@@ -206,7 +261,6 @@ def parse_multirun_yaml(path: Path) -> Tuple[List[str], Dict[str, List[Any]]]:
     ordered: List[str] = []
     values: Dict[str, List[Any]] = {}
 
-    # try subdir template first (preserves display order)
     subdir = None
     try:
         subdir = doc.get("hydra", {}).get("sweep", {}).get("subdir")
@@ -214,13 +268,11 @@ def parse_multirun_yaml(path: Path) -> Tuple[List[str], Dict[str, List[Any]]]:
         subdir = None
 
     if isinstance(subdir, str):
-        # find left= ${...} pairs
         pairs = re.findall(r'([^_=\/\s]+)=\$\{([^}]+)\}', subdir)
         for left, inside in pairs:
             inside_key = inside.split(".")[-1]
             ordered.append(left if left else inside_key)
 
-    # parse overrides.task for sweep values
     try:
         overrides = doc.get("hydra", {}).get("overrides", {}).get("task", []) or []
     except Exception:
@@ -244,25 +296,18 @@ def parse_multirun_yaml(path: Path) -> Tuple[List[str], Dict[str, List[Any]]]:
 # Auto-detect varying params
 # -----------------------
 def detect_top_varying_params(base: Path, file_type: str = "jsonl", top_k: int = 2) -> List[str]:
-    """
-    Scan run folders under base for key=value pairs and return the top_k keys
-    with the largest number of unique values (i.e., likely swept params).
-    """
     files = find_summary_files(base, file_type=file_type)
     if not files:
         return []
     all_params: Dict[str, set] = {}
     for f in files:
-        # parent of stats is usually the run folder
-        p = f.parent.parent  # stats/ -> run folder
+        p = f.parent.parent
         parsed = parse_params_from_path(p)
         for k, v in parsed.items():
             all_params.setdefault(k, set()).add(v)
-    # produce counts
     counts = {k: len(vs) for k, vs in all_params.items()}
     if not counts:
         return []
-    # sort by descending unique value count
     sorted_keys = sorted(counts.keys(), key=lambda k: counts[k], reverse=True)
     return sorted_keys[:top_k]
 
@@ -271,64 +316,105 @@ def detect_top_varying_params(base: Path, file_type: str = "jsonl", top_k: int =
 # Build DataFrame (robust)
 # -----------------------
 def find_key_in_record(rec: Dict[str, Any], key: str) -> Optional[Any]:
-    """
-    Try to find a matching key in the record for requested param name.
-    - Exact match
-    - Suffix match (e.g., 'controller.lambda_g' -> 'lambda_g')
-    - Case-insensitive match
-    """
     if key in rec:
         return rec[key]
-    # suffix match
     for k in rec:
         if isinstance(k, str) and k.split(".")[-1] == key:
             return rec[k]
-    # case-insensitive
     for k in rec:
         if isinstance(k, str) and k.lower() == key.lower():
             return rec[k]
     return None
 
 
-def build_dataframe(base: Path, param_x: str, param_y: str, metric: str, file_type: str = "jsonl", agg_col_idx: int = 1) -> pd.DataFrame:
+def find_key_match(rec: Dict[str, Any], key: str) -> Tuple[Optional[Any], Optional[str]]:
+    if not key:
+        return None, None
+
+    def iter_keys():
+        for k in rec:
+            if isinstance(k, str):
+                yield k
+
+    key_strip = key.strip()
+    key_lower = key_strip.lower()
+
+    if key in rec:
+        return rec[key], key
+
+    for k in iter_keys():
+        if k.split(".")[-1] == key_strip:
+            return rec[k], k
+
+    for k in iter_keys():
+        if k.lower() == key_lower:
+            return rec[k], k
+
+    def remove_bracketed(s: str) -> str:
+        return re.sub(r'\[.*?\]', '', s)
+
+    def remove_square_brackets(s: str) -> str:
+        return s.replace("[", "").replace("]", "")
+
+    def alnum_only(s: str) -> str:
+        return re.sub(r'[^a-z0-9]', '', s.lower())
+
+    key_no_bracketed = remove_bracketed(key_lower)
+    key_no_sq = remove_square_brackets(key_lower)
+    key_alnum = alnum_only(key_lower)
+
+    for k in iter_keys():
+        kl = k.lower()
+        if remove_bracketed(kl) == key_no_bracketed:
+            return rec[k], k
+        if remove_square_brackets(kl) == key_no_sq:
+            return rec[k], k
+        if alnum_only(kl) == key_alnum and key_alnum != "":
+            return rec[k], k
+
+    for k in iter_keys():
+        if key_lower in k.lower():
+            return rec[k], k
+    for k in iter_keys():
+        if k.lower() in key_lower:
+            return rec[k], k
+
+    return None, None
+
+
+def build_dataframe(base: Path, param_x: str, param_y: str, metric: str,
+                    file_type: str = "jsonl", agg_col_idx: int = 1, agg_field: Optional[str] = "mean") -> pd.DataFrame:
     files = find_summary_files(base, file_type=file_type)
     rows = []
     for f in files:
         rec: Optional[Dict[str, Any]] = None
-        # choose reader based on filename / extension
         fname = f.name.lower()
         if "stats-summary-aggregated.csv" in fname:
-            agg_map = read_aggregated_csv(f, agg_col_idx=agg_col_idx)
+            agg_map = read_aggregated_csv(f, agg_col_idx=agg_col_idx, agg_field=agg_field)
             if agg_map is None:
                 continue
-            # convert aggregated map into a record-like dict where metric names are keys
             rec = agg_map
         elif fname.endswith(".jsonl"):
             rec = read_last_jsonl(f)
         else:
-            # treat as conventional CSV summary
             rec = read_last_csv(f)
 
         if not rec:
             continue
-        run_folder = f.parent.parent  # stats/ -> run folder
+        run_folder = f.parent.parent
         params_from_path = parse_params_from_path(run_folder)
-        # try several strategies to get param_x / param_y:
+
         def extract_param(name: str):
             if not name:
                 return None
-            # 1) from folder parse
             if name in params_from_path:
                 return try_numeric(params_from_path[name])
-            # 2) from record by exact/suffix match
             v = find_key_in_record(rec, name)
             if v is not None:
                 return try_numeric(v)
-            # 3) sometimes param appears in folder with different short name, try fuzzy: search for keys that endwith name
             for k, kv in params_from_path.items():
                 if k.endswith(name):
                     return try_numeric(kv)
-            # 4) last resort: scan all parsed folder keys for candidate whose name contains the requested name
             for k, kv in params_from_path.items():
                 if name in k:
                     return try_numeric(kv)
@@ -338,12 +424,15 @@ def build_dataframe(base: Path, param_x: str, param_y: str, metric: str, file_ty
         valy = extract_param(param_y) if param_y else None
 
         metric_val = None
-        if metric in rec:
-            metric_val = try_numeric(rec[metric])
+        matched_key = None
+        mv, mk = find_key_match(rec, metric)
+        if mv is not None:
+            metric_val = try_numeric(mv)
+            matched_key = mk
+            if mk is not None and mk != metric:
+                print(f"Info: metric '{metric}' matched record key '{mk}' in file {f}")
         else:
-            # attempt to find metric field by suffix match (e.g. 'mean_position_error' might be present)
-            mv = find_key_in_record(rec, metric)
-            metric_val = try_numeric(mv) if mv is not None else None
+            metric_val = None
 
         rows.append({
             "path": str(f),
@@ -412,16 +501,13 @@ def plot_heatmap(pivot: pd.DataFrame, param_x: str, param_y: str, metric: str,
             has_zero = np.any(finite_vals == 0)
 
             if has_neg:
-                # data contains negative and (maybe) positive -> use symmetric log normalization
                 max_abs = max(abs(np.nanmin(finite_vals)), abs(np.nanmax(finite_vals)))
                 linthresh = max_abs * 1e-3 if max_abs > 0 else 1e-3
                 norm = SymLogNorm(linthresh=linthresh, vmin=np.nanmin(finite_vals), vmax=np.nanmax(finite_vals))
                 print(f"Using SymLogNorm (linthresh={linthresh}) because data contains negative values.")
             elif has_pos:
-                # no negatives, has positive values
                 vmin_pos = finite_vals[finite_vals > 0].min()
                 vmax = finite_vals.max()
-                # if there are zeros, shift vmin to a small positive to avoid log(0)
                 if has_zero:
                     vmin = vmin_pos * 1e-3 if vmin_pos > 0 else 1e-12
                     print("Data contains zeros; using a small vmin to avoid log(0).")
@@ -432,7 +518,6 @@ def plot_heatmap(pivot: pd.DataFrame, param_x: str, param_y: str, metric: str,
                 norm = LogNorm(vmin=vmin, vmax=vmax)
                 print(f"Using LogNorm (vmin={vmin}, vmax={vmax}).")
             else:
-                # no positive values at all (all zeros or NaNs) -> cannot use log
                 print("Warning: no positive values found; cannot apply logarithmic color scale. Falling back to linear.")
                 norm = None
 
@@ -440,15 +525,12 @@ def plot_heatmap(pivot: pd.DataFrame, param_x: str, param_y: str, metric: str,
     if sci:
         annot_fmt = ("{:.%de}" % sci_sig)
     else:
-        # general format with 4 significant figures by default
         annot_fmt = "{:.4g}"
 
-    # Apply scientific tick formatting if requested
     if sci:
         try:
             ax.ticklabel_format(style='sci', axis='both', scilimits=sci_limits, useMathText=True)
         except Exception:
-            # older matplotlib implementations may not accept scilimits as list/tuple; ignore on failure
             try:
                 ax.ticklabel_format(style='sci', axis='both', useMathText=True)
             except Exception:
@@ -456,7 +538,6 @@ def plot_heatmap(pivot: pd.DataFrame, param_x: str, param_y: str, metric: str,
 
     if _HAS_SEABORN:
         mask = np.isnan(data)
-        # build annot matrix of formatted strings
         annot = np.full(data.shape, "", dtype=object)
         for i in range(data.shape[0]):
             for j in range(data.shape[1]):
@@ -467,7 +548,6 @@ def plot_heatmap(pivot: pd.DataFrame, param_x: str, param_y: str, metric: str,
                     try:
                         annot[i, j] = annot_fmt.format(val)
                     except Exception:
-                        # fallback to default
                         annot[i, j] = "{:.4g}".format(val)
         kwargs = dict(mask=mask, ax=ax, cmap="viridis", cbar_kws={"label": metric},
                       xticklabels=x_vals, yticklabels=y_vals, annot=annot, fmt="")
@@ -530,7 +610,8 @@ def main():
     p.add_argument("--agg", choices=["min", "mean", "median"], default="min", help="Agg function if multiple runs per cell")
     p.add_argument("--out", default=None, help="Output image file path for heatmap (PNG). If omitted, opens plot window.")
     p.add_argument("--log_color", action="store_true", help="Use a logarithmic color scale for the heatmap (handles positives/negatives).")
-    p.add_argument("--agg_col", type=int, default=2, help="When reading stats-summary-aggregated.csv, pick this CSV column (1-based). Default=2 (second column, often the mean).")
+    p.add_argument("--agg_col", type=int, default=2, help="When reading stats-summary-aggregated.csv, pick this CSV column (1-based). Default=2 (second column). Used as fallback if --agg_field not found.")
+    p.add_argument("--agg_field", type=str, default="mean", help="When reading stats-summary-aggregated.csv, pick this column name (e.g. 'mean','min','max','spread'). Case-insensitive. Default='mean'.")
     p.add_argument("--sci", action="store_true", help="Format axis tick labels and cell annotations using scientific notation.")
     p.add_argument("--sci_sig", type=int, default=4, help="Number of significant digits when formatting annotations in scientific notation (only used when --sci).")
     p.add_argument("--sci_limits", nargs=2, type=int, default=[-3, 3], help="Two ints (min max) for scilimits used by matplotlib ticklabel_format (default: -3 3).")
@@ -543,8 +624,8 @@ def main():
 
     # convert user-facing 1-based agg_col to 0-based internal index
     agg_col_idx = max(0, args.agg_col - 1)
+    agg_field = args.agg_field
 
-    # Try to parse multirun.yaml first (for ordering / param lists)
     multirun_path = find_multirun_yaml(base)
     ordered_params: List[str] = []
     param_values_map: Dict[str, List[Any]] = {}
@@ -555,7 +636,6 @@ def main():
         except Exception as e:
             print(f"Failed to parse multirun.yaml: {e}")
 
-    # If user didn't set both params, try to detect top-2 varying params automatically
     param_x = args.param_x
     param_y = args.param_y
     if (param_x is None) or (param_y is None):
@@ -565,7 +645,6 @@ def main():
                 param_x, param_y = detected[0], detected[1]
                 print(f"Auto-detected top varying params: {param_x}, {param_y}")
         elif detected:
-            # only one param provided; choose complementary param
             if param_x is None:
                 for cand in detected:
                     if cand != param_y:
@@ -580,16 +659,14 @@ def main():
     if param_x is None or param_y is None:
         print("Warning: Could not determine two parameters to use as axes automatically.")
         print("Please provide --param_x and --param_y explicitly.")
-        # but continue: build df with whatever was provided; it may still find param values in summaries
     else:
         print(f"Using param_x={param_x}, param_y={param_y}")
 
-    df = build_dataframe(base, param_x or "", param_y or "", args.metric, file_type=args.file, agg_col_idx=agg_col_idx)
+    df = build_dataframe(base, param_x or "", param_y or "", args.metric, file_type=args.file, agg_col_idx=agg_col_idx, agg_field=agg_field)
     if df.empty:
         print("No summary files found under base path.")
         return
 
-    # ensure numeric conversion
     df["metric"] = pd.to_numeric(df["metric"], errors="coerce")
     df["param_x"] = df["param_x"].apply(try_numeric)
     df["param_y"] = df["param_y"].apply(try_numeric)
@@ -604,9 +681,8 @@ def main():
     if pivot is None or pivot.empty:
         print("Couldn't build pivot grid - not enough valid data for param_x/param_y/metric.")
         print("Sample rows found (first 20):")
-        with pd.option_context('display.max_columns', 200, 'display.width', 180):
+        with pd.option_context('display.max_columns', 300, 'display.width', 240):
             print(df.head(20))
-        # Still print best run across all (by metric only)
         best = find_best(df)
         if best is not None:
             print("\nBest run across all found runs (ignoring missing params):")
@@ -614,7 +690,6 @@ def main():
             print(f"  summary file = {best['path']}")
         return
 
-    # try to respect ordering from multirun.yaml when available
     x_order = None
     y_order = None
     if param_values_map and param_x in param_values_map:

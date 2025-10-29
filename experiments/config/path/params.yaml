@@ -3,7 +3,7 @@ random_sine_superposition:
   center: [0.0, 0.0, 0.6]
   R_xy: [0.6, 0.6]
   R_z: 0.15
-  base_period: 8.0
+  base_period: 4.0
   num_harmonics: 5
   harm_gain: 0.18
   harm_decay: 2.0
@@ -17,8 +17,8 @@ random_sine_superposition:
 
 random_spherical:
   center: [0.0, -0.3, 0.6]
-  radius: 0.20
-  surf_speed: 2
+  radius: 0.40
+  surf_speed: 1
   tau: 1.0
   sigma: 0.2
   z_min: 0.1
@@ -26,9 +26,9 @@ random_spherical:
   seed: 1234
 
 circular:
-  radius: 0.3
-  period: 10
+  radius: 0.8
+  period: 2
 
 DroneSuperposedPath:
-  sine_scale: 1
+  sine_scale: 0.5
   spherical_scale: 1
