@@ -1,23 +1,8 @@
-"""
-controllers/DataSampling/selection.py
-
-Selection helpers that call samplers (which return indices only) and assemble
-final matrices and metadata.
-
-Expectations:
-- make_base_selection remains a method on DPC (so persistently_exciting
-  decision remains explicit in the main script and can manipulate self.*).
-- select_trajectories_offline() and select_trajectories_online() operate on the
-  reduced pools (i.e., after DPC.make_base_selection has been called, if used).
-- Both functions accept optional base_* matrices that they will prepend to the
-  returned parameter matrices if provided.
-
-Return values:
-(input_matrix_past_value, input_matrix_future_value, output_matrix_past_value, output_matrix_future_value, meta)
-"""
-from typing import Dict, Tuple
+from typing import Dict, Tuple, Optional, Any
+import numpy as np
+from numpy.typing import NDArray
 from .samplers import *
-
+from .distributions import get_spread_func
 
 def _validate_shapes(
     input_past: NDArray[np.float64],
@@ -36,12 +21,12 @@ def select_trajectories(
     reduced_output_matrix_past: NDArray[np.float64],
     reduced_input_matrix_future: NDArray[np.float64],
     reduced_output_matrix_future: NDArray[np.float64],
-    cfg,
-    base_input_matrix_past: Optional[NDArray[np.float64]] = None, #contextual sampling variables
+    cfg: Any,
+    base_input_matrix_past: Optional[NDArray[np.float64]] = None,
     base_input_matrix_future: Optional[NDArray[np.float64]] = None,
     base_output_matrix_past: Optional[NDArray[np.float64]] = None,
     base_output_matrix_future: Optional[NDArray[np.float64]] = None,
-    sampling_method_override: Optional[str] = None, #online control sampling variables
+    sampling_method_override: Optional[str] = None,
     initial_outputs: Optional[NDArray[np.float64]] = None,
     reference_future: Optional[NDArray[np.float64]] = None,
     debug: bool = False,
@@ -49,7 +34,7 @@ def select_trajectories(
     """
     Offline selection: sampler chooses indices, selection assembles matrices.
     """
-    ctrl = cfg.controller #shorthand notation for controller settings
+    ctrl = cfg.controller
     _validate_shapes(
         reduced_input_matrix_past,
         reduced_output_matrix_past,
@@ -67,6 +52,7 @@ def select_trajectories(
         reduced_input_matrix_future,
         reduced_output_matrix_future,
         selected_trajectory_count,
+        cfg=cfg,
         initial_outputs=initial_outputs,
         reference_future=reference_future,
         debug=debug,
@@ -79,7 +65,7 @@ def select_trajectories(
         "selected_trajectory_count": int(selected_trajectory_count),
     }
 
-    if ctrl.persistently_exciting:
+    if getattr(ctrl, "persistently_exciting", False):
         input_matrix_past_value = np.hstack([base_input_matrix_past, reduced_input_matrix_past[:, selected_indices]])
         input_matrix_future_value = np.hstack([base_input_matrix_future, reduced_input_matrix_future[:, selected_indices]])
         output_matrix_past_value = np.hstack([base_output_matrix_past, reduced_output_matrix_past[:, selected_indices]])
@@ -92,6 +78,7 @@ def select_trajectories(
 
     return input_matrix_past_value, input_matrix_future_value, output_matrix_past_value, output_matrix_future_value, meta
 
+
 def sample_by_method(
     method: Optional[str],
     full_input_matrix_past: NDArray[np.float64],
@@ -100,6 +87,7 @@ def sample_by_method(
     full_output_matrix_future: NDArray[np.float64],
     num_samples: int,
     *,
+    cfg: Optional[Any] = None,
     initial_outputs: Optional[NDArray[np.float64]] = None,
     reference_future: Optional[NDArray[np.float64]] = None,
     weight_matrix: Optional[NDArray[np.float64]] = None,
@@ -152,7 +140,29 @@ def sample_by_method(
     if method in ("path", "path-distance"):
         if initial_outputs is None or reference_future is None:
             raise ValueError("Path-distance sampling requires initial_outputs and reference_future")
-        # default call: use median scaling and default spread function; callers can call path_distance_sampling directly
+
+        # Read sampling settings from cfg, with sensible defaults
+        if cfg is not None:
+            pconf = getattr(cfg.controller, "path_sampling", None)
+        else:
+            pconf = None
+
+        if pconf is None:
+            distribution_name = "gaussian"
+            distribution_params = {}
+            percentile_scale = 50.0
+            clip_percentiles = None
+            stochastic_flag = False
+        else:
+            distribution_name = getattr(getattr(pconf, "distribution", {}), "name", None) or pconf.get("distribution", {}).get("name", "gaussian")
+            distribution_params = pconf.get("distribution", {}).get("params", {}) if isinstance(pconf, dict) else getattr(pconf, "distribution", {}).get("params", {}) if getattr(pconf, "distribution", None) else {}
+            percentile_scale = float(getattr(pconf, "percentile_scale", pconf.get("percentile_scale", 50.0)))
+            clip_percentiles = pconf.get("clip_percentiles", None)
+            stochastic_flag = bool(getattr(pconf, "stochastic", pconf.get("stochastic", False)))
+
+        # resolve spread function via distributions helper
+        spread_func = get_spread_func(distribution_name, **(distribution_params or {}))
+
         return path_distance_sampling(
             full_output_matrix_past,
             full_output_matrix_future,
@@ -160,7 +170,12 @@ def sample_by_method(
             reference_future,
             num_samples,
             weight_matrix=weight_matrix,
+            spread_func=spread_func,
+            percentile_scale=percentile_scale,
+            clip_percentiles=tuple(clip_percentiles) if clip_percentiles is not None else None,
+            stochastic=stochastic_flag,
             debug=debug,
         )
+
     total = full_input_matrix_past.shape[1]
     return np.arange(min(num_samples, total), dtype=np.int64)

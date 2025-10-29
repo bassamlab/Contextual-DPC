@@ -2,10 +2,16 @@
 
 num_trajectories: 1 #TODO what does this variable do? cause confusion with num_traj?
 num_traj: 200  # number of trajectories to sample from the data matrix
-lambda_g: 10  # Regularization weight for g
-lambda_sigma: 1e7  # Regularization weight for slack sigma
+
+#regulazation weighst
+lambda_g: 1  # Regularization weight for g
+lambda_sigma: 1e5  # Regularization weight for slack sigma
+
+#system definition
 num_outputs: 3  # length of kinematic state vector: z = [x, y, v, yaw]
 num_inputs: 4  # length of input vector: u = = [steering speed, acceleration]
+
+#prediction definition
 prediction_horizon: 10 # finite time horizon length kinematic
 initialization_horizon: 5  # number of past inputs and outputs used for implicit state estimation
 
@@ -35,10 +41,22 @@ q_fk:  # final state error matrix, penalty for the final state constraints: [x, 
 
 #sampling settings
 online_sampling: True #Check if the online or offline sampling is compatible with the method
-sampling: contextual  # Data sampling method
+sampling: path  # Data sampling method
+path_sampling:
+  distribution:
+    name: gaussian
+    params:
+      sigma: 1.0
+  percentile_scale: 50.0
+  clip_percentiles: [1.0, 99.0]
+  stochastic: false
 
+#Data augmentation
 normalization: true  # Normalize data if True
 alignment: true      # Align outputs if True
 control_affine: false
 persistently_exciting: false #wierd setting
-debug: false
+
+#other
+debug: true
+

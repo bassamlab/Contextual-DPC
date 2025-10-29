@@ -7,7 +7,6 @@ defaults:
   - experiments/base_drone_experiment  # points to your experiment config which overrides the above configuration
   - path/params
   - logging/default_logging
-  - sampling/sampling_default
   - _self_  # ensures config.yaml is loaded last (can override previous configs)
 
 # 2. Global parameters
