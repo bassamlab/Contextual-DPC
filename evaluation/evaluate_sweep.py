@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 sweep_visualize.py
 
@@ -10,8 +9,10 @@ Changes vs previous version:
 - If user provides param_x/param_y but many runs miss those parsed values, the script will try
   to extract parameter values from other sources (folder names, summary fields, or suffix matches).
 - Better logging / warnings so you can see why some runs were ignored.
+- Optional scientific notation for axis tick labels and cell annotations (enabled with --sci).
 
 Usage examples (same as before). See --help for options.
+python evaluation/evaluate_sweep.py --base outputs/multirun/2025-10-29_10-51-13 --param_x lambda_g --param_y lambda_sigma --metric drone0.[LOG-TRAC].tracking.abs_tracking_error --log_color --sci
 """
 from __future__ import annotations
 import argparse
@@ -19,13 +20,12 @@ import json
 import os
 import re
 from pathlib import Path
-from typing import Dict, List, Optional, Any, Tuple, Iterable, Counter
+from typing import Dict, List, Optional, Any, Tuple
 
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
 import yaml
-from collections import Counter
 from matplotlib.colors import LogNorm, SymLogNorm
 
 try:
@@ -47,9 +47,38 @@ def find_multirun_yaml(start: Path) -> Optional[Path]:
 
 
 def find_summary_files(base: Path, file_type: str = "jsonl") -> List[Path]:
-    pattern = "stats-summary.jsonl" if file_type == "jsonl" else "stats-summary.csv"
-    # allow stats dir directly under each run folder (typical Hydra multirun layout)
-    return list(base.rglob(f"*/stats/{pattern}"))
+    """
+    Find summary files. Supports:
+      - stats-summary.jsonl
+      - stats-summary.csv
+      - stats-summary-aggregated.csv  (new format)
+    The file_type parameter still prefers jsonl or csv, but aggregated files are always considered.
+    """
+    patterns = []
+    if file_type == "jsonl":
+        patterns.append("*/stats/stats-summary.jsonl")
+    elif file_type == "csv":
+        patterns.append("*/stats/stats-summary.csv")
+    # aggregated CSV may exist regardless of file_type; include it
+    patterns.append("*/stats/stats-summary-aggregated.csv")
+
+    # also include the other patterns as fallback so users who pass csv/jsonl don't miss anything
+    if file_type != "jsonl":
+        patterns.append("*/stats/stats-summary.jsonl")
+    if file_type != "csv":
+        patterns.append("*/stats/stats-summary.csv")
+
+    found = []
+    for pat in patterns:
+        found.extend(list(base.rglob(pat)))
+    # deduplicate preserving order
+    seen = set()
+    unique = []
+    for p in found:
+        if p not in seen:
+            unique.append(p)
+            seen.add(p)
+    return unique
 
 
 # -----------------------
@@ -111,6 +140,9 @@ def read_last_jsonl(path: Path) -> Optional[Dict[str, Any]]:
 
 
 def read_last_csv(path: Path) -> Optional[Dict[str, Any]]:
+    """
+    Read a conventional stats-summary.csv which is a single-row summary. Return dict of column->value for last row.
+    """
     try:
         df = pd.read_csv(path)
         if df.empty:
@@ -119,6 +151,49 @@ def read_last_csv(path: Path) -> Optional[Dict[str, Any]]:
         return {k: (None if pd.isna(v) else (v.item() if hasattr(v, "item") else v)) for k, v in row.items()}
     except Exception:
         return None
+
+
+def read_aggregated_csv(path: Path, agg_col_idx: int = 1) -> Optional[Dict[str, Any]]:
+    """
+    Parse stats-summary-aggregated.csv which has no header, each row:
+      metric_name, val0, val1, val2, ...
+    We pick the column at agg_col_idx if it exists and return mapping metric_name -> value (or None).
+    agg_col_idx is 0-based; default 1 corresponds to the second CSV column (commonly the mean).
+    """
+    try:
+        # Read without header, preserve strings so we can parse 'None' etc.
+        df = pd.read_csv(path, header=None, dtype=str, keep_default_na=False)
+    except Exception as e:
+        print(f"Failed to read aggregated CSV {path}: {e}")
+        return None
+
+    out: Dict[str, Any] = {}
+    for idx, row in df.iterrows():
+        if len(row) == 0:
+            continue
+        name = str(row.iloc[0]).strip()
+        # skip empty metric names
+        if name == "":
+            continue
+        value = None
+        try:
+            if agg_col_idx < len(row):
+                candidate = str(row.iloc[agg_col_idx]).strip()
+                val = try_numeric(candidate)
+                value = val
+            else:
+                # scan for the first numeric / non-empty column after the name
+                for j in range(1, len(row)):
+                    cand = str(row.iloc[j]).strip()
+                    if cand.lower() not in ("", "none", "nan"):
+                        val = try_numeric(cand)
+                        value = val
+                        break
+        except Exception:
+            value = None
+
+        out[name] = value
+    return out
 
 
 # -----------------------
@@ -215,11 +290,25 @@ def find_key_in_record(rec: Dict[str, Any], key: str) -> Optional[Any]:
     return None
 
 
-def build_dataframe(base: Path, param_x: str, param_y: str, metric: str, file_type: str = "jsonl") -> pd.DataFrame:
+def build_dataframe(base: Path, param_x: str, param_y: str, metric: str, file_type: str = "jsonl", agg_col_idx: int = 1) -> pd.DataFrame:
     files = find_summary_files(base, file_type=file_type)
     rows = []
     for f in files:
-        rec = read_last_jsonl(f) if file_type == "jsonl" else read_last_csv(f)
+        rec: Optional[Dict[str, Any]] = None
+        # choose reader based on filename / extension
+        fname = f.name.lower()
+        if "stats-summary-aggregated.csv" in fname:
+            agg_map = read_aggregated_csv(f, agg_col_idx=agg_col_idx)
+            if agg_map is None:
+                continue
+            # convert aggregated map into a record-like dict where metric names are keys
+            rec = agg_map
+        elif fname.endswith(".jsonl"):
+            rec = read_last_jsonl(f)
+        else:
+            # treat as conventional CSV summary
+            rec = read_last_csv(f)
+
         if not rec:
             continue
         run_folder = f.parent.parent  # stats/ -> run folder
@@ -291,7 +380,8 @@ def summarize_grid(df: pd.DataFrame, agg: str = "min") -> Optional[pd.DataFrame]
 
 def plot_heatmap(pivot: pd.DataFrame, param_x: str, param_y: str, metric: str,
                  x_order: Optional[List[Any]] = None, y_order: Optional[List[Any]] = None,
-                 out: Optional[Path] = None, log_color: bool = False):
+                 out: Optional[Path] = None, log_color: bool = False,
+                 sci: bool = False, sci_sig: int = 4, sci_limits: Tuple[int, int] = (-3, 3)):
     if pivot is None or pivot.empty:
         print("No grid data to plot.")
         return
@@ -346,11 +436,41 @@ def plot_heatmap(pivot: pd.DataFrame, param_x: str, param_y: str, metric: str,
                 print("Warning: no positive values found; cannot apply logarithmic color scale. Falling back to linear.")
                 norm = None
 
+    # Prepare annotation formatting
+    if sci:
+        annot_fmt = ("{:.%de}" % sci_sig)
+    else:
+        # general format with 4 significant figures by default
+        annot_fmt = "{:.4g}"
+
+    # Apply scientific tick formatting if requested
+    if sci:
+        try:
+            ax.ticklabel_format(style='sci', axis='both', scilimits=sci_limits, useMathText=True)
+        except Exception:
+            # older matplotlib implementations may not accept scilimits as list/tuple; ignore on failure
+            try:
+                ax.ticklabel_format(style='sci', axis='both', useMathText=True)
+            except Exception:
+                pass
+
     if _HAS_SEABORN:
         mask = np.isnan(data)
-        # seaborn.heatmap accepts 'norm' which is forwarded to matplotlib; only include if not None
+        # build annot matrix of formatted strings
+        annot = np.full(data.shape, "", dtype=object)
+        for i in range(data.shape[0]):
+            for j in range(data.shape[1]):
+                val = data[i, j]
+                if np.isnan(val):
+                    annot[i, j] = ""
+                else:
+                    try:
+                        annot[i, j] = annot_fmt.format(val)
+                    except Exception:
+                        # fallback to default
+                        annot[i, j] = "{:.4g}".format(val)
         kwargs = dict(mask=mask, ax=ax, cmap="viridis", cbar_kws={"label": metric},
-                      xticklabels=x_vals, yticklabels=y_vals, annot=True, fmt=".4g")
+                      xticklabels=x_vals, yticklabels=y_vals, annot=annot, fmt="")
         if norm is not None:
             kwargs["norm"] = norm
         sns.heatmap(data, **kwargs)
@@ -369,7 +489,11 @@ def plot_heatmap(pivot: pd.DataFrame, param_x: str, param_y: str, metric: str,
             for j in range(len(x_vals)):
                 val = data[i, j]
                 if not np.isnan(val):
-                    ax.text(j, i, f"{val:.4g}", ha="center", va="center", color="w", fontsize=8)
+                    try:
+                        s = annot_fmt.format(val)
+                    except Exception:
+                        s = "{:.4g}".format(val)
+                    ax.text(j, i, s, ha="center", va="center", color="w", fontsize=8)
 
     ax.set_xlabel(param_x or "param_x")
     ax.set_ylabel(param_y or "param_y")
@@ -402,16 +526,23 @@ def main():
     p.add_argument("--param_x", default=None, help="Hyperparameter name to use as X (e.g. lambda_g).")
     p.add_argument("--param_y", default=None, help="Hyperparameter name to use as Y (e.g. lambda_sigma).")
     p.add_argument("--metric", default="mean_position_error", help="Metric to visualize / minimize (default: mean_position_error)")
-    p.add_argument("--file", choices=["jsonl", "csv"], default="jsonl", help="Which summary file type to read (jsonl preferred)")
+    p.add_argument("--file", choices=["jsonl", "csv"], default="jsonl", help="Which summary file type to prefer (jsonl preferred). Aggregated CSV is auto-detected.")
     p.add_argument("--agg", choices=["min", "mean", "median"], default="min", help="Agg function if multiple runs per cell")
     p.add_argument("--out", default=None, help="Output image file path for heatmap (PNG). If omitted, opens plot window.")
     p.add_argument("--log_color", action="store_true", help="Use a logarithmic color scale for the heatmap (handles positives/negatives).")
+    p.add_argument("--agg_col", type=int, default=2, help="When reading stats-summary-aggregated.csv, pick this CSV column (1-based). Default=2 (second column, often the mean).")
+    p.add_argument("--sci", action="store_true", help="Format axis tick labels and cell annotations using scientific notation.")
+    p.add_argument("--sci_sig", type=int, default=4, help="Number of significant digits when formatting annotations in scientific notation (only used when --sci).")
+    p.add_argument("--sci_limits", nargs=2, type=int, default=[-3, 3], help="Two ints (min max) for scilimits used by matplotlib ticklabel_format (default: -3 3).")
     args = p.parse_args()
 
     base = Path(args.base)
     if not base.exists():
         print("Base path does not exist:", base)
         return
+
+    # convert user-facing 1-based agg_col to 0-based internal index
+    agg_col_idx = max(0, args.agg_col - 1)
 
     # Try to parse multirun.yaml first (for ordering / param lists)
     multirun_path = find_multirun_yaml(base)
@@ -453,7 +584,7 @@ def main():
     else:
         print(f"Using param_x={param_x}, param_y={param_y}")
 
-    df = build_dataframe(base, param_x or "", param_y or "", args.metric, file_type=args.file)
+    df = build_dataframe(base, param_x or "", param_y or "", args.metric, file_type=args.file, agg_col_idx=agg_col_idx)
     if df.empty:
         print("No summary files found under base path.")
         return
@@ -492,8 +623,10 @@ def main():
         y_order = [try_numeric(v) for v in param_values_map[param_y]]
 
     out_path = Path(args.out) if args.out else None
+    sci_limits_tuple = (args.sci_limits[0], args.sci_limits[1])
     plot_heatmap(pivot, param_x or "param_x", param_y or "param_y", args.metric,
-                 x_order=x_order, y_order=y_order, out=out_path, log_color=args.log_color)
+                 x_order=x_order, y_order=y_order, out=out_path, log_color=args.log_color,
+                 sci=args.sci, sci_sig=args.sci_sig, sci_limits=sci_limits_tuple)
 
     best = find_best(df)
     if best is None:
