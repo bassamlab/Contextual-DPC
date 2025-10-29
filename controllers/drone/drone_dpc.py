@@ -1,9 +1,9 @@
-# (Updated to accept sim_step/sim_time and forward them into DPC.solve_dpc_problem)
 import logging
 from experiments.custom_logger import CustomLogger as DataLogger
 from copy import deepcopy
 from typing import Optional, Tuple
 
+import os
 import numpy as np
 from controllers.base.dpc import DPC, DPCdata, DPCWeights
 from controllers.data_processing import (
@@ -225,8 +225,10 @@ class DroneDPC:
         #debug plot
         if self.ctrl.debug:
             try:
-                self.debug_plot(reference_trajectory,initial_inputs,initial_outputs,
-                                inputs,outputs,self.output_dim,output_matrix_past,output_matrix_future,)
+                # forward sim metadata to plotting for filename and logging
+                self.debug_plot(reference_trajectory, initial_inputs, initial_outputs,
+                                inputs, outputs, self.output_dim, output_matrix_past, output_matrix_future,
+                                sim_step=sim_step, sim_time=sim_time)
             except Exception:
                 self.logger.exception("debug_plot raised an exception; continuing without plot")
 
@@ -298,6 +300,8 @@ class DroneDPC:
             output_matrix_future=None,
             max_point_labels=20,
             annotate_points=True,
+            sim_step: Optional[int] = None,
+            sim_time: Optional[float] = None,
     ):
         """
         Improved debug plotting helper for 3D trajectories.
@@ -306,6 +310,8 @@ class DroneDPC:
         - Use only the first 3 rows of outputs/initial_outputs for X/Y/Z plotting.
         - Fallback to a 2D plot if fewer than 3 rows are present.
         - Guards when plotting sample matrices so we only index available columns.
+        - Saves the plot to self.data_logger.OUTPUT_FOLDER/trajectory_debug with sim_step (or sim_time) in filename.
+        - Ensures the initial (past) trajectory plotted has the same length as past sample trajectories by right-aligning the initial outputs if necessary.
         """
         try:
             # Convert to arrays
@@ -317,15 +323,71 @@ class DroneDPC:
             T_ini = ini.shape[1] if ini.ndim == 2 else 0
             T_out = out.shape[1] if out.ndim == 2 else 0
 
+            # If we have output_matrix_past, compute its implicit past length (T_p).
+            T_p = None
+            if output_matrix_past is not None and num_outputs > 0:
+                try:
+                    T_p = int(output_matrix_past.shape[0] // num_outputs)
+                except Exception:
+                    T_p = None
+
+            # Right-align initial_outputs into a padded array of length T_p when needed.
+            # We pad on the left by repeating the earliest available column so the most recent
+            # initial output aligns with the last column of the past-sample horizon.
+            if T_p is not None and T_p > T_ini and T_ini > 0:
+                pad_count = T_p - T_ini
+                # repeat the first column pad_count times on the left
+                first_col = ini[:, 0:1]
+                pad_block = np.repeat(first_col, pad_count, axis=1)
+                ini_padded = np.hstack([pad_block, ini])
+                self.logger.debug(
+                    "Right-aligned/padded initial_outputs to match output_matrix_past length",
+                    extra={"T_p": T_p, "old_T_ini": T_ini, "new_T_ini": ini_padded.shape[1], "sim_step": sim_step},
+                )
+            else:
+                # Either no past samples or already long enough
+                ini_padded = ini.copy() if T_ini > 0 else np.zeros((num_outputs, 0))
+
+            # Helper for saving
+            def _save_fig(fig_obj):
+                try:
+                    output_root = getattr(self.data_logger, "OUTPUT_FOLDER", None)
+                    if not output_root:
+                        # If no data_logger path, fallback to current working directory
+                        output_root = os.getcwd()
+                        self.logger.debug("data_logger has no OUTPUT_FOLDER; falling back to cwd",
+                                          extra={"cwd": output_root})
+                    subdir = os.path.join(output_root, "trajectory_debug")
+                    os.makedirs(subdir, exist_ok=True)
+                    if sim_step is not None:
+                        fname = f"trajectory_debug_step_{sim_step}.png"
+                    elif sim_time is not None:
+                        try:
+                            fname = f"trajectory_debug_time_{float(sim_time):.3f}.png"
+                        except Exception:
+                            fname = f"trajectory_debug_time_{sim_time}.png"
+                    else:
+                        fname = "trajectory_debug.png"
+                    fullpath = os.path.join(subdir, fname)
+                    fig_obj.savefig(fullpath, dpi=200)
+                    plt.close(fig_obj)
+                    self.logger.info("Saved debug plot",
+                                     extra={"path": fullpath, "sim_step": sim_step, "sim_time": sim_time})
+                except Exception:
+                    # If saving fails, log but don't raise
+                    self.logger.exception("Failed to save debug plot")
+
             # If there are fewer than 3 output rows, fall back to a 2D plot using
             # the first two rows instead of a 3D plot.
-            if ini.shape[0] < 3 or out.shape[0] < 3:
+            if ini_padded.shape[0] < 3 or out.shape[0] < 3:
                 fig = plt.figure(figsize=(8, 6))
                 ax = fig.add_subplot(111)
-                # Plot initial trajectory in 2D
-                if T_ini > 0:
-                    ax.plot(ini[0, :], ini[1, :], color="tab:blue", linewidth=1.8, label="Initial Outputs")
-                    ax.scatter(ini[0, :], ini[1, :], color="tab:blue", s=30, alpha=0.9)
+                # Plot initial trajectory in 2D (use padded ini)
+                T_ini_p = ini_padded.shape[1] if ini_padded.ndim == 2 else 0
+                if T_ini_p > 0:
+                    ax.plot(ini_padded[0, :], ini_padded[1, :], color="tab:blue", linewidth=1.8,
+                            label="Initial/Past Outputs")
+                    ax.scatter(ini_padded[0, :], ini_padded[1, :], color="tab:blue", s=30, alpha=0.9)
                 # Plot predicted outputs in 2D
                 if T_out > 0:
                     ax.plot(out[0, :], out[1, :], color="tab:orange", linewidth=2.0, label="Predicted Outputs")
@@ -344,22 +406,27 @@ class DroneDPC:
                 ax.set_title("2D Trajectory (fallback)")
                 ax.legend()
                 plt.tight_layout()
-                #plt.show() #todo make proper hydra config for plotting this and plotting to folder
+                # Save and close
+                _save_fig(fig)
                 return
 
             fig = plt.figure(figsize=(11, 8))
             ax = fig.add_subplot(111, projection="3d")
 
             # Use only the first 3 rows as X/Y/Z for plotting
-            ini_xyz = ini[:3, :]
+            ini_xyz = ini_padded[:3, :] if ini_padded.size else np.zeros((3, 0))
             out_xyz = out[:3, :]
+
+            # Recompute T_ini and T_out after potential padding
+            T_ini = ini_xyz.shape[1] if ini_xyz.ndim == 2 else 0
+            T_out = out_xyz.shape[1] if out_xyz.ndim == 2 else 0
 
             # Colormaps for initial vs predicted/out
             cmap = cm.get_cmap("plasma", max(4, T_ini + T_out))
             colors_ini = cmap(np.linspace(0.0, 0.45, max(1, T_ini)))
             colors_out = cmap(np.linspace(0.55, 1.0, max(1, T_out)))
 
-            # Plot initial trajectory segments and scatter (if present)
+            # Plot initial/past trajectory segments and scatter (if present)
             if T_ini > 0:
                 for i in range(max(0, T_ini - 1)):
                     ax.plot(
@@ -376,7 +443,7 @@ class DroneDPC:
                     color=colors_ini,
                     s=30,
                     depthshade=True,
-                    label="Initial Outputs",
+                    label="Initial/Past Outputs",
                     alpha=0.9,
                 )
 
@@ -439,9 +506,12 @@ class DroneDPC:
 
             # Plot samples from output_matrix_past (if provided)
             if output_matrix_past is not None:
-                T_p = output_matrix_past.shape[0] // num_outputs if num_outputs > 0 else 0
+                try:
+                    T_p_local = int(output_matrix_past.shape[0] // num_outputs) if num_outputs > 0 else 0
+                except Exception:
+                    T_p_local = 0
                 for i in range(output_matrix_past.shape[1]):
-                    traj = output_matrix_past[:, i].reshape(T_p, num_outputs)
+                    traj = output_matrix_past[:, i].reshape(T_p_local, num_outputs)
                     if traj.shape[1] >= 3:
                         ax.plot(traj[:, 0], traj[:, 1], traj[:, 2], color="gray", alpha=0.35, linewidth=0.8,
                                 label="_nolegend_" if i > 0 else "Past Samples")
@@ -512,7 +582,8 @@ class DroneDPC:
             ax.legend(handles=legend_elements, loc="upper left", bbox_to_anchor=(0.0, 1.0))
 
             plt.tight_layout()
-            plt.show()
+            # save and close instead of plt.show()
+            _save_fig(fig)
         except Exception:
             # Catch anything plotting-related and report, don't raise to caller
-            logging.getLogger(__name__).exception("debug_plot failed")
+            self.logger.exception("debug_plot failed")
