@@ -2,7 +2,7 @@ import sys
 import importlib
 import hydra
 from omegaconf import DictConfig, OmegaConf
-from .drone_new import AVAILABLE_EXPERIMENTS
+from experiments.drone_new import AVAILABLE_EXPERIMENTS
 
 
 @hydra.main(config_path="config", config_name="config", version_base=None)
