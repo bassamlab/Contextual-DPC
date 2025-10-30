@@ -46,7 +46,7 @@ path_sampling:
   distribution:
     name: gaussian
     params:
-      sigma: 1.0
+      reference_score: 1.0
   percentile_scale: 50.0
   clip_percentiles: [1.0, 99.0]
   stochastic: false
