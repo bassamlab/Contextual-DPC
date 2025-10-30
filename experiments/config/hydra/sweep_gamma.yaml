@@ -1,0 +1,10 @@
+# This file stores the default sweep values that you want to run by default.
+# The keys are full config keys (as you would pass on the CLI).
+sweeper:
+  params:
+    controller.lambda_g: 0.001,0.01,0.1
+    controller.lambda_sigma: 1e3,1e4
+
+sweep:
+  dir: ./outputs/multirun/${now:%Y-%m-%d_%H-%M-%S} #file folder
+  subdir: lambda_g=${controller.lambda_g}_lambda_sigma=${controller.lambda_sigma} #Naming using number notation

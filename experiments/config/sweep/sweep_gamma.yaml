@@ -1,8 +1,0 @@
-# This file stores the default sweep values that you want to run by default.
-# The keys are full config keys (as you would pass on the CLI).
-sweep:
-  overrides:
-    controller.lambda_g: [0.001, 0.01, 0.1]
-    controller.lambda_sigma: [1e3, 1e4]
-    # add more keys you want to sweep, e.g.
-    # controller.kp: [0.1, 0.2]

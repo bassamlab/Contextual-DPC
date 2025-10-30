@@ -1,4 +1,7 @@
 # conf/config.yaml
+hydra:
+  run:
+    dir: ./outputs/single/${now:%Y-%m-%d_%H-%M-%S}
 
 # 1. Defaults list (order matters; first included configs can be overridden by later ones)
 defaults:
@@ -7,7 +10,7 @@ defaults:
   - experiments/base_drone_experiment  # points to your experiment config which overrides the above configuration
   - path/params
   - logging/default_logging
-  - sweep/sweep_gamma
+  - hydra/sweep_gamma
   - _self_  # ensures config.yaml is loaded last (can override previous configs)
 
 # 2. Global parameters
@@ -26,11 +29,3 @@ experiment:
   mode: "config"         # "config" or "interactive" #CollectPEData
   name: "ClosedLoopPrediction"  # name of the experiment class to run (e.g. DeePCprediction, ClosedLoopPrediction, BaseDroneExperiment)
 
-#directory settings and multirun file
-hydra:
-  run:
-    dir: ./outputs/single/${now:%Y-%m-%d_%H-%M-%S}
-  sweep:
-    dir: ./outputs/multirun/${now:%Y-%m-%d_%H-%M-%S} #file folder
-    subdir: lambda_g=${controller.lambda_g}_lambda_sigma=${controller.lambda_sigma} #Naming using number notation
-    #subdir: lambda_g=${sci:${controller.lambda_g},3}_lambda_sigma=${sci:${controller.lambda_sigma},3} #Naming using scientific notation
