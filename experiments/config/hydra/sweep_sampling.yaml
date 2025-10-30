@@ -1,0 +1,11 @@
+# This file stores the default sweep values that you want to run by default.
+# The keys are full config keys (as you would pass on the CLI).
+sweeper:
+  params:
+    controller.path_sampling.distribution.name: gaussian,laplace,exponential,inverse_linear,softmax_temperature,identity
+    controller.path_sampling.distribution.params.sigma: 0.01,0.05,0.1,0.15,0.2,0.25,0.3,0.35,0.4
+
+#na
+sweep:
+  dir: ./outputs/multirun/${now:%Y-%m-%d_%H-%M-%S} #file folder
+  subdir: name=${controller.path_sampling.distribution.name}_sigma=${controller.path_sampling.distribution.params.sigma}

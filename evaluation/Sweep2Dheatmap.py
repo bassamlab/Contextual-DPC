@@ -1,22 +1,21 @@
 #!/usr/bin/env python3
 """
-sweep_visualize.py
+Sweep2Dheatmap.py
 
-Improved sweep visualizer with robust parameter detection and fallback behavior.
+Improved sweep visualizer with robust parameter detection and flexible multirun selection.
 
-Notable recent changes:
-- Support for stats-summary-aggregated.csv (with header) and ability to pick named column (e.g. "mean").
-- CLI option --agg_field to choose the summary column name (default: "mean").
-- CLI option --agg_col still available for 1-based index fallback when header/field not present.
-- Robust matching from metric name -> record key (handles bracketed tags like [LOG-TRAC]).
-- Scientific formatting options for axis ticks and annotations (--sci).
+Notes:
+- Use --list to print candidate multirun dirs, detected sweep params (from multirun.yaml),
+  inferred param keys from run folder names, and available metric keys from a sample summary file.
+  This is intended to help debug missing param_x/param_y/metric problems.
+- The default metric (when --metric is not provided) is set to:
+    drone0.[LOG-TRAC].tracking.err_x
+  You can override it with --metric "<metric-key>".
 """
 from __future__ import annotations
 import argparse
 import json
-import os
 import re
-import csv
 from pathlib import Path
 from typing import Dict, List, Optional, Any, Tuple
 
@@ -42,6 +41,114 @@ def find_multirun_yaml(start: Path) -> Optional[Path]:
         if candidate.exists():
             return candidate
     return None
+
+
+def list_multirun_dirs(base: Path) -> List[Path]:
+    """
+    Return a list of candidate multirun directories.
+
+    The function will:
+      - If base itself contains multirun.yaml, return [base].
+      - Otherwise, look at immediate children of base and return those that contain multirun.yaml.
+      - If none found, do a shallow recursive search for multirun.yaml and return their parent dirs.
+    """
+    if (base / "multirun.yaml").exists():
+        return [base]
+
+    candidates = []
+    try:
+        for p in sorted(base.iterdir(), reverse=True):
+            if p.is_dir() and (p / "multirun.yaml").exists():
+                candidates.append(p)
+    except Exception:
+        pass
+
+    if candidates:
+        return candidates
+
+    # fallback: recursive search but limit depth to avoid pathological scans
+    found = []
+    try:
+        for f in base.rglob("multirun.yaml"):
+            parent = f.parent
+            if parent not in found:
+                found.append(parent)
+    except Exception:
+        pass
+    # sort by directory name descending (timestamps like YYYY-mm-dd_HH-MM-SS sort lexicographically)
+    found_sorted = sorted(found, key=lambda p: p.name, reverse=True)
+    return found_sorted
+
+
+# -----------------------
+# Run-name matching
+# -----------------------
+def matches_run_name(candidate_dir: Path, run_name: str) -> bool:
+    """
+    Decide if candidate_dir matches run_name. Matching rules:
+      - substring match against directory name
+      - substring match against hydra.sweep.subdir string in multirun.yaml
+      - substring match against hydra.overrides.task entries (if present)
+    """
+    rn = run_name.lower()
+    if rn in candidate_dir.name.lower():
+        return True
+
+    multirun_yaml = candidate_dir / "multirun.yaml"
+    if not multirun_yaml.exists():
+        return False
+
+    try:
+        doc = yaml.safe_load(multirun_yaml.open("r", encoding="utf-8"))
+    except Exception:
+        return False
+
+    subdir = doc.get("hydra", {}).get("sweep", {}).get("subdir")
+    if isinstance(subdir, str) and rn in subdir.lower():
+        return True
+
+    overrides = doc.get("hydra", {}).get("overrides", {}).get("task", []) or []
+    for o in overrides:
+        if isinstance(o, str) and rn in o.lower():
+            return True
+
+    # If subdir defines key=value pairs like name=..., also check values individually
+    if isinstance(subdir, str):
+        for m in re.finditer(r'([^_=\/\s]+)=\$\{([^}]+)\}', subdir):
+            left, inside = m.group(1), m.group(2)
+            if rn in left.lower() or rn in inside.lower():
+                return True
+
+    return False
+
+
+def select_multirun_dir(base: Path, n_before: int = 0, run_name: Optional[str] = None) -> Optional[Path]:
+    """
+    Select a multirun directory given the base path and selection method.
+
+    - If base contains multirun.yaml -> return base.
+    - Else find candidate multirun dirs under base.
+    - If run_name provided, filter candidates by matches_run_name(run_name).
+    - Choose the candidate at index n_before from the sorted (newest-first) candidates.
+    """
+    candidates = list_multirun_dirs(base)
+    if not candidates:
+        return None
+
+    # filter by run_name if provided
+    if run_name:
+        filtered = [c for c in candidates if matches_run_name(c, run_name)]
+        if not filtered:
+            # No filtered matches; return None to let caller know
+            return None
+        candidates = filtered
+
+    # candidates are sorted newest-first already by list_multirun_dirs
+    if n_before < 0:
+        return None
+    if n_before >= len(candidates):
+        return None
+    return candidates[n_before]
 
 
 def find_summary_files(base: Path, file_type: str = "jsonl") -> List[Path]:
@@ -82,16 +189,31 @@ def find_summary_files(base: Path, file_type: str = "jsonl") -> List[Path]:
 # -----------------------
 # Parse helpers
 # -----------------------
-FOLDER_KV_RE = re.compile(r'([A-Za-z0-9_.\-]+)=([^_\/]+)')  # matches key=value in folder names
-
-
+# Note: robust parse that splits combined tokens like "name=exponential_sigma=0.01"
 def parse_params_from_path(path: Path) -> Dict[str, str]:
+    """
+    Robustly parse key=value pairs from path parts.
+
+    Handles cases where a single path part contains multiple key=value pairs joined by underscores,
+    e.g. 'name=exponential_sigma=0.01' -> {'name': 'exponential', 'sigma': '0.01'}.
+
+    It also supports plain key=value path parts (without underscores) and multiple path components.
+    """
     params: Dict[str, str] = {}
     for part in reversed(path.parts):
-        for m in FOLDER_KV_RE.finditer(part):
-            k, v = m.group(1), m.group(2)
-            params[k] = v
+        # split on underscores to separate tokens like "name=exponential" and "sigma=0.01"
+        tokens = str(part).split("_")
+        for tok in tokens:
+            if "=" in tok:
+                k, v = tok.split("=", 1)
+                k = k.strip()
+                v = v.strip()
+                if k:
+                    params[k] = v
     return params
+
+
+FOLDER_KV_RE = re.compile(r'([A-Za-z0-9_.\-]+)=([^_\/]+)')  # fallback regex (retained for other uses)
 
 
 def try_numeric(s: Any):
@@ -602,10 +724,10 @@ def find_best(df: pd.DataFrame) -> Optional[pd.Series]:
 # -----------------------
 def main():
     p = argparse.ArgumentParser(description="Visualize 2D hyperparameter sweep and return best (lowest) metric.")
-    p.add_argument("--base", required=True, help="Base sweep folder (e.g. outputs/multirun/DATE_TIME)")
+    p.add_argument("--base", default="outputs/multirun", help="Base path containing multirun dirs (e.g. outputs/multirun) or a specific multirun folder (e.g. outputs/multirun/2025-10-30_13-56-06).")
     p.add_argument("--param_x", default=None, help="Hyperparameter name to use as X (e.g. lambda_g).")
     p.add_argument("--param_y", default=None, help="Hyperparameter name to use as Y (e.g. lambda_sigma).")
-    p.add_argument("--metric", default="mean_position_error", help="Metric to visualize / minimize (default: mean_position_error)")
+    p.add_argument("--metric", default="drone0.[LOG-TRAC].tracking.abs_tracking_error", help="Metric to visualize / minimize (default: drone0.[LOG-TRAC].tracking.err_x).")
     p.add_argument("--file", choices=["jsonl", "csv"], default="jsonl", help="Which summary file type to prefer (jsonl preferred). Aggregated CSV is auto-detected.")
     p.add_argument("--agg", choices=["min", "mean", "median"], default="min", help="Agg function if multiple runs per cell")
     p.add_argument("--out", default=None, help="Output image file path for heatmap (PNG). If omitted, opens plot window.")
@@ -615,6 +737,12 @@ def main():
     p.add_argument("--sci", action="store_true", help="Format axis tick labels and cell annotations using scientific notation.")
     p.add_argument("--sci_sig", type=int, default=4, help="Number of significant digits when formatting annotations in scientific notation (only used when --sci).")
     p.add_argument("--sci_limits", nargs=2, type=int, default=[-3, 3], help="Two ints (min max) for scilimits used by matplotlib ticklabel_format (default: -3 3).")
+    p.add_argument("--list", action="store_true", help="List candidate multirun dirs, detected sweep parameters and available metric keys (for debugging parameter/metric detection).")
+
+    sel = p.add_mutually_exclusive_group()
+    sel.add_argument("--n-before", type=int, default=0, help="Select the N-th run before the latest (0 = latest, 1 = previous, ...). Default=0.")
+    sel.add_argument("--run-name", type=str, default=None, help="Select run by name substring. Matches directory name, hydra.sweep.subdir, or hydra.overrides.task entries in multirun.yaml.")
+
     args = p.parse_args()
 
     base = Path(args.base)
@@ -622,24 +750,104 @@ def main():
         print("Base path does not exist:", base)
         return
 
-    # convert user-facing 1-based agg_col to 0-based internal index
-    agg_col_idx = max(0, args.agg_col - 1)
-    agg_field = args.agg_field
+    # select multirun dir according to user's choice
+    selected = select_multirun_dir(base, n_before=args.n_before, run_name=args.run_name)
+    if selected is None:
+        if args.run_name:
+            print(f"No multirun directory under {base} matched run-name '{args.run_name}'.")
+        else:
+            print(f"No multirun directory found under {base} for n-before={args.n_before}.")
+        return
 
-    multirun_path = find_multirun_yaml(base)
+    print(f"Using multirun directory: {selected}")
+    multirun_path = selected / "multirun.yaml"
     ordered_params: List[str] = []
     param_values_map: Dict[str, List[Any]] = {}
-    if multirun_path:
+    if multirun_path.exists():
         try:
             ordered_params, param_values_map = parse_multirun_yaml(multirun_path)
-            print(f"Found multirun.yaml at {multirun_path}; detected ordered params: {ordered_params}")
+            print(f"Found multirun.yaml at {multirun_path}; detected ordered params from YAML: {ordered_params}")
         except Exception as e:
             print(f"Failed to parse multirun.yaml: {e}")
+    else:
+        # fallback: try to find any multirun.yaml up the tree
+        multirun_found = find_multirun_yaml(selected)
+        if multirun_found:
+            try:
+                ordered_params, param_values_map = parse_multirun_yaml(multirun_found)
+                print(f"Found multirun.yaml at {multirun_found}; detected ordered params from YAML: {ordered_params}")
+            except Exception as e:
+                print(f"Failed to parse multirun.yaml: {e}")
+
+    # If user only wants to inspect available params/metrics, print helpful diagnostics and exit.
+    if args.list:
+        print("\nCandidate multirun directories (newest-first):")
+        cand_dirs = list_multirun_dirs(base)
+        for i, d in enumerate(cand_dirs):
+            tag = "(selected)" if d == selected else ""
+            print(f"  [{i}] {d} {tag}")
+
+        print("\nParameters declared in multirun.yaml (ordered):")
+        if ordered_params:
+            for k in ordered_params:
+                print(f"  - {k}: values = {param_values_map.get(k)}")
+        else:
+            print("  (none detected in multirun.yaml)")
+
+        # Aggregate param keys found from run folder names under the selected multirun dir
+        print("\nParameter keys discovered from run folder names (sample):")
+        files = find_summary_files(selected, file_type=args.file)
+        folder_keys = {}
+        for f in files[:500]:
+            parsed = parse_params_from_path(f.parent.parent)
+            for k, v in parsed.items():
+                folder_keys.setdefault(k, set()).add(v)
+        if folder_keys:
+            for k, vs in sorted(folder_keys.items()):
+                sample_vals = list(sorted(vs))[:10]
+                print(f"  - {k}: {len(vs)} unique values, sample -> {sample_vals}")
+        else:
+            print("  (no key=value pairs found in run folder names)")
+
+        # Show metric keys from the first non-empty summary file
+        print("\nAvailable metric/summary keys from a sample summary file:")
+        sample_rec = None
+        files = find_summary_files(selected, file_type=args.file)
+        for f in files:
+            fname = f.name.lower()
+            if "stats-summary-aggregated.csv" in fname:
+                rec = read_aggregated_csv(f, agg_col_idx=max(0, args.agg_col - 1), agg_field=args.agg_field)
+                if rec:
+                    sample_rec = rec
+                    break
+            elif fname.endswith(".jsonl"):
+                rec = read_last_jsonl(f)
+                if rec:
+                    sample_rec = rec
+                    break
+            else:
+                rec = read_last_csv(f)
+                if rec:
+                    sample_rec = rec
+                    break
+        if sample_rec:
+            keys = list(sample_rec.keys())
+            print(f"  Found {len(keys)} keys. Showing first 50:")
+            for k in keys[:50]:
+                print(f"    - {k}")
+        else:
+            print("  No usable summary records found under selected multirun dir.")
+
+        print("\nHints:")
+        print(" - If your param values appear in run folder names like 'name=gaussian_sigma=0.1', you can reference")
+        print("   them as --param_x name and --param_y sigma (or use full dotted names if present in summary records).")
+        print(" - If your metric is not the default, use --metric with one of the keys listed above.")
+        return
 
     param_x = args.param_x
     param_y = args.param_y
     if (param_x is None) or (param_y is None):
-        detected = detect_top_varying_params(base, file_type=args.file, top_k=2)
+        detected = detect_top_varying_params(selected, file_type=args.file, top_k=2)
         if detected and (param_x is None and param_y is None):
             if len(detected) >= 2:
                 param_x, param_y = detected[0], detected[1]
@@ -662,9 +870,13 @@ def main():
     else:
         print(f"Using param_x={param_x}, param_y={param_y}")
 
-    df = build_dataframe(base, param_x or "", param_y or "", args.metric, file_type=args.file, agg_col_idx=agg_col_idx, agg_field=agg_field)
+    # convert user-facing 1-based agg_col to 0-based internal index
+    agg_col_idx = max(0, args.agg_col - 1)
+    agg_field = args.agg_field
+
+    df = build_dataframe(selected, param_x or "", param_y or "", args.metric, file_type=args.file, agg_col_idx=agg_col_idx, agg_field=agg_field)
     if df.empty:
-        print("No summary files found under base path.")
+        print("No summary files found under selected multirun path.")
         return
 
     df["metric"] = pd.to_numeric(df["metric"], errors="coerce")
