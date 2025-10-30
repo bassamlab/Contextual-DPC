@@ -1,4 +1,3 @@
-import sys
 import importlib
 import hydra
 from omegaconf import DictConfig, OmegaConf
@@ -9,11 +8,9 @@ from experiments.drone_new import AVAILABLE_EXPERIMENTS
 def main(cfg: DictConfig) -> None:
     """
     Loads configuration (merging dataclass, YAML, CLI), selects and starts experiment.
-    Selection behavior:
-      - If cfg.experiment.mode == "interactive" (or cfg.experiment.name == "console"):
-          show an interactive numbered menu to select an experiment.
-      - Otherwise, use cfg.experiment.name to pick the experiment class by name.
-    The selected class will be instantiated with the full cfg and its .run() method will be called.
+
+    Interactive selection has been removed. The experiment must be selected by name
+    via cfg.experiment.name (from the config file or CLI override).
     """
     # normalize config access
     cfg_exp = {}
@@ -23,45 +20,11 @@ def main(cfg: DictConfig) -> None:
     mode = cfg_exp.get("mode", "config")
     name = cfg_exp.get("name", None)
 
-    # If user asks for interactive selection or name explicitly set to "console"
-    if mode == "interactive" or (isinstance(name, str) and name.lower() == "console"):
-        names = sorted(AVAILABLE_EXPERIMENTS.keys())
-        print("Select an experiment to run:")
-        for i, n in enumerate(names, start=1):
-            print(f"  {i}. {n}")
-        try:
-            choice = input("Enter number or name: ").strip()
-        except EOFError:
-            print("No interactive input available (EOF). Exiting.")
-            sys.exit(1)
-
-        # accept number or name
-        sel_name = None
-        if choice.isdigit():
-            idx = int(choice) - 1
-            if 0 <= idx < len(names):
-                sel_name = names[idx]
-        else:
-            # accept exact name or case-insensitive match
-            if choice in AVAILABLE_EXPERIMENTS:
-                sel_name = choice
-            else:
-                # try case-insensitive match
-                for n in names:
-                    if n.lower() == choice.lower():
-                        sel_name = n
-                        break
-
-        if sel_name is None:
-            print("Invalid selection. Exiting.")
-            sys.exit(1)
-        chosen = sel_name
-    else:
-        if not name:
-            raise RuntimeError(
-                "No experiment selected. Set cfg.experiment.name in config or use mode: interactive."
-            )
-        chosen = name
+    if not name:
+        raise RuntimeError(
+            "No experiment selected. Set cfg.experiment.name in config (interactive mode is disabled)."
+        )
+    chosen = name
 
     # get class from mapping
     experiment_cls = AVAILABLE_EXPERIMENTS.get(chosen)
