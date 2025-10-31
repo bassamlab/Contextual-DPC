@@ -15,28 +15,26 @@ class DeePCprediction(BaseDroneExperiment):
 
     - end_experiment
     """
+    name = 'DPC_path_prediction'
 
-    def __init__(self, cfg):
-        super().__init__(cfg)
+    def __init__(self, cfg, preloaded_data):
+        super().__init__(cfg, preloaded_data)
         self.ctrl = self.cfg.controller
-
         self.test_input_matrix = []
         self.test_output_matrix = []
 
-        self.train_frac = 0.8
-        self.max_test_points = 500
-        self.sample_step = 5
 
     def run(self):
         self.setup_logger()
         self.setup_data_and_planner()
         self.split_data()
-        self.planner = DroneDPC(self.train_raw, self.cfg, logger=self.run_logger, data_logger=self.data_logger)
+        self.planner = DroneDPC(self.train_raw, self.cfg, logger=self.log, data_logger=self.data_logger)
         self.save_training_matrices()
         self.setup_test_matrices()
+        self.data_logger.add_tracked_stats(['[PRED_EXP] metrics'])
         pred, meas, input, outputs, indices, examples_for_plot = self.main_loop()
         self.post_processing(pred, meas, input, outputs, indices)
-
+        self.data_logger.save_stats() # only save custom logging and not
 
     def split_data(self):
         """splits data into training and test data """
@@ -44,11 +42,11 @@ class DeePCprediction(BaseDroneExperiment):
         init_h = int(ctrl.initialization_horizon)
         pred_h = int(ctrl.prediction_horizon)
         N = self.data.shape[0]  # check length of the path
-        self.train_len = int(floor(N * self.train_frac))
+        self.train_len = int(floor(N * self.cfg.experiments.train_frac))
         if N - self.train_len < (init_h + pred_h):
             raise ValueError("Not enough test data after splitting: reduce train_frac or add more data")
 
-        test_len = min(N - self.train_len - init_h, self.max_test_points)  # setting an upper bound to the data in the test set
+        test_len = min(N - self.train_len - init_h, self.cfg.experiments.max_test_points)  # setting an upper bound to the data in the test set
         self.train_raw = self.data[:self.train_len, :]
         self.test_raw = self.data[self.train_len:self.train_len + test_len, :]  # include overlap so we can build the first initial window
 
@@ -103,7 +101,7 @@ class DeePCprediction(BaseDroneExperiment):
         indices = []
         examples_for_plot = []
 
-        for t_rel in range(test_start_row, test_end_row, self.sample_step):
+        for t_rel in range(test_start_row, test_end_row, self.cfg.experiments.sample_step):
             init_window = self.test_raw[t_rel - init_h:t_rel, :]  # shape (init_h, features)
             future_window = self.test_raw[t_rel:t_rel + pred_h, :]  # shape (pred_h, features)
 
@@ -176,6 +174,7 @@ class DeePCprediction(BaseDroneExperiment):
         overall_rmse = np.sqrt(np.mean(err ** 2))
         overall_mae = np.mean(np.abs(err))
 
+
         metrics = {
             "rmse_per_axis": rmse_per_axis.tolist(),
             "mae_per_axis": mae_per_axis.tolist(),
@@ -184,7 +183,4 @@ class DeePCprediction(BaseDroneExperiment):
             "num_examples": int(predicted_arr.shape[0]),
         }
 
-        # Save metrics to JSON
-        metrics_path = os.path.join(self.output_folder, "metrics.json")
-        with open(metrics_path, "w") as fh:
-            json.dump(metrics, fh, indent=2)
+        self.data_logger.stats_log({'[PRED_EXP] metrics':metrics})

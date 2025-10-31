@@ -1,0 +1,20 @@
+#Controller parameters
+simulation_freq_hz: 1000
+control_freq_hz: 250
+planner_freq_hz: 50
+
+#plotting & results
+gui: false
+record_video: false
+user_debug_gui: false
+output_folder: "results"
+colab: false
+plot: true
+
+#simulation
+num_drones: 1
+
+#Prediction parameters
+train_frac: 0.8
+max_test_points: 200
+sample_step: 5

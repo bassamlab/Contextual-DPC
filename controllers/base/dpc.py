@@ -71,7 +71,7 @@ class DPC:
         self.data_logger = data_logger
         # Guard the optional data_logger (do not assume it's provided)
         if self.data_logger is not None and hasattr(self.data_logger, "add_tracked_stats"):
-            self.data_logger.add_tracked_stats(['[DPC] solution type', '[DPC] Problem solve time',
+            self.data_logger.add_tracked_stats(['[DPC] Solution type', '[DPC] Problem solve time',
                                                 '[DPC] Online sampling solve-ability', '[DPC] solve-ability'])
         self.debug = debug
         self.config = config
