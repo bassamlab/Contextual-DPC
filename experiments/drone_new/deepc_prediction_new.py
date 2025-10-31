@@ -31,9 +31,11 @@ class DeePCprediction(BaseDroneExperiment):
         self.planner = DroneDPC(self.train_raw, self.cfg, logger=self.log, data_logger=self.data_logger)
         self.save_training_matrices()
         self.setup_test_matrices()
+        # register metrics time-series container in the data logger
         self.data_logger.add_tracked_stats(['[PRED_EXP] metrics'])
         pred, meas, input, outputs, indices, examples_for_plot = self.main_loop()
         self.post_processing(pred, meas, input, outputs, indices)
+        # let data_logger generate prediction plots / csvs and write aggregated stats
         self.data_logger.save_stats() # only save custom logging and not
 
     def split_data(self):
@@ -137,14 +139,50 @@ class DeePCprediction(BaseDroneExperiment):
             preds = np.vstack([x_pred, y_pred, z_pred])[:num_outputs, :]
             trues = future_window[:, num_inputs:num_inputs + num_outputs].T.copy()  # (num_outputs, pred_h)
 
+            # compute the global start index for these predictions (map to original data)
+            global_start = t_rel + (self.train_len - init_h)
+
             predicted_list.append(preds)
             measured_list.append(trues)
             init_inputs_list.append(initial_inputs)
             init_outputs_list.append(initial_outputs)
             # map to original-data row index of prediction start
-            indices.append(t_rel + (self.train_len - init_h))
+            indices.append(global_start)
 
-            #computing results
+            # Log per-step predicted vs measured to the data logger so it can produce plots and per-step CSVs
+            # Use data_logger.log_prediction if available. Log each timestep in the prediction horizon.
+            try:
+                if hasattr(self, "data_logger") and hasattr(self.data_logger, "log_prediction"):
+                    # we expect num_outputs >= 3 (x,y,z). If more/less, take the first 3 or pad/truncate accordingly.
+                    for k in range(preds.shape[1]):
+                        # predicted column and measured column for step k
+                        pred_k = preds[:, k]
+                        meas_k = trues[:, k]
+                        # reference (if available) - reference_traj has same shape as trues
+                        ref_k = reference_traj[:, k] if reference_traj is not None else None
+                        # step index in original data space
+                        step_idx = int(global_start + k)
+                        # ensure sequences are length 3 for logger (it converts to float)
+                        def _to_triplet(arr):
+                            arr = np.asarray(arr, dtype=float)
+                            if arr.size >= 3:
+                                return arr[:3]
+                            elif arr.size == 2:
+                                return [float(arr[0]), float(arr[1]), 0.0]
+                            elif arr.size == 1:
+                                return [float(arr[0]), 0.0, 0.0]
+                            else:
+                                return [0.0, 0.0, 0.0]
+                        p_trip = _to_triplet(pred_k)
+                        m_trip = _to_triplet(meas_k)
+                        r_trip = _to_triplet(ref_k) if ref_k is not None else None
+                        # drone index is 0 here (single-drone experiment); change if multi-drone support is needed
+                        self.data_logger.log_prediction(predicted=p_trip, measured=m_trip, reference=r_trip, step=step_idx, drone=0)
+            except Exception as e:
+                # don't let logging failures stop the experiment; print a warning
+                print(f"[DeePCprediction] Warning: failed to log predictions to data_logger at start {global_start}: {e}")
+
+            #computing results (kept for backward-compatible metrics logging)
             err = preds - trues
             rmse_per_axis = np.mean(err**2, axis=1)
             mae_per_axis = np.mean(np.abs(err), axis=1)

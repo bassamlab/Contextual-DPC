@@ -17,4 +17,4 @@ num_drones: 1
 #Prediction parameters
 train_frac: 0.8
 max_test_points: 200
-sample_step: 5
+sample_step: 10
