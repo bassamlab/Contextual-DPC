@@ -40,6 +40,7 @@ from copy import deepcopy
 
 # Internal
 from controller.base.dpc import DPC, dpc_data
+from controller.base.select_dpc import SelectDPC
 from controller.vehicle.configs import vehicle_dpc_config
 from controller.vehicle.vehicle_data_processing import (
     align_vehicle_data,
@@ -308,12 +309,20 @@ class VehicleDPC:
         self.predicted_x = None
         self.predicted_y = None
         self.debug = debug
-        self.dpc = DPC(
-            debug=False,
-            data=data_matrix,
-            config=config,
-            constraint_callback=self.vehicle_constraints,
-        )
+        match config.SAMPLING:
+            case "select_dpc":
+                self.dpc = SelectDPC(debug=False,
+                    data=data_matrix,
+                    config=config,
+                    constraint_callback=self.vehicle_constraints,
+                )
+            case _:
+                self.dpc = DPC(
+                    debug=False,
+                    data=data_matrix,
+                    config=config,
+                    constraint_callback=self.vehicle_constraints,
+                )
 
         self.drawn_waypoints = []
 
@@ -401,7 +410,7 @@ class VehicleDPC:
                 if states["linear_vel_x"] < self.config.MIN_SPEED
                 else 0.0
             )
-            return 0.0, self.last_acceleration, None, None, None, None, None, None, None, None
+            return 0.0, self.last_acceleration, None, None, None, None, None, None, None, None, None
 
         # Check for the correct waypoint initialization
         if waypoints is not None:
@@ -474,9 +483,7 @@ class VehicleDPC:
         (
             inputs,
             outputs,
-            trajectory_weights,
-            output_matrix_past,
-            output_matrix_future,
+            diagnostics
         ) = self.dpc.solve_dpc_problem(
             reference_trajectory[:, 1:], initial_inputs, initial_outputs
         )
@@ -486,8 +493,8 @@ class VehicleDPC:
                 initial_outputs,
                 reference_trajectory,
                 outputs,
-                trajectory_weights,
-                output_matrix_future,
+                diagnostics["trajectory_weights"],
+                diagnostics["output_matrix_future"],
             )
 
         if self.config.NORMALIZATION:
@@ -548,7 +555,8 @@ class VehicleDPC:
             self.predicted_x,
             self.predicted_y,
             deepc_vel,
-            predicted_yaw
+            predicted_yaw,
+            diagnostics,
         )
 
     def calc_ref_trajectory_kinematic(

@@ -70,9 +70,11 @@ def run(sim_config=RoboRacerConfig, planner_config=vehicle_dpc_config()):
     tracking_error, prediction_error, computation_time, trajectory = [], [], [], []
     measurements = [[], [], [], []]
     references = [[], [], [], []]
+    condition_values = []
+    smin = []
     mpc_pred_x = mpc_pred_y = mpc_ref_x = mpc_ref_y = mpc_ref_v = mpc_ref_yaw = None
 
-    while not done and laptime < duration_sec:
+    while laptime < duration_sec:
         if i % 10 == 0:
             if all(v is not None for v in [mpc_pred_x, mpc_pred_y, mpc_ref_x, mpc_ref_y]):
                 mpc_meas_x = true_obs["agent_0"]["pose_x"]
@@ -91,10 +93,12 @@ def run(sim_config=RoboRacerConfig, planner_config=vehicle_dpc_config()):
                 references[1].append(mpc_ref_y[1])
                 references[2].append(mpc_ref_v[1])
                 references[3].append(mpc_ref_yaw[1])
+                condition_values.append(diagnostics["condition_number"])
+                smin.append(diagnostics["min_singular_value"])
 
 
             start_time = time.time()
-            steerv, accl, mpc_ref_x, mpc_ref_y, mpc_ref_v, mpc_ref_yaw, mpc_pred_x, mpc_pred_y, _, _ = planner.plan(obs["agent_0"])
+            steerv, accl, mpc_ref_x, mpc_ref_y, mpc_ref_v, mpc_ref_yaw, mpc_pred_x, mpc_pred_y, _, _, diagnostics = planner.plan(obs["agent_0"])
             computation_time.append(time.time() - start_time)
 
         true_obs, timestep, terminated, truncated, _ = env.step(np.array([[steerv, accl]]))
@@ -117,7 +121,23 @@ def run(sim_config=RoboRacerConfig, planner_config=vehicle_dpc_config()):
     weighted_error = np.linalg.norm(error @ planner_config.Q_K[:4,:4], axis=1)
     error = np.linalg.norm(error, axis=1)
 
-    return error, weighted_error, computation_time, laptime
+    results = {
+        "num_traj": planner_config.NUM_TRAJ,
+        "sampling": str(planner_config.SAMPLING),
+        "measurements": meas.tolist(),
+        "references": ref.tolist(),
+        "output_weights": np.array(planner_config.Q_K).tolist(),
+        "errors": error.tolist(),
+        "weighted_errors": weighted_error.tolist(),
+        "comp_times": [float(x) for x in computation_time],
+        "laptime": float(laptime),
+        "condition_values": [x for x in condition_values],
+        "minimum_singular_values": [x for x in smin],
+        "seed": int(seed) if seed is not None else None,
+    }
+
+
+    return results
 
 
 if __name__ == "__main__":

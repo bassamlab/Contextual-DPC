@@ -4,6 +4,7 @@ import numpy as np
 from matplotlib import pyplot as plt, cm
 
 from controller.base.dpc import DPC, dpc_data
+from controller.base.select_dpc import SelectDPC
 from controller.data_processing import (
     make_input_output_matrices,
     get_nparray_from_matrix,
@@ -114,12 +115,21 @@ class DroneDPC:
 
         data_matrix = dpc_data(self.full_input_matrix, self.full_output_matrix)
 
-        self.dpc = DPC(
-            debug=False,
-            data=data_matrix,
-            config=config,
-            constraint_callback=self.drone_constraints,
-        )
+        match config.SAMPLING:
+            case "select_dpc":
+                self.dpc = SelectDPC(debug=False,
+                                     data=data_matrix,
+                                     config=config,
+                                     constraint_callback=None,
+                                     iter=5,
+                                     )
+            case _:
+                self.dpc = DPC(
+                    debug=False,
+                    data=data_matrix,
+                    config=config,
+                    constraint_callback=self.drone_constraints,
+                )
 
     def plan(self, state, initial_inputs, initial_outputs, reference_trajectory=None):
         if reference_trajectory is not None:
@@ -164,9 +174,7 @@ class DroneDPC:
         (
             inputs,
             outputs,
-            trajectory_weights,
-            output_matrix_past,
-            output_matrix_future,
+            diagnostics
         ) = self.dpc.solve_dpc_problem(
             reference_trajectory, initial_inputs, initial_outputs
         )
@@ -179,8 +187,8 @@ class DroneDPC:
                 inputs,
                 outputs,
                 self.config.NUM_OUTPUTS,
-                output_matrix_past,
-                output_matrix_future,
+                diagnostics["output_matrix_past"],
+                diagnostics["output_matrix_future"],
             )
 
         if self.config.NORMALIZATION:
@@ -214,13 +222,14 @@ class DroneDPC:
         y = get_nparray_from_matrix(outputs[1, :])
         z = get_nparray_from_matrix(outputs[2, :])
 
-        return roll, pitch, yaw, thrust, x, y, z
+        return roll, pitch, yaw, thrust, x, y, z, diagnostics
 
     def calc_ref_traj(
             self,
-            reference_trajectory,           # Nx3 [[x,y,z], ...]
+            reference_trajectory,           # Nx3 [[x,y,z], ...]ele
+
             *,
-            ref_speed_mps: float = 0.5,           # target cruise speed (m/s)
+            ref_speed_mps: float = 1.0,           # target cruise speed (m/s)
             accel_mps2: float = 2.0,        # linear acceleration (m/s^2) from standstill
             closed: bool = True,
             step_scale: float = 1.0,        # multiply dt to control sampling stride

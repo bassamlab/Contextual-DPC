@@ -8,12 +8,12 @@ from scenario.vehicle.sao_paolo import SaoPaolo
 @dataclass
 class RoboRacerConfig:
     # General settings
-    duration_sec: int = 120
+    duration_sec: int = 60
     seed: int = 0
     output_folder: str = 'result/vehicle'
 
     # Vehicle setup
-    render_mode = "human"
+    render_mode = None #"human"
     num_agents: int = 1
     track = SaoPaolo()
     initial_position = np.array([[

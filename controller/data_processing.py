@@ -936,3 +936,30 @@ def denormalize_outputs(outputs, mean, std, num_outputs):
 
     # Return the normalized trajectory
     return outputs
+
+def condition_number(A, tol=0.0):
+    """
+    Compute the 2-norm condition number of matrix A.
+    Returns +inf if the matrix is (nearly) singular.
+
+    Args:
+        A : np.ndarray, shape (m, n)
+        tol : float, optional threshold for smallest singular value,
+              below which we treat the matrix as singular
+
+    Returns:
+        cond : float
+    """
+    # Compute singular values
+    s = np.linalg.svd(A, compute_uv=False)
+    sigma_max = s[0]
+    sigma_min = s[-1]
+
+    if tol > 0.0 and sigma_min < tol:
+        return np.inf
+
+    # If sigma_min is zero (or extremely small), condition number is infinite
+    if sigma_min == 0:
+        return np.inf
+
+    return sigma_max / sigma_min

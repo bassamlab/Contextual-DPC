@@ -3,6 +3,7 @@ from matplotlib import pyplot as plt
 
 
 def align_drone_data(input_matrix, output_matrix, init_horizon, num_outputs):
+    #plot_drone_trajectories(output_matrix, num_outputs)
     for trajectory in output_matrix.T:
         # === Step 1: Translate so p[Tini] = [0, 0, 1] ===
         init_pos = trajectory[

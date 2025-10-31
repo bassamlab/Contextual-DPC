@@ -16,11 +16,11 @@ from evaluation.drone.closed_loop_control import run
 # -----------------------------
 # 1) Define your evaluation grid
 # -----------------------------
-NUM_TRAJ_LIST = [80, 90, 100, 110, 120, 130, 140, 150]     # <- adjust as you like
-#NUM_TRAJ_LIST = [100]
-SAMPLING_LIST = ["contextual", "random"]  # <- add/remove methods
-N_RUNS = 10                                     # repeats per combo
-
+#NUM_TRAJ_LIST = [80, 90, 100, 110, 120, 130, 140, 150]     # <- adjust as you like
+NUM_TRAJ_LIST = [40, 70, 100]
+SAMPLING_LIST = ["contextual", "select_dpc", "random", None]  # <- add/remove methods
+#N_RUNS = 10                                   # repeats per combo
+N_RUNS = 5
 # Optional: a seed per run to help reproducibility if your code supports it
 SEEDS = list(range(0, 0 + N_RUNS))
 
@@ -40,13 +40,52 @@ def evaluate_one(num_traj, sampling, seed=None):
     sim_cfg.plot_ref = False
     sim_cfg.logging = False
 
-    err, comp_time = run(sim_config=sim_cfg, planner_config=cfg)
+    if cfg.SAMPLING == "select_dpc":
+        cfg.CONTROL_AFFINE = False
+        match cfg.NUM_TRAJ:
+            case 40:
+                cfg.LAMBDA_G = 1
+                cfg.LAMBDA_SIGMA = 10
+            case 70:
+                cfg.LAMBDA_G = 1
+                cfg.LAMBDA_SIGMA = 100
+            case 100:
+                cfg.LAMBDA_G = 1
+                cfg.LAMBDA_SIGMA = 100
+    if cfg.SAMPLING == "contextual":
+        cfg.CONTROL_AFFINE = True
+        match cfg.NUM_TRAJ:
+            case 40:
+                cfg.LAMBDA_G = 10
+                cfg.LAMBDA_SIGMA = 1
+            case 70:
+                cfg.LAMBDA_G = 1
+                cfg.LAMBDA_SIGMA = 10
+            case 100:
+                cfg.LAMBDA_G = 1
+                cfg.LAMBDA_SIGMA = 100
+    if cfg.SAMPLING == "random":
+        cfg.CONTROL_AFFINE = True
+        match cfg.NUM_TRAJ:
+            case 40:
+                cfg.LAMBDA_G = 100
+                cfg.LAMBDA_SIGMA = 10
+            case 70:
+                cfg.LAMBDA_G = 10
+                cfg.LAMBDA_SIGMA = 10
+            case 100:
+                cfg.LAMBDA_G = 1
+                cfg.LAMBDA_SIGMA = 100
+
+    err, comp_time, condition_values, smin = run(sim_config=sim_cfg, planner_config=cfg)
 
     return {
         "num_traj": int(num_traj),
         "sampling": str(sampling),
         "errors": [float(x) for x in err],
         "comp_times": [float(x) for x in comp_time],
+        "condition_values": [x for x in condition_values],
+        "minimum_singular_values": [x for x in smin],
         "seed": int(seed) if seed is not None else None,
     }
 
@@ -55,10 +94,18 @@ def evaluate_one(num_traj, sampling, seed=None):
 # -----------------------------
 def run_eval(num_traj_list, sampling_list, n_runs=3, seeds=None, max_workers=None):
     jobs = []
-    for num_traj, sampling in product(num_traj_list, sampling_list):
-        for r in range(n_runs):
-            seed = None if not seeds else seeds[r % len(seeds)]
-            jobs.append((num_traj, sampling, seed))
+    for sampling in sampling_list:
+        if sampling is None:
+            # Run n_runs times with ALL trajectories (num_traj=None is our sentinel)
+            for r in range(n_runs):
+                seed = None if not seeds else seeds[r % len(seeds)]
+                jobs.append((None, sampling, seed))
+        else:
+            # Sweep num_traj for the sampling methods
+            for num_traj in num_traj_list:
+                for r in range(n_runs):
+                    seed = None if not seeds else seeds[r % len(seeds)]
+                    jobs.append((num_traj, sampling, seed))
 
     results = []
     with ProcessPoolExecutor(max_workers=max_workers) as ex:
@@ -73,7 +120,9 @@ def run_eval(num_traj_list, sampling_list, n_runs=3, seeds=None, max_workers=Non
                 rmse = float(np.sqrt(np.mean(errors ** 2))) if errors.size else float("nan")
                 completed += 1
                 print(
-                    f"[{completed}/{total}] done: sampling={sampling}, num_traj={num_traj}, seed={seed}, rmse={rmse:.4f}")
+                    f"[{completed}/{total}] done: sampling={sampling}, num_traj={num_traj}, seed={seed}")
+                print(
+                    f"[rmse={rmse:.4f}, mean comp time={np.mean(res['comp_times']):.4f}s], max comp time={np.max(res['comp_times']):.4f}s")
                 results.append(res)
             except Exception as e:
                 completed += 1
@@ -188,7 +237,7 @@ def save_npz(runs, out_dir="result", prefix="raw", ext=".npz"):
 # -----------------------------
 if __name__ == "__main__":
     cfg = DroneDPCConfig()
-    results = run_eval(NUM_TRAJ_LIST, SAMPLING_LIST, n_runs=N_RUNS, seeds=SEEDS, max_workers=4)
+    results = run_eval(NUM_TRAJ_LIST, SAMPLING_LIST, n_runs=N_RUNS, seeds=SEEDS, max_workers=1)
 
     # Save raw runs (each line is one run with full vectors)
     save_results(results, cfg, f"result/drone/")

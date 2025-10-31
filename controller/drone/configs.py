@@ -18,9 +18,9 @@ class DroneDPCConfig:
     DTK = 1/25
     # NUM_TRAJ =
     # INITIALIZATION_HORIZON * NUM_INPUTS + (PREDICTION_HORIZON + INITIALIZATION_HORIZON)*NUM_INPUTS
-    NUM_TRAJ = 200  # number of trajectories to sample from the data matrix
+    NUM_TRAJ = 100  # number of trajectories to sample from the data matrix
     R_K: list = field(
-        default_factory=lambda: np.diag([0.1, 0.1, 0.1, 0.0])
+        default_factory=lambda: np.diag([0.1, 0.1, 0.1, 0.01])
     )  # input cost matrix, penalty for inputs - [roll, pitch, yaw, thrust]
     R_DK: list = field(
         default_factory=lambda: np.diag([0.1, 0.1, 0.1, 0.0])
@@ -32,12 +32,14 @@ class DroneDPCConfig:
         default_factory=lambda: np.diag([1, 1, 1])
     )  # final state error matrix, penalty for the final state constraints: [x, y, z]
     LAMBDA_G: float = 0.1  # Weight for regularization of g
-    LAMBDA_SIGMA: float = 1000000  # Weight for slack variable sigma
+    LAMBDA_SIGMA: float = 10  # Weight for slack variable sigma
     # FILEPATH = "data/paper/inputs_outputs1.csv"
-    SAMPLING = "contextual"
+    SAMPLING = "select_dpc"
     NORMALIZATION = True
     ALIGNMENT = True
     CONTROL_AFFINE = True
     PERSISTENTLY_EXCITING = False
     DEBUG = False
     VERBOSE = False
+    CONDITION_NUMBER = False
+    SEED=0

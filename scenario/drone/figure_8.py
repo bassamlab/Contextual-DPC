@@ -2,7 +2,7 @@ import numpy as np
 
 def figure_8():
     #### Initialize the simulation #############################
-    R = .3
+    R = .5
     INIT_XYZ = [0, 0, 1]
     num_wp = 250
 

@@ -33,6 +33,7 @@ from dataclasses import dataclass
 # Third-party
 import cvxpy
 import numpy as np
+from scipy.linalg import qr
 from scipy.sparse import block_diag
 
 # Internal
@@ -96,7 +97,6 @@ class DPC:
         self.config = config
 
         self.data = data
-        self.number_of_trajectories = self.config.NUM_TRAJ
 
         # DeePC Divide trajectory matrices into past and future
         self.full_input_matrix_past = self.data.input_matrix[
@@ -111,6 +111,11 @@ class DPC:
         self.full_output_matrix_future = self.data.output_matrix[
             self.config.INITIALIZATION_HORIZON * self.config.NUM_OUTPUTS:
         ]
+
+        if self.config.NUM_TRAJ is None or self.config.SAMPLING is None:
+            self.config.NUM_TRAJ = self.full_input_matrix_past.shape[1]
+            print(f"Number of trajectories set to {self.config.NUM_TRAJ}")
+        self.number_of_trajectories = self.config.NUM_TRAJ
 
         self.debug = debug
 
@@ -292,8 +297,7 @@ class DPC:
         # Objective 2: Deviation of the vehicle from the reference trajectory
         # weighted by Q, including final Timestep T weighted by Qf
         objective += cvxpy.quad_form(
-            cvxpy.vec(self.future_ouputs)
-            - cvxpy.vec(self.reference_trajectory),
+            cvxpy.vec(self.future_ouputs - self.reference_trajectory),
             Q_block,
         )
 
@@ -303,33 +307,20 @@ class DPC:
         )
 
         # Objective 4: Regularize g
-        objective += (
-            trajecetory_weight_penalty
-            * cvxpy.quad_form(
-                self.trajectory_weights,
-                np.diag(np.ones(self.number_of_trajectories)),
-            )
-            * self.config.NUM_TRAJ
-        )
+        objective += trajecetory_weight_penalty * cvxpy.sum_squares(self.trajectory_weights) * self.config.NUM_TRAJ
+
+        #objective += trajecetory_weight_penalty * cvxpy.norm(self.trajectory_weights, 1) * self.config.NUM_TRAJ
+
+        #u_mat = np.vstack((self.input_matrix_past, self.input_matrix_future, self.output_matrix_past, np.ones((1, self.output_matrix_past.shape[-1]))))
+        #pi = np.linalg.pinv(u_mat) @ u_mat
+
+        #objective += trajecetory_weight_penalty * self.config.NUM_TRAJ * cvxpy.sum_squares(
+        #        (np.eye(pi.shape[0]) - pi) @ self.trajectory_weights
+        #    )
 
         # Objective 5: Penalize slack
-        objective += output_slack_penalty * cvxpy.quad_form(
-            cvxpy.vec(self.output_slack_past),
-            np.diag(
-                np.ones(
-                    self.config.NUM_OUTPUTS
-                    * self.config.INITIALIZATION_HORIZON
-                )
-            ),
-        )
-        objective += input_slack_penalty * cvxpy.quad_form(
-            cvxpy.vec(self.input_slack_past),
-            np.diag(
-                np.ones(
-                    self.config.NUM_INPUTS * self.config.INITIALIZATION_HORIZON
-                )
-            ),
-        )
+        objective += output_slack_penalty * self.config.NUM_TRAJ * cvxpy.sum_squares(self.output_slack_past)
+        #objective += input_slack_penalty  * cvxpy.sum_squares(self.input_slack_past)
 
         # Constraint 1: DeePC trajectory matrices
         constraints += [
@@ -483,7 +474,7 @@ class DPC:
         # Solve the optimization problem in CVXPY
         # Solver selections: cvxpy.OSQP; cvxpy.GUROBI
         self.dpc_problem.solve(
-            solver=cvxpy.OSQP, verbose=self.config.VERBOSE, warm_start=True, ignore_dpp = True
+            solver=cvxpy.OSQP, verbose=self.config.VERBOSE, warm_start=True, ignore_dpp=True
         )
 
         if (
@@ -509,12 +500,34 @@ class DPC:
             future_inputs, future_ouputs = None, None
             # TODO add debug plot
 
+        condition_number = None
+        smin = None
+        if self.config.CONDITION_NUMBER:
+            H = np.asarray(np.vstack((
+                self.input_matrix_past.value,
+                self.output_matrix_past.value,
+                self.input_matrix_future.value,
+                self.output_matrix_future.value
+            )))
+
+            R = qr(H, mode='r', overwrite_a=True, check_finite=False)
+            R = np.asarray(R)  # <-- force ndarray
+            s = np.squeeze(np.linalg.svd(R, compute_uv=False))
+            smin, smax = float(s[-1]), float(s[0])
+            condition_number = np.inf if smin == 0 else smax / smin
+
+        diagnostics = {
+            "trajectory_weights": trajectory_weights,
+            "output_matrix_past": output_matrix_past,
+            "output_matrix_future": output_matrix_future,
+            "condition_number": condition_number,
+            "min_singular_value": smin,
+        }
+
         return (
             future_inputs,
             future_ouputs,
-            trajectory_weights,
-            output_matrix_past,
-            output_matrix_future,
+            diagnostics,
         )
 
     def default_constraint_callback(

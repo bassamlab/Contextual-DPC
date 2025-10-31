@@ -15,7 +15,7 @@ class vehicle_dpc_config:
         5  # number of past inputs and outputs used for implicit state
            # estimation
     )
-    NUM_TRAJ = 100  # number of trajectories to sample from the data matrix
+    NUM_TRAJ = 30  # number of trajectories to sample from the data matrix
     R_K: list = field(
         default_factory=lambda: np.diag([0.01, 0.1])
     )  # input cost matrix, penalty for inputs - [accel, steering_speed]
@@ -29,7 +29,7 @@ class vehicle_dpc_config:
         default_factory=lambda: np.diag([1, 1, 0.1, 0.1])
     )  # final state error matrix, penalty  for the final state constraints: [x, y, v, yaw]
     LAMBDA_G: float = 0.1  # Weight for regularization of g
-    LAMBDA_SIGMA: float = 1000  # Weight for slack variable sigma
+    LAMBDA_SIGMA: float = 0.01  # Weight for slack variable sigma
     N_IND_SEARCH: int = 20  # Search index number
     DTK: float = 0.1  # time step [s] kinematic
     # DLK: float = 0.03  # dist step [m] kinematic
@@ -51,5 +51,6 @@ class vehicle_dpc_config:
     CONTROL_AFFINE = True
     PERSISTENTLY_EXCITING = False
     PLOT_WINDOW_SIZE = (600, 600)
+    CONDITION_NUMBER = True
     DEBUG = False
     VERBOSE = False

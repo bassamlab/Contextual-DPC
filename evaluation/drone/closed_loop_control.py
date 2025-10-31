@@ -109,6 +109,14 @@ def run(sim_config=PybulletDroneConfig(), planner_config=DroneDPCConfig()):
                      user_debug_gui=user_debug_gui
                      )
 
+    if gui:
+        p.resetDebugVisualizerCamera(
+            cameraDistance=1.125,  # distance from the target
+            cameraYaw=45,  # rotation around z-axis
+            cameraPitch=-30,  # tilt down (negative looks downward)
+            cameraTargetPosition=[0, 0, 0.75]  # point the camera looks at
+        )
+
     #### Obtain the PyBullet Client ID from the environment ####
     PYB_CLIENT = env.getPyBulletClient()
 
@@ -138,6 +146,8 @@ def run(sim_config=PybulletDroneConfig(), planner_config=DroneDPCConfig()):
 
     references = [[], [], []]
     measurements = [[], [], []]
+    condition_values = []
+    smin = []
     comp_time = []
     start_measurement = False
 
@@ -164,25 +174,28 @@ def run(sim_config=PybulletDroneConfig(), planner_config=DroneDPCConfig()):
                     match planner_type:
                         case "dpc":
                             start_time = time.time()
-                            roll, pitch, yaw, thrust, pred_x, pred_y, pred_z = planner.plan(obs[j], initial_inputs,
+                            roll, pitch, yaw, thrust, pred_x, pred_y, pred_z, diagnostics = planner.plan(obs[j], initial_inputs,
                                                                                             initial_outputs)
                             comp_time.append(time.time() - start_time)
                             target_rpy[j] = [roll[0], pitch[0], yaw[0]]
                             target_thrust[j] = thrust[0]
                             # plot prediction
                             if plot_ref:
-                                for t in range(2):#range(len(pred_x) - 1):
+                                for t in range(1):#range(len(pred_x) - 1):
                                     p.addUserDebugLine(
-                                        lineFromXYZ=[pred_x[t], pred_y[t], pred_z[t]],
-                                        lineToXYZ=[pred_x[t + 1], pred_y[t + 1], pred_z[t + 1]],
-                                        lineColorRGB=[0, 0, 1],  # blue
-                                        lineWidth=2,
-                                        lifeTime=100,
-                                        physicsClientId=PYB_CLIENT
+                                       lineFromXYZ=[pred_x[t], pred_y[t], pred_z[t]],
+                                       lineToXYZ=[pred_x[t + 1], pred_y[t + 1], pred_z[t + 1]],
+                                       lineColorRGB=[0, 0, 1],  # blue
+                                       lineWidth=2,
+                                       lifeTime=100,
+                                       physicsClientId=PYB_CLIENT
                                     )
                             references[0].append(planner.ref_path[0, 0])
                             references[1].append(planner.ref_path[1, 0])
                             references[2].append(planner.ref_path[2, 0])
+                            condition_values.append(diagnostics["condition_number"])
+                            smin.append(diagnostics["min_singular_value"])
+
                         case "pid":
                             target_rpy[j], target_thrust[j] = position_ctrl[j].computeRPYandThrust(
                                 control_timestep=env.CTRL_TIMESTEP,
@@ -274,7 +287,7 @@ def run(sim_config=PybulletDroneConfig(), planner_config=DroneDPCConfig()):
                             lineFromXYZ=ref_traj[0:3, t].tolist(),
                             lineToXYZ=ref_traj[0:3, t + 1].tolist(),
                             lineColorRGB=[1, 0, 0],
-                            lineWidth=2,
+                            lineWidth=20,
                             lifeTime=100,
                             physicsClientId=PYB_CLIENT,
                         )
@@ -294,7 +307,7 @@ def run(sim_config=PybulletDroneConfig(), planner_config=DroneDPCConfig()):
     err = meas - ref
     err = np.linalg.norm(err, axis=1)
 
-    return err, comp_time
+    return err, comp_time, condition_values, smin
 
 
 if __name__ == "__main__":
