@@ -110,7 +110,6 @@ class DeePCprediction(BaseDroneExperiment):
             initial_outputs_raw = init_window[:, num_inputs:num_inputs + num_outputs].T.copy()  # (num_outputs, init_h)
 
             # For control-affine planners, DroneDPC expects initial_outputs to include inputs
-            # appended to outputs (output_dim = num_outputs + num_inputs). Stack them.
             if self.ctrl.control_affine:
                 # Ensure shapes match: both have second axis init_h
                 if initial_inputs.shape[1] != initial_outputs_raw.shape[1]:
@@ -120,7 +119,6 @@ class DeePCprediction(BaseDroneExperiment):
                 initial_outputs = initial_outputs_raw  # (num_outputs, init_h)
 
             # reference trajectory: only state outputs are provided (num_outputs x pred_h)
-            # DroneDPC.pad_reference_trajectory will pad rows to planner.output_dim if needed.
             reference_traj = future_window[:, num_inputs:num_inputs + num_outputs].T.copy()  # (num_outputs, pred_h)
 
             try:
@@ -146,6 +144,24 @@ class DeePCprediction(BaseDroneExperiment):
             # map to original-data row index of prediction start
             indices.append(t_rel + (self.train_len - init_h))
 
+            #computing results
+            err = preds - trues
+            rmse_per_axis = np.mean(err**2, axis=1)
+            mae_per_axis = np.mean(np.abs(err), axis=1)
+
+            metrics = {
+                "[PRED_EXP] rmse": np.mean(rmse_per_axis),
+                "[PRED_EXP] rmse_x": rmse_per_axis[0],
+                "[PRED_EXP] rmse_y": rmse_per_axis[1],
+                "[PRED_EXP] rmse_z": rmse_per_axis[2],
+                "[PRED_EXP] mae": np.mean(mae_per_axis),
+                "[PRED_EXP] mae_x": mae_per_axis[0],
+                "[PRED_EXP] mae_y": mae_per_axis[1],
+                "[PRED_EXP] mae_z": mae_per_axis[2],
+            }
+
+            self.data_logger.stats_log({'[PRED_EXP] metrics':metrics})
+
         return predicted_list, measured_list, init_inputs_list, init_outputs_list, indices, examples_for_plot
 
     def post_processing(self, pred, meas, input, outputs, indices):
@@ -165,22 +181,3 @@ class DeePCprediction(BaseDroneExperiment):
             initial_inputs=init_inputs_arr,
             initial_outputs=init_outputs_arr,
         )
-
-        # Compute metrics
-        err = predicted_arr - measured_arr  # shape (num_examples, num_outputs, pred_h)
-        mse_per_axis = np.mean(err ** 2, axis=(0, 2))  # per-output averaged across examples and horizon
-        rmse_per_axis = np.sqrt(mse_per_axis)
-        mae_per_axis = np.mean(np.abs(err), axis=(0, 2))
-        overall_rmse = np.sqrt(np.mean(err ** 2))
-        overall_mae = np.mean(np.abs(err))
-
-
-        metrics = {
-            "rmse_per_axis": rmse_per_axis.tolist(),
-            "mae_per_axis": mae_per_axis.tolist(),
-            "overall_rmse": float(overall_rmse),
-            "overall_mae": float(overall_mae),
-            "num_examples": int(predicted_arr.shape[0]),
-        }
-
-        self.data_logger.stats_log({'[PRED_EXP] metrics':metrics})
