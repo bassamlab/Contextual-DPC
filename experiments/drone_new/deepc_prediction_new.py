@@ -25,6 +25,9 @@ class DeePCprediction(BaseDroneExperiment):
 
 
     def run(self):
+        if self.ctrl.path_sampling.clip_lower >= self.ctrl.path_sampling.clip_upper:
+            print('Invalid sweep, skipping')
+            return #do not perform this sweep
         self.setup_logger()
         self.setup_data_and_planner()
         self.split_data()

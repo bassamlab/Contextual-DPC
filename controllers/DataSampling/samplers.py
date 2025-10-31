@@ -202,8 +202,7 @@ def path_distance_sampling(
     if np.all(scores == 0):
         inv = 1.0 / (dists + 1e-12)
         probs = inv / np.sum(inv)
-        if debug:
-            print("path_distance_sampling: all scores zero, falling back to inverse-distance probs")
+        print("path_distance_sampling: all scores zero, falling back to inverse-distance probs")
         if stochastic:
             chosen = np.random.choice(N, size=num_samples, replace=False, p=probs)
             return np.sort(chosen)

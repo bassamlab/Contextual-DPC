@@ -48,7 +48,8 @@ path_sampling:
     params:
       reference_score: 0.5
   percentile_scale: 50.0
-  clip_percentiles: [1.0, 99.0]
+  clip_lower: 1.0
+  clip_upper: 90.0
   stochastic: false
 
 #Data augmentation

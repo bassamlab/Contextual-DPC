@@ -315,6 +315,8 @@ class BaseDroneExperiment:
                 # keep it simple: on any error leave self.data as None
                 if self.verbose:
                     print("[WARN] Could not read data from disk; proceeding without data.")
+        else:
+            print("[INFO] using preloaded data")
 
         # Common processing if we have data (preloaded or just-read)
         if self.data is not None:

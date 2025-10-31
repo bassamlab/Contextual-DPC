@@ -147,6 +147,7 @@ def sample_by_method(
         else:
             pconf = None
 
+        # Loading config with safety
         if pconf is None:
             distribution_name = "gaussian"
             distribution_params = {}
@@ -157,7 +158,7 @@ def sample_by_method(
             distribution_name = getattr(getattr(pconf, "distribution", {}), "name", None) or pconf.get("distribution", {}).get("name", "gaussian")
             distribution_params = pconf.get("distribution", {}).get("params", {}) if isinstance(pconf, dict) else getattr(pconf, "distribution", {}).get("params", {}) if getattr(pconf, "distribution", None) else {}
             percentile_scale = float(getattr(pconf, "percentile_scale", pconf.get("percentile_scale", 50.0)))
-            clip_percentiles = pconf.get("clip_percentiles", None)
+            clip_percentiles = [pconf.clip_lower, pconf.clip_upper]
             stochastic_flag = bool(getattr(pconf, "stochastic", pconf.get("stochastic", False)))
 
         # resolve spread function via distributions helper

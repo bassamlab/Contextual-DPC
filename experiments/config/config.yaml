@@ -10,7 +10,7 @@ defaults:
   - experiments/DPC_prediction  # points to your experiment config which overrides the above configuration
   - path/params
   - logging/default_logging
-  - hydra/sweep_sampling
+  - hydra/single_sampler_sweep
   - _self_  # ensures config.yaml is loaded last (can override previous configs)
 
 # 2. Global parameters
