@@ -36,16 +36,20 @@ def select_trajectories(
     sampling_method_override: Optional[str] = None,
     initial_outputs: Optional[NDArray[np.float64]] = None,
     reference_future: Optional[NDArray[np.float64]] = None,
-    debug: bool = False,
+    debug: Optional[bool] = None,
     outdir: Optional[str] = None,
 ) -> Tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64], NDArray[np.float64], Dict]:
     """
     Clean selection wrapper.
 
-    This wrapper passes a viz_once flag to the samplers. The flag is read from
-    cfg.controller.visualize_once (boolean). If True, samplers will only create
-    one visualization in the provided outdir/visualizations directory; subsequent
-    visualization requests will be skipped (detected via a sentinel file).
+    This wrapper reads visualization and debug settings from cfg by default.
+    It passes a viz_once flag and (for path sampling) a seed to samplers.
+
+    Priority for debug:
+      1) explicit debug argument (if not None)
+      2) cfg.controller.debug (if present)
+      3) cfg.controller.path_sampling.debug (if present)
+      4) False
     """
     ctrl = cfg.controller
     _validate_shapes(
@@ -58,20 +62,38 @@ def select_trajectories(
     method = sampling_method_override if sampling_method_override is not None else getattr(ctrl, "sampling", "none")
     selected_trajectory_count = int(getattr(ctrl, "num_traj", reduced_input_matrix_past.shape[1]))
 
-    # Read visualization-once option from config (default False)
-    viz_once = bool(getattr(ctrl.path_sampling, "visualize_once", False))
+    # read path_sampling config (may be dict or object)
+    pconf = getattr(ctrl, "path_sampling", None)
 
-    # Build config-derived objects for path sampling only (spread func, etc.)
+    # determine viz_once (default False)
+    viz_once = False
+    if pconf is not None:
+        if isinstance(pconf, dict):
+            viz_once = bool(pconf.get("visualize_once", False))
+        else:
+            viz_once = bool(getattr(pconf, "visualize_once", False))
+
+    # determine debug: explicit arg overrides cfg; else check ctrl and pconf
+    if debug is None:
+        debug_from_ctrl = bool(getattr(ctrl, "debug", False))
+        debug_from_pconf = False
+        if pconf is not None:
+            if isinstance(pconf, dict):
+                debug_from_pconf = bool(pconf.get("debug", False))
+            else:
+                debug_from_pconf = bool(getattr(pconf, "debug", False))
+        debug = debug_from_ctrl or debug_from_pconf
+
+    # extract other path sampling params (distribution, percentile_scale, clip_percentiles, seed)
     spread_func = None
     path_kwargs = {}
     if (method or "").lower() in ("path", "path-distance"):
-        pconf = getattr(cfg.controller, "path_sampling", None) if cfg is not None else None
         if pconf is None:
             distribution_name = "gaussian"
             distribution_params = {}
             percentile_scale = 50.0
             clip_percentiles = None
-            stochastic_flag = False
+            seed = None
         else:
             if isinstance(pconf, dict):
                 distribution_name = pconf.get("distribution", {}).get("name", "gaussian")
@@ -80,6 +102,7 @@ def select_trajectories(
                 clip_lower = pconf.get("clip_lower", None)
                 clip_upper = pconf.get("clip_upper", None)
                 clip_percentiles = (clip_lower, clip_upper) if clip_lower is not None and clip_upper is not None else None
+                seed = pconf.get("seed", None)
             else:
                 distribution_name = getattr(getattr(pconf, "distribution", {}), "name", None) or getattr(pconf, "distribution", {}).get("name", "gaussian")
                 try:
@@ -90,12 +113,14 @@ def select_trajectories(
                 clip_lower = getattr(pconf, "clip_lower", None)
                 clip_upper = getattr(pconf, "clip_upper", None)
                 clip_percentiles = (clip_lower, clip_upper) if clip_lower is not None and clip_upper is not None else None
+                seed = getattr(pconf, "seed", None)
 
         spread_func = get_spread_func(distribution_name, **(distribution_params or {}))
         path_kwargs = dict(
             spread_func=spread_func,
             percentile_scale=percentile_scale,
             clip_percentiles=clip_percentiles,
+            seed=seed,
         )
 
     # Dispatch to samplers; samplers themselves handle debug/outdir visualization and viz_once.
@@ -148,6 +173,7 @@ def select_trajectories(
     elif method_lower in ("path", "path-distance"):
         if initial_outputs is None or reference_future is None:
             raise ValueError("Path-distance sampling requires initial_outputs and reference_future")
+        # pass seed from pconf into the sampler
         selected_indices = path_distance_sampling(
             reduced_output_matrix_past,
             reduced_output_matrix_future,

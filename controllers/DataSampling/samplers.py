@@ -12,15 +12,13 @@ Visualization and diagnostics:
   distance (rank) so the spread shape is independent of original indices.
 - Two PNGs are saved per invocation: a global view and a zoomed-in view (first
   portion of sorted ranks) to show the shape.
-- The bottom subplot now shows cumulative percentage chosen (and percentage
-  not chosen) computed as a cumulative count relative to the total number of
-  trajectories (so the series is non-decreasing).
-- Additionally a second pair of figures is produced that has the same content
-  but uses distance as the x-axis instead of integer rank (so you can see the
-  spread as a function of distance).
+- The cumulative percentage plots now use a split axis (two stacked axes)
+  for the cumulative percentage so you get both a full-range view (0..100)
+  and a zoomed-in, autoscaled view of the region where the data lie. This
+  makes the cumsum easier to inspect while preserving global context.
 - Only PNGs are produced (no CSV/NPZ) to reduce IO overhead.
 """
-from typing import Optional, Callable, Tuple
+from typing import Optional, Callable, Tuple, Dict, Any
 import os
 from pathlib import Path
 import re
@@ -60,19 +58,19 @@ def _next_numbered_base(outdir: Path, prefix: str, width: int = 4) -> Path:
     return base
 
 
-def _save_plots(out_base: Path, arrays: dict, prefix: str, zoom_n: Optional[int] = None) -> None:
+def _save_plots(out_base: Path, arrays: Dict[str, Any], prefix: str, zoom_n: Optional[int] = None) -> None:
     """
-    Save two PNGs: global and zoomed view.
+    Save PNGs: global and zoomed views. Refactored to reuse plotting code and to
+    plot only the "% chosen (cumulative of total)" line (no "% not chosen").
 
-    Top subplot: distance (or normalized) vs rank; overlay normalized spread score (0..1).
-    Bottom subplot: cumulative percentage chosen (relative to TOTAL trajectories) vs rank.
+    Produces up to four files:
+      - {out_base}.png                : global vs rank
+      - {out_base}.zoom.png           : zoom vs rank (first zoom_n ranks)
+      - {out_base}.by_distance.png    : global vs distance (x-axis = distance)
+      - {out_base}.by_distance.zoom.png : zoom vs distance
 
-    Also produces two additional PNGs with the same content but plotted vs distance
-    (x axis = distance) instead of integer rank: '{base}.by_distance.png' and
-    '{base}.by_distance.zoom.png'.
-
-    The spread score normalization uses the same global min/max so the zoom and
-    global view are consistent.
+    The cumulative percentage is always computed relative to the TOTAL number
+    of trajectories (N), so zoom plots still show cumulative% of the total.
     """
     try:
         import matplotlib.pyplot as plt  # lazy import so matplotlib is optional
@@ -94,12 +92,16 @@ def _save_plots(out_base: Path, arrays: dict, prefix: str, zoom_n: Optional[int]
         y = np.asarray(arrays["scores"], dtype=float)
         y_label = "score"
     else:
-        # nothing to plot
+        # nothing meaningful to plot
         return
 
     # scores may be present separately (spread function output)
     scores = np.asarray(arrays.get("scores"), dtype=float) if arrays.get("scores") is not None else None
-    sel_mask = np.asarray(arrays.get("selected_mask"), dtype=bool) if arrays.get("selected_mask") is not None else np.zeros(y.size, dtype=bool)
+    sel_mask = (
+        np.asarray(arrays.get("selected_mask"), dtype=bool)
+        if arrays.get("selected_mask") is not None
+        else np.zeros(y.size, dtype=bool)
+    )
     extra_text = arrays.get("extra_text", "")
 
     N = y.size
@@ -113,209 +115,150 @@ def _save_plots(out_base: Path, arrays: dict, prefix: str, zoom_n: Optional[int]
         if sc_ptp > 0:
             sc_norm_full = (sc - sc_min) / sc_ptp
         else:
-            # constant scores -> clamp into [0,1]
             sc_norm_full = np.clip(sc, 0.0, 1.0)
     else:
         sc_norm_full = None
 
     # Compute cumulative percentage chosen relative to TOTAL # trajectories:
-    # pct_chosen_cumulative[i] = (number of selected up to rank i) / N * 100
     cum_selected = np.cumsum(sel_mask.astype(int))
     pct_chosen_cumulative = (cum_selected / float(N)) * 100.0
-    pct_not_chosen_cumulative = 100.0 - pct_chosen_cumulative
+
+    # helper to build and save a "3-row" figure
+    def _build_and_save(
+        x,
+        y_plot,
+        sel,
+        sc_norm,
+        pct_chosen,
+        out_path: Path,
+        title: str,
+        xlabel: str,
+        show_zoom_legend: bool = True,
+    ):
+        try:
+            fig = plt.figure(figsize=(10, 8))
+            gs = fig.add_gridspec(2, 1, height_ratios=[3, 1], hspace=0.25)
+
+            ax_top = fig.add_subplot(gs[0, 0])
+            ax_mid = fig.add_subplot(gs[1, 0], sharex=ax_top)
+
+            # Top: main curve
+            ax_top.plot(x, y_plot, linestyle="-", marker=".", markersize=4, alpha=0.9, label=y_label)
+            if sel.any():
+                ax_top.scatter(x[sel], y_plot[sel], color="red", s=50, marker="*", label="selected")
+            ax_top.set_xlabel(xlabel)
+            ax_top.set_ylabel(y_label)
+            ax_top.set_title(title)
+            ax_top.grid(True)
+
+            # Overlay normalized spread score (global normalization) if present
+            if sc_norm is not None:
+                ax2 = ax_top.twinx()
+                ax2.plot(x, sc_norm, linestyle="--", color="tab:green", alpha=0.9, label="spread score (norm)")
+                ax2.set_ylabel("spread score (normalized 0..1)")
+                # combined legend
+                lines, labels = ax_top.get_legend_handles_labels()
+                lines2, labels2 = ax2.get_legend_handles_labels()
+                ax_top.legend(lines + lines2, labels + labels2, loc="best", fontsize="small")
+            else:
+                ax_top.legend(loc="best", fontsize="small")
+
+            if extra_text:
+                ax_top.text(0.01, 0.98, str(extra_text), transform=ax_top.transAxes, va="top", ha="left", fontsize=8)
+
+            # Mid: autoscaled cumulative to data range (zoomed-in)
+            if pct_chosen.size > 0:
+                vmin = np.nanmin(pct_chosen)
+                vmax = np.nanmax(pct_chosen)
+                # add small margin
+                margin = max(1.0, 0.05 * (vmax - vmin)) if vmax > vmin else 1.0
+                mid_ylim_low = max(0.0, vmin - margin)
+                mid_ylim_high = min(100.0, vmax + margin)
+            else:
+                mid_ylim_low, mid_ylim_high = 0.0, 100.0
+
+            ax_mid.plot(x, pct_chosen, color="tab:red", label="% chosen (cumulative of total)")
+            ax_mid.set_ylabel("percentage [%] (zoom)")
+            ax_mid.set_ylim(mid_ylim_low, mid_ylim_high)
+            ax_mid.grid(True, axis="y")
+            if show_zoom_legend:
+                ax_mid.legend(loc="best", fontsize="small")
+
+            fig.tight_layout()
+            fig.savefig(str(out_path), dpi=150)
+            plt.close(fig)
+        except Exception as e:
+            print(f"Warning: failed to save diagnostic plot {out_path}: {e}")
 
     # --- GLOBAL FIGURE (vs rank) ---
-    try:
-        fig, (ax_top, ax_bot) = plt.subplots(nrows=2, ncols=1, figsize=(10, 7), gridspec_kw={"height_ratios": [2, 1]})
-
-        # Top: main curve (distance/normalized/score) vs rank
-        ax_top.plot(ranks, y, linestyle="-", marker=".", markersize=4, alpha=0.9, label=y_label)
-        if sel_mask.any():
-            ax_top.scatter(ranks[sel_mask], y[sel_mask], color="red", s=50, marker="*", label="selected")
-        ax_top.set_xlabel("rank (sorted by distance)")
-        ax_top.set_ylabel(y_label)
-        ax_top.set_title(f"{prefix} — distance & spread (global, vs rank)")
-        ax_top.grid(True)
-
-        # Overlay normalized spread score (global normalization)
-        if sc_norm_full is not None:
-            ax2 = ax_top.twinx()
-            ax2.plot(ranks, sc_norm_full, linestyle="--", color="tab:green", alpha=0.9, label="spread score (norm)")
-            ax2.set_ylabel("spread score (normalized 0..1)")
-            # combined legend
-            lines, labels = ax_top.get_legend_handles_labels()
-            lines2, labels2 = ax2.get_legend_handles_labels()
-            ax_top.legend(lines + lines2, labels + labels2, loc="best", fontsize="small")
-        else:
-            ax_top.legend(loc="best", fontsize="small")
-
-        if extra_text:
-            ax_top.text(0.01, 0.98, str(extra_text), transform=ax_top.transAxes, va="top", ha="left", fontsize=8)
-
-        # Bottom: cumulative percentage chosen (relative to TOTAL) vs rank
-        ax_bot.plot(ranks, pct_chosen_cumulative, color="tab:red", label="% chosen (cumulative of total)")
-        ax_bot.plot(ranks, pct_not_chosen_cumulative, color="tab:gray", label="% not chosen (100 - chosen)")
-        ax_bot.set_xlabel("rank (sorted by distance)")
-        ax_bot.set_ylabel("percentage [%]")
-        ax_bot.set_title("Cumulative percentage chosen vs rank (relative to total trajectories)")
-        ax_bot.set_ylim(0, 100)
-        ax_bot.grid(True, axis="y")
-        ax_bot.legend(loc="best", fontsize="small")
-
-        fig.tight_layout()
-        fig.savefig(str(out_base.with_suffix(".png")), dpi=150)
-        plt.close(fig)
-    except Exception as e:
-        print(f"Warning: failed to save global diagnostic plot {out_base.with_suffix('.png')}: {e}")
+    _build_and_save(
+        x=ranks,
+        y_plot=y,
+        sel=sel_mask,
+        sc_norm=sc_norm_full,
+        pct_chosen=pct_chosen_cumulative,
+        out_path=out_base.with_suffix(".png"),
+        title=f"{prefix} — distance & spread (global, vs rank)",
+        xlabel="rank (sorted by distance)",
+    )
 
     # --- ZOOM FIGURE (first zoom_n ranks, vs rank) ---
     if zoom_n is None:
         zoom_n = min(max(20, int(0.1 * N)), 200, N)
     zoom_n = min(max(1, int(zoom_n)), N)
 
-    try:
-        zoom_y = y[:zoom_n]
-        zoom_ranks = np.arange(zoom_n)
-        zoom_sel_mask = sel_mask[:zoom_n]
-        zoom_sc_norm = sc_norm_full[:zoom_n] if sc_norm_full is not None else None
+    zoom_y = y[:zoom_n]
+    zoom_ranks = np.arange(zoom_n)
+    zoom_sel_mask = sel_mask[:zoom_n]
+    zoom_sc_norm = sc_norm_full[:zoom_n] if sc_norm_full is not None else None
 
-        # recompute cumulative percentage chosen for zoom window but still relative to TOTAL
-        zcum_selected = np.cumsum(zoom_sel_mask.astype(int))
-        zpct_chosen_cumulative = (zcum_selected / float(N)) * 100.0
-        zpct_not_chosen_cumulative = 100.0 - zpct_chosen_cumulative
+    # zpct_chosen_cumulative is cumulative of selected in zoom but still relative to TOTAL N
+    zcum_selected = np.cumsum(zoom_sel_mask.astype(int))
+    zpct_chosen_cumulative = (zcum_selected / float(N)) * 100.0
 
-        figz, (az_top, az_bot) = plt.subplots(nrows=2, ncols=1, figsize=(10, 7), gridspec_kw={"height_ratios": [2, 1]})
-        az_top.plot(zoom_ranks, zoom_y, linestyle="-", marker=".", markersize=4, alpha=0.9, label=y_label)
-        if zoom_sel_mask.any():
-            az_top.scatter(zoom_ranks[zoom_sel_mask], zoom_y[zoom_sel_mask], color="red", s=50, marker="*", label="selected")
-        az_top.set_xlabel("rank (sorted by distance)")
-        az_top.set_ylabel(y_label)
-        az_top.set_title(f"{prefix} — distance & spread (zoom, vs rank 0..{zoom_n - 1})")
-        az_top.grid(True)
-
-        if zoom_sc_norm is not None:
-            az2 = az_top.twinx()
-            az2.plot(zoom_ranks, zoom_sc_norm, linestyle="--", color="tab:green", alpha=0.9, label="spread score (norm, global)")
-            az2.set_ylabel("spread score (normalized 0..1)")
-            lines, labels = az_top.get_legend_handles_labels()
-            lines2, labels2 = az2.get_legend_handles_labels()
-            az_top.legend(lines + lines2, labels + labels2, loc="best", fontsize="small")
-        else:
-            az_top.legend(loc="best", fontsize="small")
-
-        if extra_text:
-            az_top.text(0.01, 0.98, str(extra_text), transform=az_top.transAxes, va="top", ha="left", fontsize=8)
-
-        az_bot.plot(zoom_ranks, zpct_chosen_cumulative, color="tab:red", label="% chosen (cumulative of total)")
-        az_bot.plot(zoom_ranks, zpct_not_chosen_cumulative, color="tab:gray", label="% not chosen (100 - chosen)")
-        az_bot.set_xlabel("rank (sorted by distance)")
-        az_bot.set_ylabel("percentage [%]")
-        az_bot.set_ylim(0, 100)
-        az_bot.grid(True, axis="y")
-        az_bot.legend(loc="best", fontsize="small")
-
-        figz.tight_layout()
-        figz.savefig(str(out_base.with_suffix(".zoom.png")), dpi=150)
-        plt.close(figz)
-    except Exception as e:
-        print(f"Warning: failed to save zoom diagnostic plot {out_base.with_suffix('.zoom.png')}: {e}")
+    _build_and_save(
+        x=zoom_ranks,
+        y_plot=zoom_y,
+        sel=zoom_sel_mask,
+        sc_norm=zoom_sc_norm,
+        pct_chosen=zpct_chosen_cumulative,
+        out_path=out_base.with_suffix(".zoom.png"),
+        title=f"{prefix} — distance & spread (zoom, vs rank 0..{zoom_n - 1})",
+        xlabel="rank (sorted by distance)",
+    )
 
     # --- ADDITIONAL FIGURES: same content but plotted vs distance (x-axis = distance) ---
-    # Choose x_by_distance: prefer explicit distances array, otherwise use y values.
-    x_by_distance = None
-    if arrays.get("distances") is not None:
-        x_by_distance = np.asarray(arrays["distances"], dtype=float)
-    else:
-        # fallback: use y as x (it may be normalized or score)
-        x_by_distance = y.copy()
+    x_by_distance = np.asarray(arrays.get("distances"), dtype=float) if arrays.get("distances") is not None else y.copy()
 
-    # We will plot cumulative chosen vs x_by_distance (x is monotonic because arrays are expected sorted by distance)
-    try:
-        fig2, (ax2_top, ax2_bot) = plt.subplots(nrows=2, ncols=1, figsize=(10, 7), gridspec_kw={"height_ratios": [2, 1]})
+    # global by-distance
+    _build_and_save(
+        x=x_by_distance,
+        y_plot=y,
+        sel=sel_mask,
+        sc_norm=sc_norm_full,
+        pct_chosen=pct_chosen_cumulative,
+        out_path=out_base.with_suffix(".by_distance.png"),
+        title=f"{prefix} — distance & spread (global, vs distance)",
+        xlabel="distance (sorted)",
+    )
 
-        # Top: main curve vs distance
-        ax2_top.plot(x_by_distance, y, linestyle="-", marker=".", markersize=4, alpha=0.9, label=y_label)
-        if sel_mask.any():
-            ax2_top.scatter(x_by_distance[sel_mask], y[sel_mask], color="red", s=50, marker="*", label="selected")
-        ax2_top.set_xlabel("distance (sorted)")
-        ax2_top.set_ylabel(y_label)
-        ax2_top.set_title(f"{prefix} — distance & spread (global, vs distance)")
-        ax2_top.grid(True)
+    # zoom by-distance (first zoom_n)
+    zx = x_by_distance[:zoom_n]
+    zy = y[:zoom_n]
+    zsel = sel_mask[:zoom_n]
+    zsc = sc_norm_full[:zoom_n] if sc_norm_full is not None else None
+    zpct_chosen_cumulative_by_dist = pct_chosen_cumulative[:zoom_n]
 
-        # Overlay spread score normalized as function of distance (global normalization)
-        if sc_norm_full is not None:
-            ax2b = ax2_top.twinx()
-            ax2b.plot(x_by_distance, sc_norm_full, linestyle="--", color="tab:green", alpha=0.9, label="spread score (norm)")
-            ax2b.set_ylabel("spread score (normalized 0..1)")
-            lines, labels = ax2_top.get_legend_handles_labels()
-            lines2, labels2 = ax2b.get_legend_handles_labels()
-            ax2_top.legend(lines + lines2, labels + labels2, loc="best", fontsize="small")
-        else:
-            ax2_top.legend(loc="best", fontsize="small")
-
-        if extra_text:
-            ax2_top.text(0.01, 0.98, str(extra_text), transform=ax2_top.transAxes, va="top", ha="left", fontsize=8)
-
-        # Bottom: cumulative percentage chosen (relative to total) vs distance
-        ax2_bot.plot(x_by_distance, pct_chosen_cumulative, color="tab:red", label="% chosen (cumulative of total)")
-        ax2_bot.plot(x_by_distance, pct_not_chosen_cumulative, color="tab:gray", label="% not chosen (100 - chosen)")
-        ax2_bot.set_xlabel("distance (sorted)")
-        ax2_bot.set_ylabel("percentage [%]")
-        ax2_bot.set_title("Cumulative percentage chosen vs distance")
-        ax2_bot.set_ylim(0, 100)
-        ax2_bot.grid(True, axis="y")
-        ax2_bot.legend(loc="best", fontsize="small")
-
-        fig2.tight_layout()
-        fig2.savefig(str(out_base.with_suffix(".by_distance.png")), dpi=150)
-        plt.close(fig2)
-    except Exception as e:
-        print(f"Warning: failed to save global by-distance plot {out_base.with_suffix('.by_distance.png')}: {e}")
-
-    # Zoomed by-distance figure (first zoom_n ranks but plotted vs distance)
-    try:
-        zx = x_by_distance[:zoom_n]
-        zy = y[:zoom_n]
-        zsel = sel_mask[:zoom_n]
-        zsc = sc_norm_full[:zoom_n] if sc_norm_full is not None else None
-        zpct_chosen_cumulative = pct_chosen_cumulative[:zoom_n]
-        zpct_not_chosen_cumulative = pct_not_chosen_cumulative[:zoom_n]
-
-        fig3, (az2_top, az2_bot) = plt.subplots(nrows=2, ncols=1, figsize=(10, 7), gridspec_kw={"height_ratios": [2, 1]})
-        az2_top.plot(zx, zy, linestyle="-", marker=".", markersize=4, alpha=0.9, label=y_label)
-        if zsel.any():
-            az2_top.scatter(zx[zsel], zy[zsel], color="red", s=50, marker="*", label="selected")
-        az2_top.set_xlabel("distance (sorted)")
-        az2_top.set_ylabel(y_label)
-        az2_top.set_title(f"{prefix} — distance & spread (zoom, vs distance)")
-        az2_top.grid(True)
-
-        if zsc is not None:
-            az2b = az2_top.twinx()
-            az2b.plot(zx, zsc, linestyle="--", color="tab:green", alpha=0.9, label="spread score (norm, global)")
-            az2b.set_ylabel("spread score (normalized 0..1)")
-            lines, labels = az2_top.get_legend_handles_labels()
-            lines2, labels2 = az2b.get_legend_handles_labels()
-            az2_top.legend(lines + lines2, labels + labels2, loc="best", fontsize="small")
-        else:
-            az2_top.legend(loc="best", fontsize="small")
-
-        if extra_text:
-            az2_top.text(0.01, 0.98, str(extra_text), transform=az2_top.transAxes, va="top", ha="left", fontsize=8)
-
-        az2_bot.plot(zx, zpct_chosen_cumulative, color="tab:red", label="% chosen (cumulative of total)")
-        az2_bot.plot(zx, zpct_not_chosen_cumulative, color="tab:gray", label="% not chosen (100 - chosen)")
-        az2_bot.set_xlabel("distance (sorted)")
-        az2_bot.set_ylabel("percentage [%]")
-        az2_bot.set_ylim(0, 100)
-        az2_bot.grid(True, axis="y")
-        az2_bot.legend(loc="best", fontsize="small")
-
-        fig3.tight_layout()
-        fig3.savefig(str(out_base.with_suffix(".by_distance.zoom.png")), dpi=150)
-        plt.close(fig3)
-    except Exception as e:
-        print(f"Warning: failed to save zoom by-distance plot {out_base.with_suffix('.by_distance.zoom.png')}: {e}")
+    _build_and_save(
+        x=zx,
+        y_plot=zy,
+        sel=zsel,
+        sc_norm=zsc,
+        pct_chosen=zpct_chosen_cumulative_by_dist,
+        out_path=out_base.with_suffix(".by_distance.zoom.png"),
+        title=f"{prefix} — distance & spread (zoom, vs distance)",
+        xlabel="distance (sorted)",
+    )
 
 
 def _save_diagnostics(outdir: Optional[str], prefix: str, arrays: dict, viz_once: bool = False) -> None:
@@ -576,14 +519,11 @@ def path_distance_sampling(
     debug: bool = False,
     outdir: Optional[str] = None,
     viz_once: bool = False,
+    seed: Optional[int] = None,
 ) -> NDArray[np.int_]:
     """
-    Path-distance sampling: ALWAYS performs stochastic sampling proportional
-    to the spread-function scores. If all scores are zero, falls back to
-    inverse-distance probabilities.
-
-    Note: deterministic/top-k behaviour was removed per request; choose a
-    different sampler if deterministic selection is desired.
+    Path-distance sampling - always stochastic (probabilities proportional to spread scores).
+    Accepts optional seed which, if provided, is used to create a local RNG for reproducible sampling.
     """
     Dp, N = output_matrix_past.shape
     Df, N2 = output_matrix_future.shape
@@ -596,20 +536,23 @@ def path_distance_sampling(
     if reference_future.ndim != 1:
         raise ValueError("reference_future must be 1D")
 
-    # compute past and future diffs
     diffs_p = output_matrix_past - initial_outputs[:, None]
 
-    # handle weight_matrix semantics (same as before)
+    # weight handling (support 1D channel, diagonal 2D, or per-row weights)
     if weight_matrix is None:
         weights = np.ones(Df)
     else:
         if weight_matrix.ndim == 1:
             channel_weights = weight_matrix
-            Tp = reference_future.shape[0] // channel_weights.shape[0] if channel_weights.shape[0] != 0 else 1
+            if Df % channel_weights.shape[0] != 0:
+                raise ValueError("weight vector length must divide the number of rows in output_matrix_future")
+            Tp = Df // channel_weights.shape[0]
             weights = np.tile(channel_weights, Tp)
         elif weight_matrix.ndim == 2 and weight_matrix.shape[0] == weight_matrix.shape[1]:
             channel_weights = np.diag(weight_matrix)
-            Tp = reference_future.shape[0] // channel_weights.shape[0] if channel_weights.shape[0] != 0 else 1
+            if Df % channel_weights.shape[0] != 0:
+                raise ValueError("diagonal weight size must divide number of rows in output_matrix_future")
+            Tp = Df // channel_weights.shape[0]
             weights = np.tile(channel_weights, Tp)
         elif weight_matrix.ndim == 1 and weight_matrix.shape[0] == Df:
             weights = weight_matrix
@@ -624,7 +567,6 @@ def path_distance_sampling(
     if debug:
         print("path_distance_sampling: raw dists:", dists)
 
-    # clipping
     if clip_percentiles is not None:
         low_pct, high_pct = clip_percentiles
         if not (0 <= low_pct <= 100 and 0 <= high_pct <= 100 and low_pct <= high_pct):
@@ -637,7 +579,6 @@ def path_distance_sampling(
     else:
         dists_clipped = dists
 
-    # scaling
     if not (0 <= percentile_scale <= 100):
         raise ValueError("percentile_scale must be between 0 and 100")
     scale = np.percentile(dists_clipped, percentile_scale)
@@ -651,7 +592,6 @@ def path_distance_sampling(
         print(f"path_distance_sampling: scale (pct {percentile_scale}) = {scale}")
         print("path_distance_sampling: normalized dists:", normalized)
 
-    # spread function
     if spread_func is None:
         def _default_spread(x: NDArray[np.float64]) -> NDArray[np.float64]:
             return np.exp(-0.5 * (x ** 2))
@@ -664,17 +604,18 @@ def path_distance_sampling(
     if debug:
         print("path_distance_sampling: scores:", scores)
 
-    # always stochastic: probabilities proportional to scores; fallback to inverse-distance probs
+    # Use a local RNG seeded from config if provided to keep sampling reproducible
+    rng = np.random.default_rng(seed) if seed is not None else np.random.default_rng()
+
     eps = 1e-12
     if np.all(scores == 0):
-        # fallback: inverse-distance probabilities (larger prob for smaller distance)
+        # fallback: inverse-distance probabilities (smaller distances -> larger prob)
         inv = 1.0 / (dists_clipped + eps)
         probs = inv / (np.sum(inv) + eps)
         if debug:
             print("path_distance_sampling: all scores zero, using inverse-distance probabilities for sampling")
     else:
         probs = scores / (np.sum(scores) + eps)
-        # numeric safety
         probs = np.clip(probs, 0.0, None)
         s = np.sum(probs)
         if s <= 0:
@@ -682,11 +623,11 @@ def path_distance_sampling(
         else:
             probs = probs / float(np.sum(probs))
 
-    # sample without replacement according to probs
-    chosen = np.random.choice(N, size=num_samples, replace=False, p=probs,)
+    # draw without replacement using the local RNG
+    chosen = rng.choice(np.arange(N), size=num_samples, replace=False, p=probs)
     chosen = np.sort(chosen)
 
-    # debug visualization (unchanged structure)
+    # Debug visualization (unchanged)
     if debug and outdir is not None:
         sorted_idx = np.argsort(dists_clipped)
         sorted_distances = dists_clipped[sorted_idx]
@@ -704,7 +645,7 @@ def path_distance_sampling(
             "normalized": sorted_normalized,
             "scores": sorted_scores,
             "selected_mask": selected_mask,
-            "extra_text": f"percentile_scale={percentile_scale}, clip={clip_percentiles}, scale={scale:.6g}",
+            "extra_text": f"percentile_scale={percentile_scale}, clip={clip_percentiles}, scale={scale:.6g}, seed={seed}",
         }
         _save_diagnostics(outdir, "sampling_path", arrays, viz_once=viz_once)
 
