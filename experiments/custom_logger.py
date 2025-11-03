@@ -10,7 +10,7 @@ from datetime import datetime
 from typing import Optional, List
 from gym_pybullet_drones.utils.Logger import Logger
 from cycler import cycler
-
+import gc
 
 @dataclass
 class PoseEntry:
@@ -20,13 +20,11 @@ class PoseEntry:
     y: float
     z: float
 
-
 @dataclass
 class TrackingEntry:
     drone: int
     step: Optional[int]
     tracking_error: float
-
 
 class CustomLogger(Logger):
     def __init__(self, logging_freq_hz, output_folder="results", num_drones=1, duration_sec=0, colab=False, tracked_stats=None):
@@ -127,7 +125,12 @@ class CustomLogger(Logger):
 
         event = {k: self._to_python(v) for k, v in event.items()}
         self.stats_events.append(event)
-        self._stats_log_file.write(json.dumps(event) + "\n")
+        try:
+            self._stats_log_file.write(json.dumps(event) + "\n")
+        except Exception:
+            # file write may fail but don't let it interrupt the experiment
+            self.logger.exception("[CustomLogger] Failed to write to stats.log")
+
         if unknown_keys:
             warning_msg = f"[CustomLogger] Warning: Untracked stat keys provided: {unknown_keys}"
             self.logger.warning(warning_msg)
@@ -200,12 +203,6 @@ class CustomLogger(Logger):
         """
         Record one predicted head (x,y,z) and the measured position (x,y,z) at the same timestep.
         Also optionally record tracking error (measured vs provided reference).
-
-        predicted: sequence or tuple (x,y,z) - predicted head from planner for the immediate step
-        measured: sequence or tuple (x,y,z) - measured position (from obs)
-        reference: optional sequence or tuple (x,y,z) - reference/target position to compute tracking error
-        step: optional step index (int)
-        drone: drone index
         """
         try:
             px, py, pz = (float(predicted[0]), float(predicted[1]), float(predicted[2]))
@@ -229,12 +226,10 @@ class CustomLogger(Logger):
         if reference is not None:
             try:
                 rx, ry, rz = (float(reference[0]), float(reference[1]), float(reference[2]))
-                # keep reference as PoseEntry so we can compute per-step components later
                 tref_entry = PoseEntry(drone=int(drone),
                                        step=int(step) if step is not None else None,
                                        x=rx, y=ry, z=rz)
                 self.reference_positions.append(tref_entry)
-                # also keep a scalar tracking entry to preserve backward compatibility
                 tracking_err = float(np.linalg.norm(np.array([mx, my, mz]) - np.array([rx, ry, rz])))
                 self.tracking_entries.append(TrackingEntry(drone=int(drone),
                                                            step=int(step) if step is not None else None,
@@ -251,11 +246,6 @@ class CustomLogger(Logger):
 
     def _compute_prediction_errors(self, px: np.ndarray, py: np.ndarray, pz: np.ndarray,
                                    mx: np.ndarray, my: np.ndarray, mz: np.ndarray):
-        """
-        Compute per-step prediction errors (component-wise and absolute).
-        NOTE: this returns raw per-step error arrays but does NOT compute aggregates.
-        Aggregation is left to the aggregated summary writer.
-        """
         err_x = px - mx
         err_y = py - my
         err_z = pz - mz
@@ -300,20 +290,13 @@ class CustomLogger(Logger):
         except Exception:
             self.logger.exception(f"[CustomLogger] Failed to save plot for drone {drone_idx}")
         finally:
-            plt.close(fig)
+            # Always close the figure to free memory
+            try:
+                plt.close(fig)
+            except Exception:
+                pass
 
     def _save_tracking_csv(self, d: int):
-        """
-        Save per-step tracking components (rx,ry,rz vs meas mx,my,mz) and compute per-step errors:
-        err_x = mx - rx, err_y = my - ry, err_z = mz - rz, abs_err = norm(err_x,err_y,err_z).
-
-        This function writes the per-step CSV with components and absolute error and appends
-        per-step error dicts to self.stats under key 'drone{d}.[LOG-TRAC].tracking' so the final summarizer
-        (the aggregated CSV writer) can compute mean/spread/min/max over those per-step entries.
-
-        IMPORTANT: Do NOT compute final aggregated statistics here (mean/max/etc.). Those are left
-        to the aggregator which will compute them consistently from self.stats or the per-step CSV.
-        """
         refs = [e for e in self.reference_positions if e.drone == d]
         meas = [e for e in self.measured_positions if e.drone == d]
         min_len = min(len(refs), len(meas))
@@ -345,7 +328,6 @@ class CustomLogger(Logger):
         self._df_to_csv(df_t, csv_t)
         self.logger.info(f"[CustomLogger] Wrote tracking components CSV for drone {d} to {csv_t}")
 
-        # Append per-step dicts to self.stats so the aggregator computes aggregates later.
         stats_key = f"drone{d}.[LOG-TRAC].tracking"
         if stats_key not in self.stats:
             self.stats[stats_key] = []
@@ -359,31 +341,14 @@ class CustomLogger(Logger):
             }
             self.stats[stats_key].append(entry)
 
-        # Do not compute or return aggregated stats here.
         return None
 
-    # ---------------- End helpers ----------------
-
     def _save_prediction_plots_and_stats(self):
-        """
-        Vectorized, pandas-backed implementation:
-         - writes per-drone predicted_vs_measured CSV via pandas
-         - computes per-step prediction errors and appends them to self.stats under
-           'drone{d}.[LOG-PRED].prediction' so the aggregator will compute mean/spread/min/max.
-         - plots via the private plotting helper
-         - writes tracking per-step component CSVs (err_x, err_y, err_z, abs_err) and appends per-step
-           errors into self.stats under 'drone{d}.[LOG-TRAC].tracking' so the aggregator will compute aggregates.
-         - IMPORTANT: the logger will not compute aggregated summary statistics for tracking or prediction here;
-           aggregation is done centrally by _write_aggregated_summary_csv from self.stats and final_summary.
-        """
         if not self.predicted_positions or not self.measured_positions:
             self.logger.info("[CustomLogger] No prediction/measurement data to plot.")
             return
 
-        # determine drones present (include references too)
         drones = sorted({e.drone for e in (self.predicted_positions + self.measured_positions + self.reference_positions + self.tracking_entries)})
-        # We DO NOT create per-run aggregated prediction/tracking statistics here.
-        # Instead we append per-step entries into self.stats and write per-step CSVs.
         for d in drones:
             preds = [e for e in self.predicted_positions if e.drone == d]
             meas = [e for e in self.measured_positions if e.drone == d]
@@ -391,7 +356,6 @@ class CustomLogger(Logger):
             if min_len == 0:
                 continue
 
-            # convert to numpy arrays (Nx)
             px = np.array([p.x for p in preds[:min_len]], dtype=float)
             py = np.array([p.y for p in preds[:min_len]], dtype=float)
             pz = np.array([p.z for p in preds[:min_len]], dtype=float)
@@ -399,7 +363,6 @@ class CustomLogger(Logger):
             my = np.array([m.y for m in meas[:min_len]], dtype=float)
             mz = np.array([m.z for m in meas[:min_len]], dtype=float)
 
-            # write predicted_vs_measured CSV using pandas
             csv_pm = os.path.join(self.stats_folder, f"[LOGGER] predicted_vs_measured_drone{d}.csv")
             steps = [(p.step if p.step is not None else i) for i, p in enumerate(preds[:min_len])]
             df_pm = pd.DataFrame({
@@ -413,7 +376,6 @@ class CustomLogger(Logger):
             })
             self._df_to_csv(df_pm, csv_pm)
 
-            # compute per-step prediction errors and append to self.stats (no aggregation here)
             err_x, err_y, err_z, abs_err = self._compute_prediction_errors(px, py, pz, mx, my, mz)
 
             stats_key = f"drone{d}.[LOG-PRED].prediction"
@@ -429,37 +391,21 @@ class CustomLogger(Logger):
                 }
                 self.stats[stats_key].append(entry)
 
-            # also prepare position_error for plotting (absolute prediction error)
             position_error = abs_err
 
             # plot and save
             self._plot_prediction_drone(px, py, pz, mx, my, mz, position_error, d)
 
-            # write tracking per-step components CSV (if reference/measured pairs exist for this drone)
-            # and append per-step errors into self.stats so aggregator can compute aggregates later.
             self._save_tracking_csv(d)
 
-        # IMPORTANT: do not merge any prediction/tracking aggregated metrics into the deferred summary here.
         self.logger.info("[CustomLogger] Per-step prediction and tracking data written; aggregation deferred to summarizer.")
 
     def _write_aggregated_summary_csv(self, final_summary):
-        """
-        Write an aggregated summary CSV where rows are metric names and columns are:
-        mean, spread (std), min, max.
-
-        Data sources:
-        - self.stats: time series for tracked stats (compute mean/spread/min/max).
-        - self.tracking entries / predicted/measured time-series were already turned into deferred final_summary
-          by _save_prediction_plots_and_stats -> so final_summary may contain single-valued metrics; treat them
-          as deterministic (mean=value, spread=0, min=value, max=value).
-        """
         rows = {}
 
-        # 1) From self.stats time-series
         for key, values in self.stats.items():
             if not values:
                 continue
-            # If entries are dicts -> expand per-subkey
             if isinstance(values[0], dict):
                 subkeys = sorted({sk for v in values for sk in v.keys()})
                 for sk in subkeys:
@@ -469,7 +415,6 @@ class CustomLogger(Logger):
                         try:
                             arr.append(float(val))
                         except Exception:
-                            # non-numeric -> skip
                             pass
                     arr = np.array(arr, dtype=float) if arr else np.array([])
                     if arr.size == 0:
@@ -497,24 +442,19 @@ class CustomLogger(Logger):
                     "max": float(np.max(arr))
                 }
 
-        # 2) From final_summary (single values), add entries not present above
         for k, v in final_summary.items():
             if k == "timestamp":
                 continue
             if k in rows:
                 continue
-            # final_summary values may be non-numeric (strings etc.)
             try:
                 numeric = float(v)
                 rows[k] = {"mean": numeric, "spread": 0.0, "min": numeric, "max": numeric}
             except Exception:
-                # store non-numeric values as string in 'mean' column, leave others empty
                 rows[k] = {"mean": str(v), "spread": "", "min": "", "max": ""}
 
-        # Write out CSV with header: metric, mean, spread, min, max
         keys_sorted = sorted(rows.keys())
         if not keys_sorted:
-            # nothing to write
             return
 
         with open(self.stats_summary_aggregated_path, "w", newline='', encoding="utf-8") as f:
@@ -547,13 +487,11 @@ class CustomLogger(Logger):
                     for i, v in enumerate(values):
                         writer.writerow([i, v])
 
-        # Save prediction plots & add deferred stats (prediction and tracking)
         try:
             self._save_prediction_plots_and_stats()
         except Exception:
             self.logger.exception("[CustomLogger] Exception while generating prediction plots/stats", extra={})
 
-        # Build a single final summary (flattened last values per stat)
         final_summary = {}
         for key, values in self.stats.items():
             last_val = values[-1] if values else None
@@ -563,20 +501,12 @@ class CustomLogger(Logger):
             else:
                 final_summary[key] = self._to_python(last_val)
 
-        # Merge deferred summary if present (deferred keys override)
         if self._deferred_summary:
-            # remove the timestamp coming from deferred to use fresh timestamp for final line
             deferred = {k: v for k, v in self._deferred_summary.items() if k != "timestamp"}
             final_summary.update(deferred)
 
-        # Add timestamp for final summary
         final_summary = {"timestamp": datetime.now().isoformat(), **final_summary}
 
-        # Previously this class wrote immediate JSONL and a wide CSV row. Those writes were removed.
-        # We'll always persist aggregated summary CSV (per-metric rows) and per-stat timeseries above.
-        # If the user explicitly logged a summary earlier, it's already merged into final_summary.
-
-        # Write aggregated summary CSV where rows are metric names and columns are mean, spread, min, max
         try:
             self._write_aggregated_summary_csv(final_summary)
         except Exception:
@@ -587,7 +517,6 @@ class CustomLogger(Logger):
         for key, values in self.stats.items():
             last_val = values[-1] if values else None
             print(f"{key}: {last_val}")
-        # also print any deferred summary keys (prediction/tracking stats)
         if self._deferred_summary:
             print("Deferred summary entries (prediction/tracking):")
             for k, v in self._deferred_summary.items():
@@ -686,7 +615,66 @@ class CustomLogger(Logger):
 
         fig.suptitle("Drone Simulation Logs (with Control/Reference from Logger)", fontsize=title_fontsize)
         fig.subplots_adjust(left=0.06, bottom=0.05, right=0.99, top=0.97, wspace=0.15, hspace=0.18)
-        if True:
+        try:
             plt.savefig(os.path.join(self.OUTPUT_FOLDER, 'output_figure.png'), dpi=dpi)
-        else:
-            plt.show()
+        except Exception:
+            self.logger.exception("[CustomLogger] Failed to save main plot")
+        finally:
+            try:
+                plt.close(fig)
+            except Exception:
+                pass
+
+    # ---------------- Public close to free resources ----------------
+    def close(self):
+        """
+        Close file handles and release large in-memory data structures to avoid leaks
+        when running multiple experiments in the same process.
+        """
+        try:
+            if hasattr(self, "_stats_log_file") and not self._stats_log_file.closed:
+                try:
+                    self._stats_log_file.flush()
+                except Exception:
+                    pass
+                try:
+                    self._stats_log_file.close()
+                except Exception:
+                    pass
+        except Exception:
+            pass
+
+        # Clear large lists / arrays to release memory
+        try:
+            self.predicted_positions = []
+            self.measured_positions = []
+            self.reference_positions = []
+            self.tracking_entries = []
+            # also clear per-stat series
+            try:
+                for k in list(self.stats.keys()):
+                    self.stats[k] = []
+            except Exception:
+                self.stats = {}
+            self.stats_events = []
+            self._deferred_summary = None
+        except Exception:
+            pass
+
+        # Close any matplotlib figures if left open
+        try:
+            plt.close("all")
+        except Exception:
+            pass
+
+        # hint GC
+        try:
+            gc.collect()
+        except Exception:
+            pass
+
+    def __del__(self):
+        try:
+            self.close()
+        except Exception:
+            pass

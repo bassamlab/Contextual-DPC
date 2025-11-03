@@ -23,6 +23,7 @@ from typing import Optional, Dict, Any, Iterable
 _QUEUE: Optional[multiprocessing.Queue] = None
 _LISTENER: Optional[logging.handlers.QueueListener] = None
 _RUN_META: Dict[str, Any] = {}
+_RUN_META_FILTER: Optional[logging.Filter] = None
 
 # ----------------- Filters & Formatters -----------------
 
@@ -45,40 +46,22 @@ class RunMetaFilter(logging.Filter):
 
 
 class JsonRunFormatter(logging.Formatter):
-    """
-    JSON formatter that:
-      - produces an ISO-like timestamp with microseconds (works on Windows)
-      - safely serializes extra LogRecord attributes (fall back to str() when needed)
-      - always returns a string and never raises during formatting
-    """
+    # (unchanged) same implementation as before
     def _safe_serialize(self, value):
-        """
-        Try to make `value` JSON serializable:
-        - If it's already serializable, return it.
-        - If json.dumps fails, try common conversions (numpy arrays / scalars).
-        - Otherwise return str(value) as fallback.
-        """
         try:
-            # Quick test: many primitives and containers pass this
             json.dumps(value)
             return value
         except Exception:
             pass
-
-        # numpy conversion support
         try:
             import numpy as _np
             if isinstance(value, _np.ndarray):
                 return value.tolist()
             if isinstance(value, _np.generic):
-                # np.asscalar is deprecated; convert via item()
                 return value.item()
         except Exception:
             pass
-
-        # For sparse matrices etc. try to convert to list or repr
         try:
-            # Some objects provide a tolist() method (e.g., numpy, some arrays)
             if hasattr(value, "tolist") and callable(getattr(value, "tolist")):
                 try:
                     return value.tolist()
@@ -86,8 +69,6 @@ class JsonRunFormatter(logging.Formatter):
                     pass
         except Exception:
             pass
-
-        # Final fallback
         try:
             return str(value)
         except Exception:
@@ -97,42 +78,30 @@ class JsonRunFormatter(logging.Formatter):
                 return "<unserializable>"
 
     def _format_time_iso(self, record):
-        """
-        Return an ISO-like timestamp with microseconds, e.g. 2025-10-16T15:34:09.123456Z.
-        Use datetime.fromtimestamp(record.created) instead of time.strftime to support %f on all platforms.
-        """
         try:
             from datetime import datetime, timezone
             dt = datetime.fromtimestamp(record.created, tz=timezone.utc)
-            # Use Z to indicate UTC (consistent with earlier approach)
             return dt.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
         except Exception:
-            # Fallback: use the base formatter behavior without %f
             try:
                 return super().formatTime(record)
             except Exception:
-                # Last resort: numeric timestamp
                 return str(record.created)
 
     def formatTime(self, record, datefmt=None):
-        # If caller provided a datefmt, try to use it but avoid passing unsupported %f into time.strftime.
         if datefmt:
-            # If datefmt contains %f, use the iso helper which supports microseconds.
             if "%f" in datefmt:
                 return self._format_time_iso(record)
             try:
                 return super().formatTime(record, datefmt=datefmt)
             except Exception:
                 return self._format_time_iso(record)
-        # Default behavior: return ISO-like with microseconds (safe)
         return self._format_time_iso(record)
 
     def format(self, record: logging.LogRecord) -> str:
-        # Build structured payload
         try:
             ts = self.formatTime(record, datefmt="%Y-%m-%dT%H:%M:%S.%fZ")
         except Exception:
-            # if anything goes wrong, fall back to safer time formatting
             ts = self.formatTime(record)
 
         payload = {
@@ -145,14 +114,12 @@ class JsonRunFormatter(logging.Formatter):
             "message": record.getMessage(),
         }
 
-        # exc_info -> string if present
         if record.exc_info:
             try:
                 payload["exc_info"] = self.formatException(record.exc_info)
             except Exception:
                 payload["exc_info"] = str(record.exc_info)
 
-        # Standard attributes we don't want to copy into extras
         standard = {
             "name", "msg", "args", "levelname", "levelno", "pathname", "filename",
             "module", "exc_info", "exc_text", "stack_info", "lineno", "funcName",
@@ -160,7 +127,6 @@ class JsonRunFormatter(logging.Formatter):
             "processName", "process", "message",
         }
 
-        # Safely include non-standard attributes from the LogRecord
         try:
             for k, v in record.__dict__.items():
                 if k in standard:
@@ -169,10 +135,8 @@ class JsonRunFormatter(logging.Formatter):
                     continue
                 payload[k] = self._safe_serialize(v)
         except Exception:
-            # If anything goes wrong here, don't let it break logging
             payload["__extras_error__"] = "failed_to_serialize_record_items"
 
-        # Attach global run metadata in safe, serializable form
         try:
             global _RUN_META
             if _RUN_META:
@@ -186,7 +150,6 @@ class JsonRunFormatter(logging.Formatter):
             except Exception:
                 pass
 
-        # Final JSON encode of payload. If this fails, fall back to a simple textual line.
         try:
             return json.dumps(payload, ensure_ascii=False)
         except Exception:
@@ -196,10 +159,6 @@ class JsonRunFormatter(logging.Formatter):
                 return f"{record.levelname} {record.name}: {record.getMessage()}"
 
 class ModulePrefixFilter(logging.Filter):
-    """
-    Allow only records whose logger name starts with one of the supplied prefixes.
-    Useful for a debug-only file that should receive detailed logs from only some modules.
-    """
     def __init__(self, prefixes: Iterable[str]):
         super().__init__()
         self.prefixes = tuple(prefixes) if prefixes else tuple()
@@ -232,29 +191,35 @@ def _make_console_handler(level: int, fmt: str = "%(asctime)s %(levelname)s %(na
 
 
 def setup_logging(cfg_logging: Optional[Dict[str, Any]], run_meta: Dict[str, Any], output_folder: str):
-    """
-    cfg_logging supports:
-      - structured: bool
-      - use_queue: bool
-      - queue_size: int
-      - console: {enabled, level, format}
-      - file: {enabled, filename, structured, max_bytes, backup_count}
-      - debug_file: {enabled, filename, max_bytes, backup_count}
-      - debug_modules: [ "controllers", "controllers.drone", ... ]  # prefixes to capture into debug file
-      - override_levels: { "matplotlib.font_manager": "WARNING", "urllib3": "WARNING" }
-    """
-    global _QUEUE, _LISTENER, _RUN_META
+    global _QUEUE, _LISTENER, _RUN_META, _RUN_META_FILTER
     _RUN_META = dict(run_meta or {})
 
     cfg = cfg_logging or {}
     root = logging.getLogger()
 
-    # Remove existing handlers
+    # Remove existing handlers and filters (defensive)
     for h in list(root.handlers):
-        root.removeHandler(h)
+        try:
+            root.removeHandler(h)
+            try:
+                h.flush()
+                h.close()
+            except Exception:
+                pass
+        except Exception:
+            pass
+    # Remove any existing run meta filter we added previously
+    try:
+        if _RUN_META_FILTER is not None and _RUN_META_FILTER in root.filters:
+            root.removeFilter(_RUN_META_FILTER)
+    except Exception:
+        pass
+
     root.setLevel(logging.DEBUG)
     logging.captureWarnings(True)
-    root.addFilter(RunMetaFilter(_RUN_META))
+    # attach a RunMetaFilter instance and keep a reference so stop_logging can remove it
+    _RUN_META_FILTER = RunMetaFilter(_RUN_META)
+    root.addFilter(_RUN_META_FILTER)
 
     handlers = []
 
@@ -280,9 +245,7 @@ def setup_logging(cfg_logging: Optional[Dict[str, Any]], run_meta: Dict[str, Any
         dbg_path = os.path.join(output_folder, dbg_filename)
         dbg_fh = _make_file_handler(dbg_path, max_bytes=int(debug_cfg.get("max_bytes", 10 * 1024 * 1024)),
                                    backup_count=int(debug_cfg.get("backup_count", 3)))
-        # debug file should capture DEBUG messages (or more)
         dbg_fh.setLevel(logging.DEBUG)
-        # keep structured for debug file as well if requested
         if debug_cfg.get("structured", True):
             dbg_fh.setFormatter(JsonRunFormatter())
         else:
@@ -310,12 +273,10 @@ def setup_logging(cfg_logging: Optional[Dict[str, Any]], run_meta: Dict[str, Any
         for h in handlers:
             root.addHandler(h)
 
-    # Apply per-logger override levels (useful to silence noisy libs)
     for name, lvl in cfg.get("override_levels", {}).items():
         try:
             logging.getLogger(name).setLevel(getattr(logging, str(lvl).upper()))
         except Exception:
-            # ignore invalid level strings
             pass
 
 
@@ -324,20 +285,19 @@ def get_logger(name: Optional[str] = None) -> logging.Logger:
 
 
 def get_adapter(name: Optional[str] = None, extra: Optional[Dict[str, Any]] = None) -> logging.LoggerAdapter:
-    """
-    Return a LoggerAdapter that merges the global run_meta fields and any caller-provided extra fields
-    into every LogRecord. This is convenient for experiment code that wants run metadata in structured logs.
-    """
     logger = get_logger(name)
     combined = dict(_RUN_META or {})
     if extra:
-        # merge caller extra (caller values override _RUN_META if keys collide)
         combined.update(extra)
     return logging.LoggerAdapter(logger, combined)
 
 
 def stop_logging():
-    global _LISTENER, _QUEUE
+    """
+    Stop queue listener, close queue, remove handlers and filters,
+    and clear run meta so subsequent setup_logging starts clean.
+    """
+    global _LISTENER, _QUEUE, _RUN_META, _RUN_META_FILTER
     if _LISTENER is not None:
         try:
             _LISTENER.stop()
@@ -352,6 +312,18 @@ def stop_logging():
         _QUEUE = None
 
     root = logging.getLogger()
+    # remove RunMetaFilter if present
+    try:
+        if _RUN_META_FILTER is not None and _RUN_META_FILTER in root.filters:
+            try:
+                root.removeFilter(_RUN_META_FILTER)
+            except Exception:
+                pass
+        _RUN_META_FILTER = None
+    except Exception:
+        pass
+
+    # flush and close handlers
     for handler in list(root.handlers):
         try:
             handler.flush()
@@ -359,3 +331,5 @@ def stop_logging():
         except Exception:
             pass
     root.handlers = []
+    # reset run meta
+    _RUN_META = {}

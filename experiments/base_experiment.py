@@ -1,10 +1,12 @@
-# (updated) BaseDroneExperiment with optional preloaded_data parameter
-
 import os
 import time
 from collections import deque
 from typing import Any, Optional, Tuple, List
 import numpy as np
+import gc
+from pathlib import Path
+import logging as hydralog
+import matplotlib.pyplot as plt
 
 # Simulation environment
 from gym_pybullet_drones.utils.enums import DroneModel, Physics
@@ -28,17 +30,6 @@ import uuid
 import hydra
 from omegaconf import OmegaConf, DictConfig
 from hydra.core.hydra_config import HydraConfig
-from pathlib import Path
-import logging as hydralog
-
-
-@hydra.main(config_path="config", config_name="config", version_base=None)
-def main(cfg: DictConfig) -> None:
-    """
-    Loads configuration, starts experiment.
-    """
-    experiment = BaseDroneExperiment(cfg)
-    experiment.run()
 
 
 class BaseDroneExperiment:
@@ -65,7 +56,7 @@ class BaseDroneExperiment:
             # For multirun jobs, each child has its own folder
             self.output_folder = Path(hydra_cfg.runtime.output_dir)
             sweep_parent = Path(hydra_cfg.sweep.dir)  # common parent for all runs
-            print(f"[MULTIRUN] Parent folder: {sweep_parent}")  # todo make this use the logger
+            print(f"[MULTIRUN] Parent folder: {sweep_parent}")
             print(f"[MULTIRUN] Current run folder: {self.output_folder}")
         else:
             # For normal single runs
@@ -128,7 +119,9 @@ class BaseDroneExperiment:
             self.render_step()
             self.sync_step(i, environment_start_time)
             dt = (time.time() - start_time)
-            self.data_logger.stats_log({'[EXP] env_timestep': dt})
+            # guard: data_logger may not exist
+            if getattr(self, "data_logger", None) is not None:
+                self.data_logger.stats_log({'[EXP] env_timestep': dt})
         self.end_experiment()
         if self.verbose:
             print("[INFO] Experiment finished.")
@@ -152,15 +145,21 @@ class BaseDroneExperiment:
 
         run_meta = {
             "run_id": run_id,
-            "hydra_run_dir": self.output_folder,
+            "hydra_run_dir": str(self.output_folder),
             "config_path": cfg_path,
             "experiment": getattr(self.cfg, "experiment", None),
             "seed": getattr(self.cfg, "seed", None),
         }
 
+        # Defensive logging cleanup: attempt to remove previous handlers to avoid accumulation.
+        try:
+            stop_logging()
+        except Exception:
+            pass
+
         # initialize centralized logging (experiments/central_logger.setup_logging)
         logging_cfg = getattr(self.cfg, "logging", {})
-        setup_logging(logging_cfg, run_meta, self.output_folder)
+        setup_logging(logging_cfg, run_meta, str(self.output_folder))
 
         # expose a base logger (plain Logger) for experiments to pass into components
         self.log = get_logger(f"experiment.{self.name}")
@@ -169,7 +168,7 @@ class BaseDroneExperiment:
         self.data_logger = DataLogger(
             logging_freq_hz=self.cfg.experiments.control_freq_hz,
             num_drones=self.cfg.experiments.num_drones,
-            output_folder=self.output_folder,
+            output_folder=str(self.output_folder),
             colab=self.cfg.experiments.colab,
         )
         self.data_logger.add_tracked_stats(['[EXP] control_time', '[EXP] env_timestep'])
@@ -257,7 +256,7 @@ class BaseDroneExperiment:
         self.target_rpy = np.zeros(3)
         self.target_thrust = 0.0
         xyzs = np.array([
-            [R*np.cos((i/6)*2*np.pi+np.pi/2), R*np.sin((i/6)*2*np.pi+np.pi/2)-R, H+i*H_STEP]  # todo make non hardcoded initial positions
+            [R*np.cos((i/6)*2*np.pi+np.pi/2), R*np.sin((i/6)*2*np.pi+np.pi/2)-R, H+i*H_STEP]
             for i in range(num_drones)
         ])
         rpys = np.array([[0, 0, i * (np.pi/2)/num_drones] for i in range(num_drones)])
@@ -293,9 +292,6 @@ class BaseDroneExperiment:
         """
         Loads dataset (if present). Do NOT instantiate planner here; experiments should create planners
         and pass self.run_logger into them.
-
-        Minimal, simpler version: only the data sourcing is conditional. Post-processing and
-        initialization are shared and kept outside nested branches to reduce complexity.
         """
         if self.verbose:
             print("[INFO] Setting up data (planner creation is done by the experiment class).")
@@ -316,7 +312,8 @@ class BaseDroneExperiment:
                 if self.verbose:
                     print("[WARN] Could not read data from disk; proceeding without data.")
         else:
-            print("[INFO] using preloaded data")
+            if self.verbose:
+                print("[INFO] using preloaded data")
 
         # Common processing if we have data (preloaded or just-read)
         if self.data is not None:
@@ -352,7 +349,8 @@ class BaseDroneExperiment:
                 start_time = time.time()
                 self.target_rpy, self.target_thrust = self.main_step_control(i, j, obs, action)
                 dt = (time.time() - start_time)
-                self.data_logger.stats_log({'[EXP] control_time': dt})
+                if getattr(self, "data_logger", None) is not None:
+                    self.data_logger.stats_log({'[EXP] control_time': dt})
                 self.post_step_control(i, j, obs, action)
 
                 # increasing waypoint counter
@@ -389,13 +387,21 @@ class BaseDroneExperiment:
         Subclasses override as needed.
         """
         if i % self.control_step_interval == 0:
-            self.initial_inputs[0].append(self.target_rpy[0])
-            self.initial_inputs[1].append(self.target_rpy[1])
-            self.initial_inputs[2].append(self.target_rpy[2])
-            self.initial_inputs[3].append(self.target_thrust)
-            self.initial_outputs[0].append(obs[j][0])
-            self.initial_outputs[1].append(obs[j][1])
-            self.initial_outputs[2].append(obs[j][2])
+            try:
+                # guard against initialization lists being empty when no data present
+                if self.initial_inputs and len(self.initial_inputs) >= 4:
+                    self.initial_inputs[0].append(self.target_rpy[0])
+                    self.initial_inputs[1].append(self.target_rpy[1])
+                    self.initial_inputs[2].append(self.target_rpy[2])
+                    self.initial_inputs[3].append(self.target_thrust)
+                if self.initial_outputs and len(self.initial_outputs) >= 3:
+                    self.initial_outputs[0].append(obs[j][0])
+                    self.initial_outputs[1].append(obs[j][1])
+                    self.initial_outputs[2].append(obs[j][2])
+            except Exception:
+                # be defensive: don't fail experiment due to logging buffer problems
+                if self.verbose:
+                    print("[WARN] post_step_control logging append failed")
 
         return
 
@@ -403,7 +409,6 @@ class BaseDroneExperiment:
         """"
         Optional step to introduce disturbances (e.g., wind).
         """
-
         pass
 
     def log_step(self, i: int, obs: Any) -> None:
@@ -413,16 +418,20 @@ class BaseDroneExperiment:
         if self.verbose and i % 10 == 0:
             print(f"[INFO] Step {i}: log_step called. obs: {obs}")
         for j in range(self.cfg.experiments.num_drones):
-            self.data_logger.log(
-                drone=j,
-                timestamp=i / self.env.CTRL_FREQ,
-                state=obs[j],
-                control=np.hstack(
-                    [self.TARGET_POS[j][self.wp_counters[j]],  # ref pos xyz
-                     np.zeros(3),  # ref velocity xyz
-                     self.target_rpy,  # ref rpy
-                     np.zeros(3)])  # ref velocity rpy
-            )
+            try:
+                self.data_logger.log(
+                    drone=j,
+                    timestamp=i / self.env.CTRL_FREQ,
+                    state=obs[j],
+                    control=np.hstack(
+                        [self.TARGET_POS[j][self.wp_counters[j]],  # ref pos xyz
+                         np.zeros(3),  # ref velocity xyz
+                         self.target_rpy,  # ref rpy
+                         np.zeros(3)])  # ref velocity rpy
+                )
+            except Exception:
+                # continue even if logging one drone fails
+                self.log.exception("data_logger.log() failed", extra={"t": i, "drone": j})
 
     def render_step(self) -> None:
         """
@@ -430,7 +439,10 @@ class BaseDroneExperiment:
         """
         if self.verbose:
             print("[INFO] Rendering environment...")
-        self.env.render()
+        try:
+            self.env.render()
+        except Exception:
+            pass
 
     def sync_step(self, i: int, start_time: float) -> None:
         """
@@ -444,17 +456,41 @@ class BaseDroneExperiment:
     def end_experiment(self) -> None:
         """
         Clean up environment, save logs, and optionally plot results.
+        Additional aggressive cleanup to avoid memory leaks across multirun in the same process.
         """
         if self.verbose:
             print("[INFO] Ending experiment. Saving logs and plotting if requested.")
+        # Close env first (should free PyBullet client)
         self.env.close()
         self.data_logger.save_as_csv(self.name)
-        if self.cfg.plot:
-            self.data_logger.plot()
+        self.data_logger.close()
 
-        # stop centralized logging (flush & close)
+        # Close any matplotlib figures that might have been created
+        try:
+            plt.close("all")
+        except Exception:
+            pass
+
+        # Stop centralized logging (flush & close) - this should remove handlers added by setup_logging
         try:
             stop_logging()
+        except Exception:
+            # fallback: remove handlers manually
+            try:
+                root = hydralog.getLogger()
+                for h in list(root.handlers):
+                    try:
+                        h.flush()
+                        h.close()
+                    except Exception:
+                        pass
+                root.handlers = []
+            except Exception:
+                pass
+
+        # Force a GC pass to free memory now
+        try:
+            gc.collect()
         except Exception:
             pass
 

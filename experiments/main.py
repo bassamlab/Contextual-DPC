@@ -1,5 +1,3 @@
-# (updated) Launcher that preloads data (when possible) and passes it into the experiment constructor.
-
 import importlib
 import hydra
 from omegaconf import DictConfig, OmegaConf
@@ -9,15 +7,14 @@ from experiments.drone_new import AVAILABLE_EXPERIMENTS
 from hydra.core.hydra_config import HydraConfig
 from controllers.data_processing import read_data
 import os
+import gc
+from experiments.central_logger import stop_logging  # ensure we can stop logging between runs
 
 
 @hydra.main(config_path="config", config_name="config", version_base=None)
 def main(cfg: DictConfig) -> None:
     """
     Loads configuration (merging dataclass, YAML, CLI), selects and starts experiment.
-
-    Interactive selection has been removed. The experiment must be selected by name
-    via cfg.experiment.name (from the config file or CLI override).
     """
     # normalize config access
     cfg_exp = {}
@@ -29,7 +26,7 @@ def main(cfg: DictConfig) -> None:
 
     if not name:
         raise RuntimeError(
-            "No experiment selected. Set cfg.experiment.name in config (interactive mode is disabled)."
+            "No experiment selected. Set cfg.experiment.name in config"
         )
     chosen = name
 
@@ -68,18 +65,49 @@ def main(cfg: DictConfig) -> None:
         preloaded_data = None
 
     # instantiate and run — try to pass preloaded_data into constructor first
+    experiment = None
     try:
-        experiment = experiment_cls(cfg, preloaded_data=preloaded_data)
-    except TypeError:
-        # some experiments might not accept the extra constructor arg; fall back to previous behavior
-        experiment = experiment_cls(cfg)
-        if hasattr(experiment, "cfg"):
-            experiment.cfg = cfg
+        try:
+            experiment = experiment_cls(cfg, preloaded_data=preloaded_data)
+        except TypeError:
+            # some experiments might not accept the extra constructor arg; fall back to previous behavior
+            experiment = experiment_cls(cfg)
+            if hasattr(experiment, "cfg"):
+                experiment.cfg = cfg
 
-    if hasattr(experiment, "run") and callable(experiment.run):
-        experiment.run()
-    else:
-        raise RuntimeError(f"Selected experiment '{chosen}' has no runnable .run() method.")
+        if hasattr(experiment, "run") and callable(experiment.run):
+            experiment.run()
+        else:
+            raise RuntimeError(f"Selected experiment '{chosen}' has no runnable .run() method.")
+    finally:
+        # Aggressive per-run cleanup so in-process multirun doesn't leak memory.
+        try:
+            # give experiment a chance to close resources
+            if experiment is not None and hasattr(experiment, "end_experiment"):
+                try:
+                    experiment.end_experiment()
+                except Exception:
+                    pass
+        except Exception:
+            pass
+
+        try:
+            # remove references and force garbage collection
+            del experiment
+        except Exception:
+            pass
+
+        # ensure centralized logging is stopped and handlers removed
+        try:
+            stop_logging()
+        except Exception:
+            pass
+
+        # final GC sweep
+        try:
+            gc.collect()
+        except Exception:
+            pass
 
 
 if __name__ == "__main__":
