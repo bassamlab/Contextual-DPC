@@ -42,13 +42,10 @@ def select_trajectories(
     """
     Clean selection wrapper.
 
-    Responsibilities:
-    - validate shapes
-    - decide sampling method / sample count
-    - dispatch to the sampler implementations
-    - assemble selected matrices
-    - return meta describing selection
-    Debugging/visualization is handled inside individual samplers (they receive debug/outdir).
+    This wrapper passes a viz_once flag to the samplers. The flag is read from
+    cfg.controller.visualize_once (boolean). If True, samplers will only create
+    one visualization in the provided outdir/visualizations directory; subsequent
+    visualization requests will be skipped (detected via a sentinel file).
     """
     ctrl = cfg.controller
     _validate_shapes(
@@ -60,6 +57,9 @@ def select_trajectories(
 
     method = sampling_method_override if sampling_method_override is not None else getattr(ctrl, "sampling", "none")
     selected_trajectory_count = int(getattr(ctrl, "num_traj", reduced_input_matrix_past.shape[1]))
+
+    # Read visualization-once option from config (default False)
+    viz_once = bool(getattr(ctrl.path_sampling, "visualize_once", False))
 
     # Build config-derived objects for path sampling only (spread func, etc.)
     spread_func = None
@@ -73,7 +73,6 @@ def select_trajectories(
             clip_percentiles = None
             stochastic_flag = False
         else:
-            # support both dict and object-like configs
             if isinstance(pconf, dict):
                 distribution_name = pconf.get("distribution", {}).get("name", "gaussian")
                 distribution_params = pconf.get("distribution", {}).get("params", {}) or {}
@@ -81,7 +80,6 @@ def select_trajectories(
                 clip_lower = pconf.get("clip_lower", None)
                 clip_upper = pconf.get("clip_upper", None)
                 clip_percentiles = (clip_lower, clip_upper) if clip_lower is not None and clip_upper is not None else None
-                stochastic_flag = bool(pconf.get("stochastic", False))
             else:
                 distribution_name = getattr(getattr(pconf, "distribution", {}), "name", None) or getattr(pconf, "distribution", {}).get("name", "gaussian")
                 try:
@@ -92,17 +90,15 @@ def select_trajectories(
                 clip_lower = getattr(pconf, "clip_lower", None)
                 clip_upper = getattr(pconf, "clip_upper", None)
                 clip_percentiles = (clip_lower, clip_upper) if clip_lower is not None and clip_upper is not None else None
-                stochastic_flag = bool(getattr(pconf, "stochastic", False))
 
         spread_func = get_spread_func(distribution_name, **(distribution_params or {}))
         path_kwargs = dict(
             spread_func=spread_func,
             percentile_scale=percentile_scale,
             clip_percentiles=clip_percentiles,
-            stochastic=stochastic_flag,
         )
 
-    # Dispatch to samplers; samplers themselves handle debug/outdir visualization and diagnostics.
+    # Dispatch to samplers; samplers themselves handle debug/outdir visualization and viz_once.
     method_lower = (method or "none").lower()
     if method_lower == "random":
         selected_indices = random_sampling(
@@ -113,6 +109,7 @@ def select_trajectories(
             selected_trajectory_count,
             debug=debug,
             outdir=outdir,
+            viz_once=viz_once,
         )
     elif method_lower == "leverage":
         selected_indices = deterministic_leverage_score_sampling(
@@ -123,6 +120,7 @@ def select_trajectories(
             selected_trajectory_count,
             debug=debug,
             outdir=outdir,
+            viz_once=viz_once,
         )
     elif method_lower == "leverage-stochastic":
         selected_indices = leverage_score_sampling_stochastic(
@@ -131,6 +129,7 @@ def select_trajectories(
             selected_trajectory_count,
             debug=debug,
             outdir=outdir,
+            viz_once=viz_once,
         )
     elif method_lower == "contextual":
         if initial_outputs is None or reference_future is None:
@@ -144,6 +143,7 @@ def select_trajectories(
             weight_matrix=None,
             debug=debug,
             outdir=outdir,
+            viz_once=viz_once,
         )
     elif method_lower in ("path", "path-distance"):
         if initial_outputs is None or reference_future is None:
@@ -157,6 +157,7 @@ def select_trajectories(
             weight_matrix=None,
             debug=debug,
             outdir=outdir,
+            viz_once=viz_once,
             **path_kwargs,
         )
     else:

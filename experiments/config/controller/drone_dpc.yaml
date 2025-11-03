@@ -40,7 +40,7 @@ q_fk:  # final state error matrix, penalty for the final state constraints: [x, 
   - [0, 0, 1]
 
 #sampling settings
-online_sampling: True #Check if the online or offline sampling is compatible with the method
+online_sampling: true #Check if the online or offline sampling is compatible with the method
 sampling: path  # Data sampling method
 path_sampling:
   distribution:
@@ -50,9 +50,10 @@ path_sampling:
   percentile_scale: 50.0
   clip_lower: 1.0
   clip_upper: 90.0
-  stochastic: true
+  seed: 661
 
-sampling_debug: True
+  visualize_once: true
+  sampling_debug: true
 
 #Data augmentation
 normalization: true  # Normalize data if True
