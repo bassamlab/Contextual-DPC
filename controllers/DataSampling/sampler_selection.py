@@ -1,8 +1,15 @@
 from typing import Dict, Tuple, Optional, Any
 import numpy as np
 from numpy.typing import NDArray
-from .samplers import *
+from .samplers import (
+    random_sampling,
+    deterministic_leverage_score_sampling,
+    leverage_score_sampling_stochastic,
+    contextual_sampling,
+    path_distance_sampling,
+)
 from .distributions import get_spread_func
+
 
 def _validate_shapes(
     input_past: NDArray[np.float64],
@@ -30,9 +37,18 @@ def select_trajectories(
     initial_outputs: Optional[NDArray[np.float64]] = None,
     reference_future: Optional[NDArray[np.float64]] = None,
     debug: bool = False,
+    outdir: Optional[str] = None,
 ) -> Tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64], NDArray[np.float64], Dict]:
     """
-    Offline selection: sampler chooses indices, selection assembles matrices.
+    Clean selection wrapper.
+
+    Responsibilities:
+    - validate shapes
+    - decide sampling method / sample count
+    - dispatch to the sampler implementations
+    - assemble selected matrices
+    - return meta describing selection
+    Debugging/visualization is handled inside individual samplers (they receive debug/outdir).
     """
     ctrl = cfg.controller
     _validate_shapes(
@@ -45,18 +61,107 @@ def select_trajectories(
     method = sampling_method_override if sampling_method_override is not None else getattr(ctrl, "sampling", "none")
     selected_trajectory_count = int(getattr(ctrl, "num_traj", reduced_input_matrix_past.shape[1]))
 
-    selected_indices = sample_by_method(
-        method,
-        reduced_input_matrix_past,
-        reduced_output_matrix_past,
-        reduced_input_matrix_future,
-        reduced_output_matrix_future,
-        selected_trajectory_count,
-        cfg=cfg,
-        initial_outputs=initial_outputs,
-        reference_future=reference_future,
-        debug=debug,
-    )
+    # Build config-derived objects for path sampling only (spread func, etc.)
+    spread_func = None
+    path_kwargs = {}
+    if (method or "").lower() in ("path", "path-distance"):
+        pconf = getattr(cfg.controller, "path_sampling", None) if cfg is not None else None
+        if pconf is None:
+            distribution_name = "gaussian"
+            distribution_params = {}
+            percentile_scale = 50.0
+            clip_percentiles = None
+            stochastic_flag = False
+        else:
+            # support both dict and object-like configs
+            if isinstance(pconf, dict):
+                distribution_name = pconf.get("distribution", {}).get("name", "gaussian")
+                distribution_params = pconf.get("distribution", {}).get("params", {}) or {}
+                percentile_scale = float(pconf.get("percentile_scale", 50.0))
+                clip_lower = pconf.get("clip_lower", None)
+                clip_upper = pconf.get("clip_upper", None)
+                clip_percentiles = (clip_lower, clip_upper) if clip_lower is not None and clip_upper is not None else None
+                stochastic_flag = bool(pconf.get("stochastic", False))
+            else:
+                distribution_name = getattr(getattr(pconf, "distribution", {}), "name", None) or getattr(pconf, "distribution", {}).get("name", "gaussian")
+                try:
+                    distribution_params = getattr(pconf, "distribution", {}).get("params", {}) if getattr(pconf, "distribution", None) else {}
+                except Exception:
+                    distribution_params = {}
+                percentile_scale = float(getattr(pconf, "percentile_scale", 50.0))
+                clip_lower = getattr(pconf, "clip_lower", None)
+                clip_upper = getattr(pconf, "clip_upper", None)
+                clip_percentiles = (clip_lower, clip_upper) if clip_lower is not None and clip_upper is not None else None
+                stochastic_flag = bool(getattr(pconf, "stochastic", False))
+
+        spread_func = get_spread_func(distribution_name, **(distribution_params or {}))
+        path_kwargs = dict(
+            spread_func=spread_func,
+            percentile_scale=percentile_scale,
+            clip_percentiles=clip_percentiles,
+            stochastic=stochastic_flag,
+        )
+
+    # Dispatch to samplers; samplers themselves handle debug/outdir visualization and diagnostics.
+    method_lower = (method or "none").lower()
+    if method_lower == "random":
+        selected_indices = random_sampling(
+            reduced_input_matrix_past,
+            reduced_output_matrix_past,
+            reduced_input_matrix_future,
+            reduced_output_matrix_future,
+            selected_trajectory_count,
+            debug=debug,
+            outdir=outdir,
+        )
+    elif method_lower == "leverage":
+        selected_indices = deterministic_leverage_score_sampling(
+            reduced_input_matrix_past,
+            reduced_output_matrix_past,
+            reduced_input_matrix_future,
+            reduced_output_matrix_future,
+            selected_trajectory_count,
+            debug=debug,
+            outdir=outdir,
+        )
+    elif method_lower == "leverage-stochastic":
+        selected_indices = leverage_score_sampling_stochastic(
+            reduced_input_matrix_past,
+            reduced_output_matrix_past,
+            selected_trajectory_count,
+            debug=debug,
+            outdir=outdir,
+        )
+    elif method_lower == "contextual":
+        if initial_outputs is None or reference_future is None:
+            raise ValueError("Contextual sampling requires initial_outputs and reference_future")
+        selected_indices = contextual_sampling(
+            reduced_output_matrix_past,
+            reduced_output_matrix_future,
+            initial_outputs,
+            reference_future,
+            selected_trajectory_count,
+            weight_matrix=None,
+            debug=debug,
+            outdir=outdir,
+        )
+    elif method_lower in ("path", "path-distance"):
+        if initial_outputs is None or reference_future is None:
+            raise ValueError("Path-distance sampling requires initial_outputs and reference_future")
+        selected_indices = path_distance_sampling(
+            reduced_output_matrix_past,
+            reduced_output_matrix_future,
+            initial_outputs,
+            reference_future,
+            selected_trajectory_count,
+            weight_matrix=None,
+            debug=debug,
+            outdir=outdir,
+            **path_kwargs,
+        )
+    else:
+        total = reduced_input_matrix_past.shape[1]
+        selected_indices = np.arange(min(selected_trajectory_count, total), dtype=np.int64)
 
     meta: Dict = {
         "mechanism": f"offline-{method}",
@@ -65,6 +170,7 @@ def select_trajectories(
         "selected_trajectory_count": int(selected_trajectory_count),
     }
 
+    # Assemble output matrices
     if getattr(ctrl, "persistently_exciting", False):
         input_matrix_past_value = np.hstack([base_input_matrix_past, reduced_input_matrix_past[:, selected_indices]])
         input_matrix_future_value = np.hstack([base_input_matrix_future, reduced_input_matrix_future[:, selected_indices]])
@@ -77,106 +183,3 @@ def select_trajectories(
         output_matrix_future_value = reduced_output_matrix_future[:, selected_indices]
 
     return input_matrix_past_value, input_matrix_future_value, output_matrix_past_value, output_matrix_future_value, meta
-
-
-def sample_by_method(
-    method: Optional[str],
-    full_input_matrix_past: NDArray[np.float64],
-    full_output_matrix_past: NDArray[np.float64],
-    full_input_matrix_future: NDArray[np.float64],
-    full_output_matrix_future: NDArray[np.float64],
-    num_samples: int,
-    *,
-    cfg: Optional[Any] = None,
-    initial_outputs: Optional[NDArray[np.float64]] = None,
-    reference_future: Optional[NDArray[np.float64]] = None,
-    weight_matrix: Optional[NDArray[np.float64]] = None,
-    debug: bool = False,
-) -> NDArray[np.int_]:
-    """
-    Unified entry returning indices only.
-
-    Supported methods:
-      - "random"
-      - "leverage" (deterministic)
-      - "leverage-stochastic"
-      - "contextual" (requires initial_outputs and reference_future)
-      - "path" / "path-distance" (requires initial_outputs and reference_future)
-      - "none" / others -> first num_samples indices
-    """
-    method = (method or "none").lower()
-    if method == "random":
-        return random_sampling(
-            full_input_matrix_past,
-            full_output_matrix_past,
-            full_input_matrix_future,
-            full_output_matrix_future,
-            num_samples,
-        )
-    if method == "leverage":
-        return deterministic_leverage_score_sampling(
-            full_input_matrix_past,
-            full_output_matrix_past,
-            full_input_matrix_future,
-            full_output_matrix_future,
-            num_samples,
-        )
-    if method == "leverage-stochastic":
-        return leverage_score_sampling_stochastic(
-            full_input_matrix_past, full_output_matrix_past, num_samples
-        )
-    if method == "contextual":
-        if initial_outputs is None or reference_future is None:
-            raise ValueError("Contextual sampling requires initial_outputs and reference_future")
-        return contextual_sampling(
-            full_output_matrix_past,
-            full_output_matrix_future,
-            initial_outputs,
-            reference_future,
-            num_samples,
-            weight_matrix=weight_matrix,
-            debug=debug,
-        )
-    if method in ("path", "path-distance"):
-        if initial_outputs is None or reference_future is None:
-            raise ValueError("Path-distance sampling requires initial_outputs and reference_future")
-
-        # Read sampling settings from cfg, with sensible defaults
-        if cfg is not None:
-            pconf = getattr(cfg.controller, "path_sampling", None)
-        else:
-            pconf = None
-
-        # Loading config with safety
-        if pconf is None:
-            distribution_name = "gaussian"
-            distribution_params = {}
-            percentile_scale = 50.0
-            clip_percentiles = None
-            stochastic_flag = False
-        else:
-            distribution_name = getattr(getattr(pconf, "distribution", {}), "name", None) or pconf.get("distribution", {}).get("name", "gaussian")
-            distribution_params = pconf.get("distribution", {}).get("params", {}) if isinstance(pconf, dict) else getattr(pconf, "distribution", {}).get("params", {}) if getattr(pconf, "distribution", None) else {}
-            percentile_scale = float(getattr(pconf, "percentile_scale", pconf.get("percentile_scale", 50.0)))
-            clip_percentiles = [pconf.clip_lower, pconf.clip_upper]
-            stochastic_flag = bool(getattr(pconf, "stochastic", pconf.get("stochastic", False)))
-
-        # resolve spread function via distributions helper
-        spread_func = get_spread_func(distribution_name, **(distribution_params or {}))
-
-        return path_distance_sampling(
-            full_output_matrix_past,
-            full_output_matrix_future,
-            initial_outputs,
-            reference_future,
-            num_samples,
-            weight_matrix=weight_matrix,
-            spread_func=spread_func,
-            percentile_scale=percentile_scale,
-            clip_percentiles=tuple(clip_percentiles) if clip_percentiles is not None else None,
-            stochastic=stochastic_flag,
-            debug=debug,
-        )
-
-    total = full_input_matrix_past.shape[1]
-    return np.arange(min(num_samples, total), dtype=np.int64)

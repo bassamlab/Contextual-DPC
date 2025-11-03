@@ -5,7 +5,7 @@ num_traj: 200  # number of trajectories to sample from the data matrix
 
 #regulazation weighst
 lambda_g: 1  # Regularization weight for g
-lambda_sigma: 1e5  # Regularization weight for slack sigma
+lambda_sigma: 1e2 #1e5  # Regularization weight for slack sigma
 
 #system definition
 num_outputs: 3  # length of kinematic state vector: z = [x, y, v, yaw]
@@ -50,7 +50,9 @@ path_sampling:
   percentile_scale: 50.0
   clip_lower: 1.0
   clip_upper: 90.0
-  stochastic: false
+  stochastic: true
+
+sampling_debug: True
 
 #Data augmentation
 normalization: true  # Normalize data if True

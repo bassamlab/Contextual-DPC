@@ -6,3 +6,4 @@ sweeper:
 sweep:
   dir: ./outputs/multirun/${now:%Y-%m-%d_%H-%M-%S}
   subdir: "clip_lower=${controller.path_sampling.clip_lower}_clip_upper=${controller.path_sampling.clip_upper}"
+

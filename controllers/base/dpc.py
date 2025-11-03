@@ -262,7 +262,8 @@ class DPC:
                 self.config,
                 self.base_input_matrix_past, self.base_input_matrix_future,
                 self.base_output_matrix_past, self.base_output_matrix_future,
-                debug=self.debug
+                debug=self.config.controller.sampling_debug,
+                outdir=self.data_logger.OUTPUT_FOLDER,
             )
 
         self.logger.debug("Parameter matrices assigned values", extra={
@@ -399,7 +400,8 @@ class DPC:
                 self.base_output_matrix_past, self.base_output_matrix_future,
                 initial_outputs=np.matrix.flatten(self.initial_outputs.value, order="F"),
                 reference_future=np.matrix.flatten(self.reference_trajectory.value, order="F"),
-                debug=self.debug
+                debug=self.config.controller.sampling_debug,
+                outdir=self.data_logger.OUTPUT_FOLDER,
             )
             DPC_plan_log['[DPC] Online sampling solve-ability'] = self.diagnostic_assessment()
 
