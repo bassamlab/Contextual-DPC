@@ -18,6 +18,7 @@ import json
 import re
 from pathlib import Path
 from typing import Dict, List, Optional, Any, Tuple
+from datetime import datetime
 
 import numpy as np
 import pandas as pd
@@ -43,6 +44,35 @@ def find_multirun_yaml(start: Path) -> Optional[Path]:
     return None
 
 
+def _parse_timestamp_from_name(name: str) -> Optional[datetime]:
+    """
+    Try to parse common timestamp-like folder names such as:
+      - 2025-10-31_10-05-35
+      - 2025-10-31T10-05-35
+      - 2025-10-31_10-05-35.123456
+    Returns a datetime if parseable, else None.
+    """
+    if not name:
+        return None
+    # Normalize separators (allow both underscore and 'T' before time)
+    patterns = [
+        "%Y-%m-%d_%H-%M-%S.%f",
+        "%Y-%m-%d_%H-%M-%S",
+        "%Y-%m-%dT%H-%M-%S.%f",
+        "%Y-%m-%dT%H-%M-%S",
+    ]
+    for fmt in patterns:
+        try:
+            return datetime.strptime(name, fmt)
+        except Exception:
+            continue
+    return None
+
+
+def _is_timestamp_dir(name: str) -> bool:
+    return _parse_timestamp_from_name(name) is not None
+
+
 def list_multirun_dirs(base: Path) -> List[Path]:
     """
     Return a list of candidate multirun directories.
@@ -51,20 +81,39 @@ def list_multirun_dirs(base: Path) -> List[Path]:
       - If base itself contains multirun.yaml, return [base].
       - Otherwise, look at immediate children of base and return those that contain multirun.yaml.
       - If none found, do a shallow recursive search for multirun.yaml and return their parent dirs.
+
+    Sorting behavior:
+      - Prefer directories whose names parse as timestamps (YYYY-mm-dd_HH-MM-SS...), ordering them
+        by parsed timestamp descending (newest first).
+      - For non-timestamp names, fall back to filesystem mtime (descending).
+      - This avoids accidental alphabetical selection when users rename folders.
     """
     if (base / "multirun.yaml").exists():
         return [base]
 
-    candidates = []
+    candidates: List[Path] = []
     try:
-        for p in sorted(base.iterdir(), reverse=True):
+        for p in base.iterdir():
             if p.is_dir() and (p / "multirun.yaml").exists():
                 candidates.append(p)
     except Exception:
         pass
 
     if candidates:
-        return candidates
+        # Sort: timestamp dirs first (by parsed time desc), then remaining by mtime desc
+        def sort_key(p: Path):
+            ts = _parse_timestamp_from_name(p.name)
+            if ts is not None:
+                # timestamp dirs: sort before non-timestamp; use timestamp as primary key
+                return (0, -ts.timestamp())
+            try:
+                m = p.stat().st_mtime
+            except Exception:
+                m = 0.0
+            # non-timestamp dirs go after timestamp dirs
+            return (1, -m)
+
+        return sorted(candidates, key=sort_key)
 
     # fallback: recursive search but limit depth to avoid pathological scans
     found = []
@@ -75,8 +124,22 @@ def list_multirun_dirs(base: Path) -> List[Path]:
                 found.append(parent)
     except Exception:
         pass
-    # sort by directory name descending (timestamps like YYYY-mm-dd_HH-MM-SS sort lexicographically)
-    found_sorted = sorted(found, key=lambda p: p.name, reverse=True)
+
+    if not found:
+        return []
+
+    # sort with same timestamp/mtime preference
+    def sort_key2(p: Path):
+        ts = _parse_timestamp_from_name(p.name)
+        if ts is not None:
+            return (0, -ts.timestamp())
+        try:
+            m = p.stat().st_mtime
+        except Exception:
+            m = 0.0
+        return (1, -m)
+
+    found_sorted = sorted(found, key=sort_key2)
     return found_sorted
 
 
@@ -86,11 +149,21 @@ def list_multirun_dirs(base: Path) -> List[Path]:
 def matches_run_name(candidate_dir: Path, run_name: str) -> bool:
     """
     Decide if candidate_dir matches run_name. Matching rules:
+      - exact match against directory name OR full path
       - substring match against directory name
       - substring match against hydra.sweep.subdir string in multirun.yaml
       - substring match against hydra.overrides.task entries (if present)
     """
+    if not run_name:
+        return False
+
     rn = run_name.lower()
+
+    # exact name or path match first (allow specifying the folder name exactly)
+    if rn == candidate_dir.name.lower() or rn == str(candidate_dir).lower():
+        return True
+
+    # substring match against directory name
     if rn in candidate_dir.name.lower():
         return True
 
@@ -126,24 +199,38 @@ def select_multirun_dir(base: Path, n_before: int = 0, run_name: Optional[str] =
     """
     Select a multirun directory given the base path and selection method.
 
-    - If base contains multirun.yaml -> return base.
-    - Else find candidate multirun dirs under base.
-    - If run_name provided, filter candidates by matches_run_name(run_name).
-    - Choose the candidate at index n_before from the sorted (newest-first) candidates.
+    Behavior changes to avoid accidental alphabetical selection:
+      - If base contains multirun.yaml -> return base.
+      - Else find candidate multirun dirs under base.
+      - If run_name provided: filter candidates by matches_run_name(run_name).
+          * exact name or full path allowed.
+      - If run_name is NOT provided: prefer timestamp-like directories (YYYY-mm-dd_HH-MM-SS).
+          * If timestamp-like candidates exist, use those only.
+          * If none exist, fall back to all candidates (with a warning).
+      - Choose the candidate at index n_before from the sorted (newest-first) candidates.
     """
     candidates = list_multirun_dirs(base)
     if not candidates:
         return None
 
-    # filter by run_name if provided
+    # If user provided a run_name, filter by matching (exact or substring or YAML matches)
     if run_name:
         filtered = [c for c in candidates if matches_run_name(c, run_name)]
         if not filtered:
             # No filtered matches; return None to let caller know
             return None
         candidates = filtered
+    else:
+        # No run_name: prefer timestamp-like directories only
+        ts_candidates = [c for c in candidates if _is_timestamp_dir(c.name)]
+        if ts_candidates:
+            candidates = ts_candidates
+        else:
+            # fallback: keep all candidates but warn (caller may print diagnostics)
+            # We do not fail here; we just keep the existing ordering which already prefers mtime
+            pass
 
-    # candidates are sorted newest-first already by list_multirun_dirs
+    # candidates should already be sorted newest-first by list_multirun_dirs
     if n_before < 0:
         return None
     if n_before >= len(candidates):
@@ -741,7 +828,7 @@ def main():
 
     sel = p.add_mutually_exclusive_group()
     sel.add_argument("--n-before", type=int, default=0, help="Select the N-th run before the latest (0 = latest, 1 = previous, ...). Default=0.")
-    sel.add_argument("--run-name", type=str, default=None, help="Select run by name substring. Matches directory name, hydra.sweep.subdir, or hydra.overrides.task entries in multirun.yaml.")
+    sel.add_argument("--run-name", type=str, default=None, help="Select run by name substring. Matches directory name, hydra.sweep.subdir, or hydra.overrides.task entries in multirun.yaml. Exact folder name or full path may be provided to force selection.")
 
     args = p.parse_args()
 
@@ -785,7 +872,11 @@ def main():
         cand_dirs = list_multirun_dirs(base)
         for i, d in enumerate(cand_dirs):
             tag = "(selected)" if d == selected else ""
-            print(f"  [{i}] {d} {tag}")
+            tsinfo = ""
+            if _is_timestamp_dir(d.name):
+                ts = _parse_timestamp_from_name(d.name)
+                tsinfo = f" [timestamp:{ts.isoformat()}]" if ts else " [timestamp]"
+            print(f"  [{i}] {d}{tsinfo} {tag}")
 
         print("\nParameters declared in multirun.yaml (ordered):")
         if ordered_params:
