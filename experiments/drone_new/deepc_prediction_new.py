@@ -17,7 +17,7 @@ class DeePCprediction(BaseDroneExperiment):
     """
     name = 'DPC_path_prediction'
 
-    def __init__(self, cfg, preloaded_data):
+    def __init__(self, cfg, preloaded_data=None):
         super().__init__(cfg, preloaded_data)
         self.ctrl = self.cfg.controller
         self.test_input_matrix = []
@@ -31,6 +31,7 @@ class DeePCprediction(BaseDroneExperiment):
         self.setup_logger()
         self.setup_data_and_planner()
         self.split_data()
+        print('init dronedpc')
         self.planner = DroneDPC(self.train_raw, self.cfg, logger=self.log, data_logger=self.data_logger)
         self.save_training_matrices()
         self.setup_test_matrices()
@@ -43,6 +44,8 @@ class DeePCprediction(BaseDroneExperiment):
 
     def split_data(self):
         """splits data into training and test data """
+        if self.verbose:
+            print("[INFO] Splitting data into training and test sets... ")
         ctrl = self.cfg.controller
         init_h = int(ctrl.initialization_horizon)
         pred_h = int(ctrl.prediction_horizon)
@@ -57,6 +60,8 @@ class DeePCprediction(BaseDroneExperiment):
 
     def save_training_matrices(self):
         # Save training matrices (these are the processed matrices used by the planner)
+        if self.verbose:
+            print("[INFO] Saving training matrices to disk... ")
         training_input_matrix = self.planner.full_input_matrix
         training_output_matrix = self.planner.full_output_matrix
         np.save(os.path.join(self.output_folder, "training_input_matrix.npy"), training_input_matrix)
@@ -77,6 +82,8 @@ class DeePCprediction(BaseDroneExperiment):
                 pass
 
     def setup_test_matrices(self):
+        if self.verbose:
+            print("[INFO] Setting up test matrices for prediction... ")
         init_h = int(self.cfg.controller.initialization_horizon)
         pred_h = int(self.cfg.controller.prediction_horizon)
         num_inputs = int(self.cfg.controller.num_inputs)
@@ -89,6 +96,8 @@ class DeePCprediction(BaseDroneExperiment):
             self.test_input_matrix, self.test_output_matrix = make_input_output_matrices(self.test_raw, init_h, pred_h, num_inputs)
 
     def main_loop(self):
+        if self.verbose:
+            print("[INFO] starting main loop ")
         init_h = int(self.ctrl.initialization_horizon)
         pred_h = int(self.ctrl.prediction_horizon)
         num_inputs = int(self.ctrl.num_inputs)

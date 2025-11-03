@@ -26,14 +26,15 @@ Dynamic Single Track MPC waypoint tracker
 Author: Hongrui Zheng, Johannes Betz, Ahmad Amine, Julius Beerwerth
 Last Modified: 15/10/24
 """
-
 import copy
 import csv
 from dtaidistance import dtw
 import matplotlib.pyplot as plt
 import numpy as np
 from numpy.typing import NDArray
-from typing import Tuple
+from typing import Tuple, Optional, List, Union
+import os
+import pandas as pd
 
 def compute_state_space_distance(
     trajectory: np.ndarray,
@@ -509,55 +510,112 @@ def make_control_affine_input_output_matrices(
     return incremental_input_hankel_matrix, extended_output_hankel_matrix
 
 
-def read_data(filename, drone_indexes=[0]):
+def read_data(
+    filename: str,
+    drone_indexes: Optional[List[int]] = None,
+    dtype: Union[str, np.dtype] = np.float64,
+    use_cache: bool = True,
+    mmap_mode: Optional[str] = "r",
+) -> Union[np.ndarray, List[np.ndarray]]:
     """
-    Reads drone data from a CSV file with header.
-    Returns a single array for default drone (index 0), or a list of arrays for multiple indexes.
+    Fast CSV reader for drone data with optional .npy caching.
 
-    Args:
-        filename (str): Path to the CSV file.
-        drone_indexes (list of int, optional): List of drone indexes to select. Default is [0].
+    - filename: path to CSV file (must have a header row).
+    - drone_indexes: list of drone indices to return. If None return all rows.
+                     If a single-element list, returns a single ndarray (for backward compatibility).
+    - dtype: numpy dtype to use (default np.float32). Use np.float64 if you need higher precision.
+    - use_cache: if True, save/load a .npy cache next to the csv (same name but .{dtype}.npy).
+    - mmap_mode: passed to np.load when loading cached .npy. Use "r" to memory-map the file (zero-copy).
+                 Set to None to load into memory.
 
     Returns:
-        np.ndarray or list of np.ndarray: If one drone index, returns one array (rows for that drone).
-                                         If multiple drone indexes, returns a list of arrays, one for each index.
+        If drone_indexes is a single index (or list of length 1), returns np.ndarray for that index's rows.
+        Otherwise returns a list of arrays matching drone_indexes order.
     """
-    data_rows = []
-    with open(filename, "r") as csvfile:
-        csvreader = csv.reader(csvfile, delimiter=",")
-        header = next(csvreader)  # skip header row
-        for row in csvreader:
-            # ignore empty lines
-            if row and any(cell.strip() for cell in row):
-                data_rows.append(row)
-    data_matrix = np.array(data_rows, dtype=float)
+    if drone_indexes is None:
+        drone_indexes = [0]
 
+    # Build cache filename from csv name and dtype
+    try:
+        dt = np.dtype(dtype)
+        dtype_name = dt.name
+    except Exception:
+        dtype_name = str(dtype)
+
+    cache_file = None
+    if use_cache:
+        base, ext = os.path.splitext(filename)
+        cache_file = f"{base}.{dtype_name}.npy"
+
+    # If cache exists and is up-to-date, load it (memory-mapped if requested)
+    if use_cache and cache_file and os.path.exists(cache_file):
+        try:
+            csv_mtime = os.path.getmtime(filename)
+            cache_mtime = os.path.getmtime(cache_file)
+            if cache_mtime >= csv_mtime:
+                # cached .npy is newer than CSV -> load
+                arr = np.load(cache_file, mmap_mode=mmap_mode)
+                # filter requested drone indexes
+                results = []
+                if drone_indexes is None:
+                    rows = arr
+                    return rows
+                for idx in drone_indexes:
+                    sel = arr[arr[:, 1] == idx]
+                    results.append(sel.astype(dt, copy=False))
+                if len(results) == 1:
+                    return results[0]
+                return results
+        except Exception:
+            # any error -> fall back to CSV parsing
+            pass
+
+    # No usable cache -> parse CSV with pandas (fast C parser)
+    try:
+        # Read CSV into DataFrame (let pandas infer columns). This is fast.
+        df = pd.read_csv(filename, header=0)
+        # Convert everything to numeric where possible; coerce non-numeric to NaN
+        df = df.apply(pd.to_numeric, errors="coerce")
+        # Drop rows that are entirely NaN (blank lines)
+        df = df.dropna(how="all")
+        # Optionally, drop rows that contain any NaN (safer: keep rows that are fully numeric)
+        df = df.dropna(how="any")
+        # Convert to numpy array with requested dtype
+        data_matrix = df.to_numpy(dtype=dtype)
+    except Exception:
+        # Fallback older safe reader (slow) if pandas parsing fails for some reason
+        data_rows = []
+        with open(filename, "r") as csvfile:
+            csvreader = csv.reader(csvfile, delimiter=",")
+            header = next(csvreader)  # skip header row
+            for row in csvreader:
+                if row and any(cell.strip() for cell in row):
+                    data_rows.append(row)
+        data_matrix = np.array(data_rows, dtype=dtype)
+
+    # Write cache for future fast loads (best-effort, ignore failures)
+    if use_cache and cache_file:
+        try:
+            # use allow_pickle=False for safety; np.save will overwrite existing file
+            np.save(cache_file, data_matrix, allow_pickle=False)
+        except Exception:
+            pass
+
+    # Filter rows by drone_indexes
     results = []
     for idx in drone_indexes:
-        drone_data = data_matrix[data_matrix[:, 1] == idx]
-        results.append(drone_data)
+        sel = data_matrix[data_matrix[:, 1] == idx]
+        # ensure dtype matches requested
+        if sel.dtype != np.dtype(dtype):
+            sel = sel.astype(dtype, copy=False)
+        results.append(sel)
+
     if len(results) == 1:
         return results[0]
-    else:
-        return results
+    return results
 
 
 def get_nparray_from_matrix(x):
-    """
-    Converts a 2D matrix into a 1D numpy array by flattening.
-
-    This function accepts a 2D matrix and returns its flattened 1D numpy array
-    representation. The input matrix should be provided in typical Python nested
-    list format, and it will be converted into a numpy array using numpy's array
-    and flatten operations.
-
-    Args:
-        x: The 2D matrix in the form of a nested list to be flattened into a 1D
-            numpy array.
-
-    Returns:
-        numpy.ndarray: A flattened 1D numpy array.
-    """
     return np.array(x).flatten()
 
 def normalize_data(

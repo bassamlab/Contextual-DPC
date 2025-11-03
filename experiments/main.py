@@ -2,11 +2,6 @@ import importlib
 import hydra
 from omegaconf import DictConfig, OmegaConf
 from experiments.drone_new import AVAILABLE_EXPERIMENTS
-
-# new imports for preloading
-from hydra.core.hydra_config import HydraConfig
-from controllers.data_processing import read_data
-import os
 import gc
 from experiments.central_logger import stop_logging  # ensure we can stop logging between runs
 
@@ -15,6 +10,9 @@ from experiments.central_logger import stop_logging  # ensure we can stop loggin
 def main(cfg: DictConfig) -> None:
     """
     Loads configuration (merging dataclass, YAML, CLI), selects and starts experiment.
+
+    Interactive selection has been removed. The experiment must be selected by name
+    via cfg.experiment.name (from the config file or CLI override).
     """
     # normalize config access
     cfg_exp = {}
@@ -26,7 +24,7 @@ def main(cfg: DictConfig) -> None:
 
     if not name:
         raise RuntimeError(
-            "No experiment selected. Set cfg.experiment.name in config"
+            "No experiment selected. Set cfg.experiment.name in config (interactive mode is disabled)."
         )
     chosen = name
 
@@ -43,35 +41,17 @@ def main(cfg: DictConfig) -> None:
                 f"Experiment '{chosen}' not found. Available: {available}"
             )
 
-    # Try to preload dataset once if Hydra's runtime indicates MULTIRUN.
-    preloaded_data = None
-    try:
-        hydra_cfg = HydraConfig.get()
-        if hydra_cfg.mode.name == "MULTIRUN":
-            # Attempt to find latest file in data/drone and read it once.
-            data_dir = "data/drone"
-            if os.path.isdir(data_dir):
-                numbers_filenames = [
-                    int("".join(filter(str.isdigit, f)))
-                    for f in os.listdir(data_dir)
-                    if f.startswith("inputs_outputs") and f.endswith(".csv")
-                ]
-                if numbers_filenames:
-                    latest_data_file = os.path.join(data_dir, f"inputs_outputs{max(numbers_filenames)}.csv")
-                    # read_data is potentially expensive — do it once and pass into experiment
-                    preloaded_data = read_data(latest_data_file)
-    except Exception:
-        # If HydraConfig isn't available or something fails, just continue with preloaded_data=None
-        preloaded_data = None
-
-    # instantiate and run — try to pass preloaded_data into constructor first
+    # instantiate and run — experiments handle their own data loading now
     experiment = None
     try:
+        # Instantiate using the standard constructor signature (cfg only).
+        # Some experiments may accept additional args, but we intentionally avoid
+        # preloading here so each experiment can control how/when to load its data.
         try:
-            experiment = experiment_cls(cfg, preloaded_data=preloaded_data)
-        except TypeError:
-            # some experiments might not accept the extra constructor arg; fall back to previous behavior
             experiment = experiment_cls(cfg)
+        except TypeError:
+            # fallback: try no-arg instantiation as a last resort
+            experiment = experiment_cls()
             if hasattr(experiment, "cfg"):
                 experiment.cfg = cfg
 
@@ -86,6 +66,13 @@ def main(cfg: DictConfig) -> None:
             if experiment is not None and hasattr(experiment, "end_experiment"):
                 try:
                     experiment.end_experiment()
+                except Exception:
+                    pass
+
+            if (experiment is not None and hasattr(experiment, "data_logger") and getattr(experiment,"data_logger") is not None and hasattr(
+                    experiment.data_logger, "close")):
+                try:
+                    experiment.data_logger.close()
                 except Exception:
                     pass
         except Exception:

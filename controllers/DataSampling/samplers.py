@@ -121,7 +121,7 @@ def _save_plots(out_base: Path, arrays: Dict[str, Any], prefix: str, zoom_n: Opt
 
     # Compute cumulative percentage chosen relative to TOTAL # trajectories:
     cum_selected = np.cumsum(sel_mask.astype(int))
-    pct_chosen_cumulative = (cum_selected / float(N)) * 100.0
+    pct_chosen_cumulative = (cum_selected / cum_selected[-1]) * 100.0
 
     # helper to build and save a "3-row" figure
     def _build_and_save(
