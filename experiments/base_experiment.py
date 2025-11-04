@@ -461,7 +461,10 @@ class BaseDroneExperiment:
         if self.verbose:
             print("[INFO] Ending experiment. Saving logs and plotting if requested.")
         # Close env first (should free PyBullet client)
-        self.env.close()
+        try :
+            self.env.close()
+        except Exception:
+            pass
         self.data_logger.save_as_csv(self.name)
         self.data_logger.close()
 
