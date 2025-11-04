@@ -3,7 +3,7 @@
 sweeper:
   params:
     controller.path_sampling.distribution.name: gaussian,exponential,inverse_linear,softmax_temperature,identity,laplace
-    controller.num_traj: 100,120,140,160,180,200,220,240,260,280,300,320,340,360,380,400
+    controller.num_traj: 160,180,200,220,240,260,280,300,320,340,360,380,400
 
 #na
 sweep:
