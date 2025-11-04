@@ -11,6 +11,7 @@ Notes:
 - The default metric (when --metric is not provided) is set to:
     drone0.[LOG-TRAC].tracking.err_x
   You can override it with --metric "<metric-key>".
+  - Example run
 """
 from __future__ import annotations
 import argparse
@@ -824,6 +825,8 @@ def main():
     p.add_argument("--sci", action="store_true", help="Format axis tick labels and cell annotations using scientific notation.")
     p.add_argument("--sci_sig", type=int, default=4, help="Number of significant digits when formatting annotations in scientific notation (only used when --sci).")
     p.add_argument("--sci_limits", nargs=2, type=int, default=[-3, 3], help="Two ints (min max) for scilimits used by matplotlib ticklabel_format (default: -3 3).")
+    p.add_argument("--scale", type=float, default=1.0,
+                   help="Multiply all metric values by this factor before plotting and finding best run. Use 1 for no scaling, 1e6 for micro-units, etc.")
     p.add_argument("--list", action="store_true", help="List candidate multirun dirs, detected sweep parameters and available metric keys (for debugging parameter/metric detection).")
 
     sel = p.add_mutually_exclusive_group()
@@ -980,6 +983,18 @@ def main():
     if dropped > 0:
         print(f"Warning: {dropped} runs missing param_x/param_y/metric were ignored for grid aggregation; they remain in the full table.")
 
+    # ==== SCALE METRIC VALUES ====
+    metric_scale = args.scale
+    metric_scale_suffix = ""
+    if metric_scale != 1.0:
+        power = int(np.log10(metric_scale)) if metric_scale != 0 else 0
+        # Check exact power of ten for nice label
+        if np.isclose(metric_scale, 10 ** power):
+            metric_scale_suffix = f" (×10^{power})"
+        else:
+            metric_scale_suffix = f" (×{metric_scale:g})"
+        df["metric"] *= metric_scale
+
     pivot = summarize_grid(df, agg=args.agg)
     if pivot is None or pivot.empty:
         print("Couldn't build pivot grid - not enough valid data for param_x/param_y/metric.")
@@ -1002,7 +1017,9 @@ def main():
 
     out_path = Path(args.out) if args.out else None
     sci_limits_tuple = (args.sci_limits[0], args.sci_limits[1])
-    plot_heatmap(pivot, param_x or "param_x", param_y or "param_y", args.metric,
+
+    metric_for_label = args.metric + metric_scale_suffix
+    plot_heatmap(pivot, param_x or "param_x", param_y or "param_y", metric_for_label,
                  x_order=x_order, y_order=y_order, out=out_path, log_color=args.log_color,
                  sci=args.sci, sci_sig=args.sci_sig, sci_limits=sci_limits_tuple)
 
@@ -1012,7 +1029,7 @@ def main():
         return
 
     print("\nBest run (lowest metric) FOUND:")
-    print(f"  metric ({args.metric}) = {best['metric']}")
+    print(f"  metric ({args.metric}) = {best['metric']}" + (f"  [AFTER ×{metric_scale:g} scaling]" if metric_scale != 1 else ""))
     print(f"  summary file = {best['path']}")
     print(f"  parsed {param_x} = {best.get('param_x')}, parsed {param_y} = {best.get('param_y')}")
     extras = [k for k in best.index if k not in ("path", "param_x", "param_y", "metric")]
