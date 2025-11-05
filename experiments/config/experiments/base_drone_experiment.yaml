@@ -16,6 +16,7 @@ planner_freq_hz: 50
 #plotting & results
 gui: false
 record_video: false
+save_flight: false
 user_debug_gui: false
 output_folder: "results"
 colab: false

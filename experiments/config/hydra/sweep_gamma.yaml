@@ -2,8 +2,8 @@
 # The keys are full config keys (as you would pass on the CLI).
 sweeper:
   params:
-    controller.lambda_g: 0.001,0.01,0.1
-    controller.lambda_sigma: 1e3,1e4
+    controller.lambda_g: 0.01,0.1,1,10,100
+    controller.lambda_sigma: 1e2,1e3,1e4,1e5,1e6
 
 sweep:
   dir: ./outputs/multirun/${now:%Y-%m-%d_%H-%M-%S} #file folder

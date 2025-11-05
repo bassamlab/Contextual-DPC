@@ -1,7 +1,8 @@
 # Drone DPC configuration
 
 num_trajectories: 1 #TODO what does this variable do? cause confusion with num_traj?
-num_traj: 200  # number of trajectories to sample from the data matrix
+num_traj: 50 # number of trajectories to sample from the data matrix
+#minimal trajectories is prediction_horizon * num_outputs
 
 #regulazation weighst
 lambda_g: 1  # Regularization weight for g
@@ -46,11 +47,12 @@ path_sampling:
   distribution:
     name: gaussian
     params:
-      reference_score: 0.5
-  percentile_scale: 50.0
+      reference_score: 0.1
+  percentile_scale: 10.0
+
   clip_lower: 1.0
   clip_upper: 90.0
-  seed: 661
+  seed: 666
 
   visualize_once: true
   sampling_debug: true
