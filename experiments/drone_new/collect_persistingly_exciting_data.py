@@ -1,3 +1,4 @@
+from datetime import datetime
 from typing import Any
 
 import numpy as np
@@ -77,32 +78,21 @@ class CollectPEData(BaseDroneExperiment):
 
     def end_experiment(self) -> None:
         super().end_experiment()
-        folder = Path(self.cfg.collect_data.DataDir)
+        folder = Path(self.output_folder)  # Use hydra run dir
         folder.mkdir(parents=True, exist_ok=True)
         base_filename = "inputs_outputs"
-        extension = ".csv"
-        existing_files = list(folder.glob(f"{base_filename}*{extension}"))
-        if existing_files:
-            existing_numbers = [
-                int(f.stem[len(base_filename):]) for f in existing_files
-                if f.stem[len(base_filename):].isdigit()
-            ]
-            counter = max(existing_numbers) + 1
-        else:
-            counter = 1
-        filename = folder / f"{base_filename}{counter}{extension}"
+        now_str = datetime.now().strftime("%Y-%m-%dT%H-%M-%S")
+        csv_file = folder / f"{base_filename}_{now_str}.csv"
+        npy_file = folder / f"{base_filename}_{now_str}.npy"
+        array = np.array(self.data_rows, dtype=np.float64)  # Use 64 bit
 
-        array = np.array(self.data_rows)
-        if self.verbose:
-            print(f"[DEBUG] Final array shape: {array.shape}, dtype: {array.dtype}")
-            print(f"[DEBUG] First array row: {array[0] if len(array) > 0 else 'EMPTY'}")
-
-        with open(filename, "w") as f:
-            # Write the header
+        # Save to CSV with headers
+        with open(csv_file, "w") as f:
             f.write(",".join(self.cfg.collect_data.columns) + "\n")
-            # Write the data
             np.savetxt(f, array, delimiter=",")
-        if self.verbose:
-            print(f"[DEBUG] Saved inputs/outputs with headers to {filename}")
 
-        super().setup_data_and_planner() #loading in data to show post processing results
+        # Save fast npy
+        np.save(npy_file, array)
+        print(f"Saved data to {csv_file} and {npy_file}.")
+
+        #todo add postprocessing plotting

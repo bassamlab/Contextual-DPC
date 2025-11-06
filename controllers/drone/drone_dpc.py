@@ -47,81 +47,13 @@ class DroneDPC:
         # Build data matrices (same as before)...
         if self.ctrl.control_affine:
             self.output_dim = self.ctrl.num_outputs + self.ctrl.num_inputs
-            self.full_input_matrix, self.full_output_matrix = make_control_affine_input_output_matrices(
-                data,
-                self.ctrl.initialization_horizon,
-                self.ctrl.prediction_horizon,
-                self.ctrl.num_inputs,
-            )
-            self.q_k = np.diag(np.concatenate((np.diag(np.array(self.ctrl.q_k)), np.diag(np.array(self.ctrl.r_k)))))
-            self.q_fk = np.diag(np.concatenate((np.diag(np.array(self.ctrl.q_fk)), np.diag(np.array(self.ctrl.r_k)))))
-            self.r_k = np.array(self.ctrl.r_dk)
-            self.r_dk = np.zeros_like(self.ctrl.r_dk)
         else:
-            self.full_input_matrix, self.full_output_matrix = make_input_output_matrices(
-                data,
-                self.ctrl.initialization_horizon,
-                self.ctrl.prediction_horizon,
-                self.ctrl.num_inputs,
-            )
             self.output_dim = self.ctrl.num_outputs
             self.q_k = np.array(self.ctrl.q_k)
             self.q_fk = np.array(self.ctrl.q_fk)
             self.r_k = np.array(self.ctrl.r_k)
             self.r_dk = np.array(self.ctrl.r_dk)
 
-        self.logger.debug("Built full input/output matrices", extra={
-            "full_input_matrix_shape": getattr(self.full_input_matrix, "shape", None),
-            "full_output_matrix_shape": getattr(self.full_output_matrix, "shape", None),
-            "output_dim": self.output_dim,
-        })
-
-        if self.ctrl.alignment:
-            self.full_input_matrix, self.full_output_matrix = align_drone_data(
-                self.full_input_matrix,
-                self.full_output_matrix,
-                self.ctrl.initialization_horizon,
-                self.output_dim,
-            )
-            self.logger.debug("Applied alignment to data matrices")
-
-        if self.ctrl.normalization:
-            if self.ctrl.control_affine:
-                (
-                    self.full_input_matrix,
-                    self.full_output_matrix,
-                    self.input_mean,
-                    self.input_std,
-                    self.output_mean,
-                    self.output_std,
-                ) = normalize_affine_data(
-                    self.full_input_matrix,
-                    self.full_output_matrix,
-                    self.ctrl.initialization_horizon,
-                    self.ctrl.num_inputs,
-                    self.output_dim,
-                )
-            else:
-                (
-                    self.full_input_matrix,
-                    self.full_output_matrix,
-                    self.input_mean,
-                    self.input_std,
-                    self.output_mean,
-                    self.output_std,
-                ) = normalize_data(
-                    self.full_input_matrix,
-                    self.full_output_matrix,
-                    self.ctrl.initialization_horizon,
-                    self.ctrl.num_inputs,
-                    self.output_dim,
-                )
-            self.logger.debug("Applied normalization to data matrices", extra={
-                "input_mean_shape": getattr(getattr(self, "input_mean", None), "shape", None),
-                "output_mean_shape": getattr(getattr(self, "output_mean", None), "shape", None),
-            })
-
-        data_matrix = DPCdata(self.full_input_matrix, self.full_output_matrix)
         self.dpc_weights = DPCWeights(
             q_k=self.q_k,
             q_fk=self.q_fk,
@@ -129,9 +61,13 @@ class DroneDPC:
             r_dk=self.r_dk,
         )
 
+        data = DPCdata(
+            input_matrix=data["input_matrix"],
+            output_matrix=data["output_matrix"],
+        )
         # Pass the logger into the DPC implementation so it logs to the run-scoped file
         self.dpc = DPC(
-            data=data_matrix,
+            data=data,
             config=self.cfg,
             output_dim=self.output_dim,
             weights=self.dpc_weights,

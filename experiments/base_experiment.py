@@ -1,3 +1,4 @@
+from datetime import datetime
 import os
 import time
 from collections import deque
@@ -8,6 +9,8 @@ from pathlib import Path
 import logging as hydralog
 import matplotlib.pyplot as plt
 
+from controllers.data_processing import preprocess_data
+import yaml
 # Simulation environment
 from gym_pybullet_drones.utils.enums import DroneModel, Physics
 from gym_pybullet_drones.envs.CtrlAviary import CtrlAviary
@@ -295,38 +298,7 @@ class BaseDroneExperiment:
         """
         if self.verbose:
             print("[INFO] Setting up data (planner creation is done by the experiment class).")
-
-        # If no preloaded data, try to find and read the latest file from disk (single if-branch).
-        if self.data is None:
-            try:
-                files = [f for f in os.listdir("data/drone") if f.startswith("inputs_outputs") and f.endswith(".csv")]
-                if files:
-                    numbers = [int("".join(filter(str.isdigit, f))) for f in files if any(ch.isdigit() for ch in f)]
-                    if numbers:
-                        latest_file = f"data/drone/inputs_outputs{max(numbers)}.csv"
-                        if self.verbose:
-                            print(f"[INFO] Latest data file: {latest_file}")
-                        self.data = read_data(latest_file)
-            except Exception:
-                # keep it simple: on any error leave self.data as None
-                if self.verbose:
-                    print("[WARN] Could not read data from disk; proceeding without data.")
-        else:
-            if self.verbose:
-                print("[INFO] using preloaded data")
-
-        # Common processing if we have data (preloaded or just-read)
-        if self.data is not None:
-            # Remove time and drone index columns if present (assume at least 2 columns to remove)
-            if hasattr(self.data, "ndim") and self.data.ndim == 2 and self.data.shape[1] > 2:
-                self.data = self.data[:, 2:]
-            # prepare initial_inputs (num_inputs known from config) and placeholder initial_outputs
-            self.initial_inputs = [deque(maxlen=self.cfg.controller.initialization_horizon)
-                                   for _ in range(self.cfg.controller.num_inputs)]
-            self.initial_outputs = []
-            if self.verbose:
-                print("[INFO] Data loaded and initialization buffers prepared.")
-            return
+        self.data, _ = self.find_compatible_processed_data()
 
         # No data available
         if self.verbose:
@@ -334,6 +306,99 @@ class BaseDroneExperiment:
         self.initial_inputs = []
         self.initial_outputs = []
 
+    def find_compatible_processed_data(self):
+        """
+        Searches for compatible preprocessed data. If a matching preprocessed file
+        (preprocess YAML settings identical to current settings) is found,
+        loads and returns it; otherwise processes from the best-matching raw data.
+        """
+        # Get directory and (optionally) a specific run
+        data_dir = Path(self.cfg.experiments.data_dir)
+        data_run = getattr(self.cfg.experiments, "data_run", None)
+
+        # Compose which preprocess config to use for matching
+        wanted_preprocess = dict(getattr(self.cfg.controller, "preprocess", {}))
+        if not wanted_preprocess:
+            # Use fallback for typical minimal controller settings if preprocess block not present
+            for k in ["normalization", "alignment", "control_affine"]:
+                wanted_preprocess[k] = getattr(self.cfg.controller, k, False)
+            wanted_preprocess["initialization_horizon"] = self.cfg.controller.initialization_horizon
+            wanted_preprocess["prediction_horizon"] = self.cfg.controller.prediction_horizon
+            wanted_preprocess["num_inputs"] = self.cfg.controller.num_inputs
+            wanted_preprocess["num_outputs"] = self.cfg.controller.num_outputs
+
+        # Build candidate data folders
+        if data_run:
+            candidate_dirs = [data_dir / data_run]
+        else:
+            candidate_dirs = sorted([p for p in data_dir.iterdir() if p.is_dir()])
+
+        best_match = None
+
+        for run_folder in candidate_dirs:
+            # Find all matching raw input npy files
+            npy_files = sorted(run_folder.glob("inputs_outputs*.npy"))
+            for cfile in npy_files:
+                cfg_file = cfile.parent / "run_config.yaml"
+                if not cfg_file.exists():
+                    continue
+                with open(cfg_file) as f:
+                    rcfg = yaml.safe_load(f)
+
+                # Compare for compatibility
+                if (
+                        rcfg.get('experiments', {}).get(
+                            'simulation_freq_hz') != self.cfg.experiments.simulation_freq_hz or
+                        rcfg.get('experiments', {}).get('control_freq_hz') != self.cfg.experiments.control_freq_hz
+                ):
+                    print('incompatible data')
+                    continue
+
+                # Search for ALL matching preprocessed versions
+                processed_dir = cfile.parent / "preprocessed"
+                matching_preprocessed = []
+                if processed_dir.exists():
+                    yaml_files = sorted(processed_dir.glob("*.yaml"))
+                    for yfile in yaml_files:
+                        npy_file = yfile.with_suffix('.npy')
+                        if not npy_file.exists(): continue
+                        with open(yfile) as pf:
+                            pcfg = yaml.safe_load(pf)
+                        actual_preprocess = pcfg.get('preprocessing', {})
+                        # Robust deep comparison (allow for missing keys/ordering)
+                        keys_to_check = set(wanted_preprocess.keys()).union(set(actual_preprocess.keys()))
+                        if all(wanted_preprocess.get(k) == actual_preprocess.get(k) for k in keys_to_check):
+                            matching_preprocessed.append((npy_file, pcfg, yfile))
+
+                if matching_preprocessed:
+                    # Pick the most recent file
+                    matching_preprocessed.sort(key=lambda tup: tup[0].stat().st_mtime, reverse=True)
+                    npy_file, pcfg, yfile = matching_preprocessed[0]
+                    loaded = np.load(npy_file, allow_pickle=True)
+                    # if produced with np.save(dict(...)) use .item() to unwrap
+                    if hasattr(loaded, "item"):
+                        loaded = loaded.item()
+                    return loaded, pcfg
+
+                # fallback: best candidate raw if not found
+                if best_match is None:
+                    best_match = cfile
+
+        if best_match:
+            # Preprocess & save results for future reuse
+            data = np.load(best_match)
+            processed, preprocessing_log = preprocess_data(data, self.cfg, verbose=True)
+            out_dir = Path(best_match).parent / "preprocessed"
+            out_dir.mkdir(exist_ok=True)
+            now_str = datetime.now().strftime("%Y-%m-%dT%H-%M-%S")
+            data_file = out_dir / f"preprocessed_{now_str}.npy"
+            yaml_file = out_dir / f"preprocessed_{now_str}.yaml"
+            np.save(data_file, processed)
+            with open(yaml_file, "w") as f:
+                yaml.dump({"preprocessing": wanted_preprocess, "created": now_str}, f)
+            return processed, {"preprocessing": wanted_preprocess}
+
+        raise FileNotFoundError(f"No compatible data found in {data_dir}")
     # ------------------ Control Step Methods ------------------
 
     def step_control(self, i: int, obs: Any, action: np.ndarray):

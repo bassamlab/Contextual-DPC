@@ -19,6 +19,8 @@ record_video: false
 save_flight: false
 user_debug_gui: false
 output_folder: "results"
+data_dir: "data/drone"
+data_run:
 colab: false
 plot: true
 

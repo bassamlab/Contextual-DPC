@@ -28,14 +28,11 @@ class ClosedLoopPrediction(BaseDroneExperiment):
 
         self._last_prediction = {}
 
-        if self.data is not None:
-            self.planner = DroneDPC(self.data, self.cfg, logger=self.log, data_logger=self.data_logger)
-            self.initial_outputs = [deque(maxlen=self.cfg.controller.initialization_horizon) for _ in range(self.planner.output_dim)]
-            if not self.initial_inputs:
-                self.initial_inputs = [deque(maxlen=self.cfg.controller.initialization_horizon) for _ in range(self.cfg.controller.num_inputs)]
-            self.log.info("Planner created", extra={"planner": "DroneDPC", "output_dim": getattr(self.planner, "output_dim", None)})
-        else:
-            self.log.warning("No training data found; planner not created for this run")
+        self.planner = DroneDPC(self.data, self.cfg, logger=self.log, data_logger=self.data_logger)
+        self.initial_outputs = [deque(maxlen=self.cfg.controller.initialization_horizon) for _ in range(self.planner.output_dim)]
+        if not self.initial_inputs:
+            self.initial_inputs = [deque(maxlen=self.cfg.controller.initialization_horizon) for _ in range(self.cfg.controller.num_inputs)]
+        self.log.info("Planner created", extra={"planner": "DroneDPC", "output_dim": getattr(self.planner, "output_dim", None)})
 
     def main_step_control(self, i: int, j: int, obs, action: np.ndarray):
         if len(self.initial_inputs[0]) < self.cfg.controller.initialization_horizon:

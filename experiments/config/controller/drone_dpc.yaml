@@ -59,9 +59,16 @@ path_sampling:
 
 #Data augmentation
 normalization: true  # Normalize data if True
-alignment: true      # Align outputs if True
+alignment: true
+alignment_conf:
+  type: drone
+  set_origin: [0, 0, 1]
+  plot: true
+
 control_affine: false
 persistently_exciting: false #wierd setting
+preprocess:
+  remove_duplicates: true
 
 #other
 debug: false

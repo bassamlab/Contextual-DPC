@@ -28,6 +28,10 @@ Last Modified: 15/10/24
 """
 import copy
 import csv
+import datetime
+import hashlib
+import yaml
+
 from dtaidistance import dtw
 import matplotlib.pyplot as plt
 import numpy as np
@@ -509,6 +513,236 @@ def make_control_affine_input_output_matrices(
 
     return incremental_input_hankel_matrix, extended_output_hankel_matrix
 
+def get_hash(obj):
+    # Hash config for data versioning -- flexible for dict, str, whatever
+    return hashlib.sha1(repr(obj).encode('utf-8')).hexdigest()[:10]
+
+def get_hash(obj):
+    """Hash config for reproducibility."""
+    return hashlib.sha1(repr(obj).encode('utf-8')).hexdigest()[:10]
+
+def preprocess_data(
+    raw_data: np.ndarray,
+    config: dict,
+    *,
+    save_paths: dict = None,
+    verbose: bool = False,
+) -> tuple:
+    """
+    Preprocess raw drone data with config from run_config['controller'] block.
+
+    Args:
+        raw_data: np.ndarray, shape (N, M), full data (e.g., loaded from npy)
+        config: dict or OmegaConf, full run_config
+        save_paths: Optional dict {"npy": ..., "yaml": ...} to write outputs
+        verbose: If True, print step info
+
+    Returns:
+        processed_data: dict with keys: input_matrix, output_matrix, normalization_stats, ...
+        log: log dictionary
+    """
+    # -- Extract processing config from run_config
+    controller = config["controller"]
+    num_inputs = int(controller["num_inputs"])
+    num_outputs = int(controller["num_outputs"])
+    pred_horizon = int(controller["prediction_horizon"])
+    init_horizon = int(controller["initialization_horizon"])
+    normalization = bool(controller.get("normalization", False))
+    alignment = bool(controller.get("alignment.value", False))
+    control_affine = bool(controller.get("control_affine", False))
+
+    # --- Logging/result dicts
+    log = {
+        "timestamp": str(datetime.datetime.utcnow().isoformat()),
+        "pipeline": [],
+        "params": {
+            "num_inputs": num_inputs,
+            "num_outputs": num_outputs,
+            "prediction_horizon": pred_horizon,
+            "initialization_horizon": init_horizon,
+            "normalization": normalization,
+            "alignment": alignment,
+            "control_affine": control_affine,
+        },
+        "step_results": [],
+    }
+
+    data = np.copy(raw_data)  # never overwrite input
+
+    # -------- Alignment step (drone specific)
+    if alignment:
+        alignment_settings = controller.alignment_conf
+        # Ensure required settings
+        alignment_settings["init_horizon"] = init_horizon
+        alignment_settings["num_outputs"] = num_outputs
+        if verbose:
+            print(f"[preprocess_data] Alignment settings: {alignment_settings}")
+        input_data = data[:, :num_inputs]
+        output_data = data[:, num_inputs:]
+        aligned_inputs, aligned_outputs = align_data(
+            input_data, output_data, alignment_settings
+        )
+        data = np.concatenate([aligned_inputs, aligned_outputs], axis=1)
+
+    # -------- Convert to input/output matrices (Hankel block format)
+    if control_affine:
+        if verbose: print("[preprocess_data] Control affine IO matrices.")
+        in_mat, out_mat = make_control_affine_input_output_matrices(
+            data, init_horizon, pred_horizon, num_inputs
+        )
+        log["pipeline"].append("control_affine_io_matrix")
+        log["step_results"].append({
+            "input_matrix_shape": in_mat.shape,
+            "output_matrix_shape": out_mat.shape
+        })
+    else:
+        if verbose: print("[preprocess_data] Standard IO matrices.")
+        in_mat, out_mat = make_input_output_matrices(
+            data, init_horizon, pred_horizon, num_inputs
+        )
+        log["pipeline"].append("standard_io_matrix")
+        log["step_results"].append({
+            "input_matrix_shape": in_mat.shape,
+            "output_matrix_shape": out_mat.shape
+        })
+
+    # --------- Normalization (optional)
+    normalization_stats = None
+    if normalization:
+        if verbose: print("[preprocess_data] Normalization enabled.")
+        if control_affine:
+            # For control affine output_dim = num_outputs + num_inputs
+            output_dim = num_outputs + num_inputs
+            in_mat, out_mat, in_mean, in_std, out_mean, out_std = normalize_affine_data(
+                in_mat, out_mat, init_horizon, num_inputs, output_dim
+            )
+        else:
+            output_dim = num_outputs
+            in_mat, out_mat, in_mean, in_std, out_mean, out_std = normalize_data(
+                in_mat, out_mat, init_horizon, num_inputs, output_dim
+            )
+        normalization_stats = {
+            "input_mean": in_mean.tolist(),
+            "input_std": in_std.tolist(),
+            "output_mean": out_mean.tolist(),
+            "output_std": out_std.tolist(),
+        }
+        log["pipeline"].append("normalization")
+        log["step_results"].append({"normalization_stats": normalization_stats})
+
+    # --------- Output result structure
+    processed_data = {
+        "input_matrix": in_mat,
+        "output_matrix": out_mat,
+        "normalization_stats": normalization_stats,
+        "preprocess_config": log["params"],
+        "history": log,
+        "preprocess_hash": get_hash(log),
+    }
+
+    # -------- Save outputs
+    if save_paths is not None:
+        if "npy" in save_paths:
+            np.save(save_paths["npy"], processed_data)
+        if "yaml" in save_paths:
+            log_dump = dict(log)
+            log_dump.update({"normalization_stats": normalization_stats})
+            with open(save_paths["yaml"], "w") as f:
+                yaml.safe_dump(log_dump, f)
+
+    return processed_data, log
+
+def find_compatible_processed_data(self):
+    """
+    Searches for compatible preprocessed data. If a matching preprocessed file
+    (preprocess YAML settings identical to current settings) is found,
+    loads and returns it; otherwise processes from the best-matching raw data.
+    """
+    # Get directory and (optionally) a specific run
+    data_dir = Path(self.cfg.experiments.data_dir)
+    data_run = getattr(self.cfg.experiments, "data_run", None)
+
+    # Compose which preprocess config to use for matching
+    wanted_preprocess = dict(getattr(self.cfg.controller, "preprocess", {}))
+    if not wanted_preprocess:
+        # Use fallback for typical minimal controller settings if preprocess block not present
+        for k in ["normalization", "alignment", "control_affine"]:
+            wanted_preprocess[k] = getattr(self.cfg.controller, k, False)
+        wanted_preprocess["initialization_horizon"] = self.cfg.controller.initialization_horizon
+        wanted_preprocess["prediction_horizon"] = self.cfg.controller.prediction_horizon
+        wanted_preprocess["num_inputs"] = self.cfg.controller.num_inputs
+        wanted_preprocess["num_outputs"] = self.cfg.controller.num_outputs
+
+    # Build candidate data folders
+    if data_run:
+        candidate_dirs = [data_dir / data_run]
+    else:
+        candidate_dirs = sorted([p for p in data_dir.iterdir() if p.is_dir()])
+
+    best_match = None
+
+    for run_folder in candidate_dirs:
+        # Find all matching raw input npy files
+        npy_files = sorted(run_folder.glob("inputs_outputs*.npy"))
+        for cfile in npy_files:
+            cfg_file = cfile.parent / "run_config.yaml"
+            if not cfg_file.exists():
+                continue
+            with open(cfg_file) as f:
+                rcfg = yaml.safe_load(f)
+
+            # Compare for compatibility
+            if (
+                rcfg.get('experiment', {}).get('simulation_freq_hz') != self.cfg.experiments.simulation_freq_hz or
+                rcfg.get('experiment', {}).get('control_freq_hz') != self.cfg.experiments.control_freq_hz
+            ):
+                continue
+
+            # Search for ALL matching preprocessed versions
+            processed_dir = cfile.parent / "preprocessed"
+            matching_preprocessed = []
+            if processed_dir.exists():
+                yaml_files = sorted(processed_dir.glob("*.yaml"))
+                for yfile in yaml_files:
+                    npy_file = yfile.with_suffix('.npy')
+                    if not npy_file.exists(): continue
+                    with open(yfile) as pf:
+                        pcfg = yaml.safe_load(pf)
+                    actual_preprocess = pcfg.get('preprocessing', {})
+                    # Robust deep comparison (allow for missing keys/ordering)
+                    keys_to_check = set(wanted_preprocess.keys()).union(set(actual_preprocess.keys()))
+                    if all(wanted_preprocess.get(k) == actual_preprocess.get(k) for k in keys_to_check):
+                        matching_preprocessed.append((npy_file, pcfg, yfile))
+
+            if matching_preprocessed:
+                # Pick the most recent file
+                matching_preprocessed.sort(key=lambda tup: tup[0].stat().st_mtime, reverse=True)
+                npy_file, pcfg, yfile = matching_preprocessed[0]
+                loaded = np.load(npy_file, allow_pickle=True)
+                # if produced with np.save(dict(...)) use .item() to unwrap
+                if hasattr(loaded, "item"):
+                    loaded = loaded.item()
+                return loaded, pcfg
+
+            # fallback: best candidate raw if not found
+            if best_match is None:
+                best_match = cfile
+
+    if best_match:
+        # Preprocess & save results for future reuse
+        data = np.load(best_match)
+        processed, preprocessing_log = preprocess_data(data, self.cfg, verbose=True)
+        out_dir = Path(best_match).parent / "preprocessed"
+        out_dir.mkdir(exist_ok=True)
+        now_str = datetime.now().strftime("%Y-%m-%dT%H-%M-%S")
+        data_file = out_dir / f"preprocessed_{now_str}.npy"
+        yaml_file = out_dir / f"preprocessed_{now_str}.yaml"
+        np.save(data_file, processed)
+        with open(yaml_file, "w") as f:
+            yaml.dump({"preprocessing": wanted_preprocess, "created": now_str}, f)
+        return processed, {"preprocessing": wanted_preprocess}
+
+    raise FileNotFoundError(f"No compatible data found in {data_dir}")
 
 def read_data(
     filename: str,
@@ -712,3 +946,73 @@ def denormalize_outputs(outputs, mean, std, num_outputs):
 
     # Return the normalized trajectory
     return outputs
+
+import os
+import numpy as np
+import matplotlib.pyplot as plt
+
+def align_data(input_matrix, output_matrix, settings):
+    """
+    Align data according to settings:
+    'type': either 'drone', 'custom', etc.
+    Optionally supports 'set_origin' (list), plotting, etc.
+    """
+    align_type = settings.get("type", "drone")
+    if align_type == "drone":
+        return align_drone_data(
+            input_matrix,
+            output_matrix,
+            init_horizon=settings.get("init_horizon", 1),
+            num_outputs=settings.get("num_outputs", 3),
+            set_origin=np.array(settings.get("set_origin", [0,0,1])),
+            plot=settings.get("plot", False),
+            output_dir=settings.get("output_dir", "outputs"),
+        )
+    # Add future alignment types here (eg. align_car_data, etc.)
+    else:
+        raise ValueError(f"Unknown align_type: {align_type}")
+
+def align_drone_data(
+    input_matrix: np.ndarray,
+    output_matrix: np.ndarray,
+    init_horizon: int,
+    num_outputs: int,
+    set_origin = np.array([0,0,1]),
+    plot: bool = False,
+    output_dir = 'outputs'
+):
+    """Aligns drone trajectories so that the reference point is at set_origin."""
+    # Output-matrix columns: [x1,y1,z1,..., xT,yT,zT]
+    for trajidx in range(output_matrix.shape[1]):
+        traj = output_matrix[:, trajidx]
+        init_pos = traj[(init_horizon-1)*num_outputs : init_horizon*num_outputs]
+        dx = init_pos[0] - set_origin[0]
+        dy = init_pos[1] - set_origin[1]
+        dz = (init_pos[2] - set_origin[2])
+        # Translate X, Y, Z
+        traj[0::num_outputs] -= dx
+        traj[1::num_outputs] -= dy
+        traj[2::num_outputs] -= dz
+        output_matrix[:, trajidx] = traj
+    if plot:
+        plot_trajectories(output_matrix, num_outputs, output_dir)
+    return input_matrix, output_matrix
+
+def plot_trajectories(matrix, num_outputs, output_dir):
+    """matrix: shape (num_outputs*T, N)"""
+    N = matrix.shape[1]
+    T = matrix.shape[0] // num_outputs
+    fig = plt.figure(figsize=(8, 6))
+    ax = fig.add_subplot(111, projection="3d")
+    for i in range(N):
+        traj = matrix[:, i].reshape((T, num_outputs))
+        ax.plot(traj[:, 0], traj[:, 1], traj[:, 2], label=f"Traj {i+1}")
+    ax.set_xlabel("X")
+    ax.set_ylabel("Y")
+    ax.set_zlabel("Z")
+    ax.set_title("Aligned 3D Trajectories")
+    plt.tight_layout()
+    os.makedirs(output_dir, exist_ok=True)
+    save_path = os.path.join(output_dir,"trajectories_aligned.png")
+    plt.savefig(save_path)
+    plt.close(fig)
