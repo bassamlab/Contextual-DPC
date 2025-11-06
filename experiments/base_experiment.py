@@ -530,7 +530,10 @@ class BaseDroneExperiment:
             self.env.close()
         except Exception:
             pass
-        self.data_logger.save_as_csv(self.name)
+        if self.cfg.experiments.save_flight:
+            self.data_logger.save_as_csv(self.name) #save flight and data as csv
+        else:
+            self.data_logger.save_stats() #only save the resulting stats
         self.data_logger.close()
 
         # Close any matplotlib figures that might have been created

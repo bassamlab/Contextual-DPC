@@ -50,10 +50,6 @@ def main(cfg: DictConfig) -> None:
         raise RuntimeError(f"Selected experiment '{chosen}' has no runnable .run() method.")
     experiment.run()
 
-    # Cleanup (no exception swallowing)
-    if hasattr(experiment, "end_experiment"):
-        experiment.end_experiment()
-
     if hasattr(experiment, "data_logger") and getattr(experiment, "data_logger") is not None:
         if hasattr(experiment.data_logger, "close"):
             experiment.data_logger.close()
