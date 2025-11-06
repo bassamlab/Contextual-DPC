@@ -61,13 +61,22 @@ class DroneDPC:
             r_dk=self.r_dk,
         )
 
-        data = DPCdata(
+        data_matrix = DPCdata(
             input_matrix=data["input_matrix"],
             output_matrix=data["output_matrix"],
         )
+
+        # Loading normalization stats
+        if 'normalization_stats' in data:
+            stats = data['normalization_stats']
+            self.input_mean = stats["input_mean"]
+            self.input_std = stats["input_std"]
+            self.output_mean = stats["output_mean"]
+            self.output_std = stats["output_std"]
+
         # Pass the logger into the DPC implementation so it logs to the run-scoped file
         self.dpc = DPC(
-            data=data,
+            data=data_matrix,
             config=self.cfg,
             output_dim=self.output_dim,
             weights=self.dpc_weights,
