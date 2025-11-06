@@ -676,6 +676,29 @@ def summarize_grid(df: pd.DataFrame, agg: str = "min") -> Optional[pd.DataFrame]
     pivot = grouped.pivot(index="param_y", columns="param_x", values="metric")
     return pivot
 
+def area_averaged_heatmap(pivot: pd.DataFrame) -> pd.DataFrame:
+    """
+    For each cell, average with its four neighbors (up, down, left, right).
+    Missing/NaN neighbors are not included in the mean.
+    Returns new DataFrame, preserving row/column labels and NaN structure.
+    """
+    arr = pivot.values
+    m, n = arr.shape
+    avg = np.empty_like(arr, dtype=float)
+    avg[:] = np.nan
+
+    for i in range(m):
+        for j in range(n):
+            vals = []
+            if np.isfinite(arr[i, j]):
+                vals.append(arr[i, j])
+            for ni, nj in ((i-1, j), (i+1, j), (i, j-1), (i, j+1)):
+                if 0 <= ni < m and 0 <= nj < n and np.isfinite(arr[ni, nj]):
+                    vals.append(arr[ni, nj])
+            if vals:
+                avg[i, j] = np.mean(vals)
+    return pd.DataFrame(avg, index=pivot.index, columns=pivot.columns)
+
 
 def plot_heatmap(pivot: pd.DataFrame, param_x: str, param_y: str, metric: str,
                  x_order: Optional[List[Any]] = None, y_order: Optional[List[Any]] = None,
@@ -828,6 +851,8 @@ def main():
     p.add_argument("--scale", type=float, default=1.0,
                    help="Multiply all metric values by this factor before plotting and finding best run. Use 1 for no scaling, 1e6 for micro-units, etc.")
     p.add_argument("--list", action="store_true", help="List candidate multirun dirs, detected sweep parameters and available metric keys (for debugging parameter/metric detection).")
+    p.add_argument("--area_avg", action="store_true",
+                   help="Visualize map and report minimum for area (cell+neighbors) averaged metric.")
 
     sel = p.add_mutually_exclusive_group()
     sel.add_argument("--n-before", type=int, default=0, help="Select the N-th run before the latest (0 = latest, 1 = previous, ...). Default=0.")
@@ -1007,6 +1032,10 @@ def main():
             print(f"  metric ({args.metric}) = {best['metric']}")
             print(f"  summary file = {best['path']}")
         return
+
+    if getattr(args, "area_avg", False):
+        pivot = area_averaged_heatmap(pivot)
+        print("Note: Using area-averaged heatmap for visualization and minima search.")
 
     x_order = None
     y_order = None
