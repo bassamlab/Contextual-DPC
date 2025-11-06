@@ -5,7 +5,7 @@ num_drones: 1
 physics: "pyb"
 
 #simulation configurations
-duration_sec: 2
+duration_sec: 300
 obstacles: false
 
 #Controller parameters
@@ -20,7 +20,7 @@ save_flight: false
 user_debug_gui: false
 output_folder: "results"
 data_dir: "data/drone"
-data_run:
+train_data: "300s_1000hz_run"
 colab: false
 plot: true
 

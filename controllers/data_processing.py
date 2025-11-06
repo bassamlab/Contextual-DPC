@@ -30,6 +30,8 @@ import copy
 import csv
 import datetime
 import hashlib
+from pathlib import Path
+
 import yaml
 
 from dtaidistance import dtw
@@ -548,7 +550,7 @@ def preprocess_data(
     pred_horizon = int(controller["prediction_horizon"])
     init_horizon = int(controller["initialization_horizon"])
     normalization = bool(controller.get("normalization", False))
-    alignment = bool(controller.get("alignment.value", False))
+    alignment = bool(controller.get("alignment", False))
     control_affine = bool(controller.get("control_affine", False))
 
     # --- Logging/result dicts
@@ -567,28 +569,15 @@ def preprocess_data(
         "step_results": [],
     }
 
-    data = np.copy(raw_data)  # never overwrite input
-
-    # -------- Alignment step (drone specific)
-    if alignment:
-        alignment_settings = controller.alignment_conf
-        # Ensure required settings
-        alignment_settings["init_horizon"] = init_horizon
-        alignment_settings["num_outputs"] = num_outputs
-        if verbose:
-            print(f"[preprocess_data] Alignment settings: {alignment_settings}")
-        input_data = data[:, :num_inputs]
-        output_data = data[:, num_inputs:]
-        aligned_inputs, aligned_outputs = align_data(
-            input_data, output_data, alignment_settings
-        )
-        data = np.concatenate([aligned_inputs, aligned_outputs], axis=1)
-
+    # Removing time and index data
+    # Todo add handeling for multiple drones
+    data = np.copy(raw_data[:, 2:])  # never overwrite input and removing time and drone index data
     # -------- Convert to input/output matrices (Hankel block format)
     if control_affine:
+        output_dim = num_outputs + num_inputs
         if verbose: print("[preprocess_data] Control affine IO matrices.")
         in_mat, out_mat = make_control_affine_input_output_matrices(
-            data, init_horizon, pred_horizon, num_inputs
+                data, init_horizon, pred_horizon, num_inputs
         )
         log["pipeline"].append("control_affine_io_matrix")
         log["step_results"].append({
@@ -596,6 +585,7 @@ def preprocess_data(
             "output_matrix_shape": out_mat.shape
         })
     else:
+        output_dim = num_outputs
         if verbose: print("[preprocess_data] Standard IO matrices.")
         in_mat, out_mat = make_input_output_matrices(
             data, init_horizon, pred_horizon, num_inputs
@@ -606,18 +596,20 @@ def preprocess_data(
             "output_matrix_shape": out_mat.shape
         })
 
+    # -------- Alignment step (drone specific)
+    if alignment:
+        in_mat, out_mat = align_drone_data(in_mat, out_mat, init_horizon, output_dim)
+
     # --------- Normalization (optional)
     normalization_stats = None
     if normalization:
         if verbose: print("[preprocess_data] Normalization enabled.")
         if control_affine:
             # For control affine output_dim = num_outputs + num_inputs
-            output_dim = num_outputs + num_inputs
             in_mat, out_mat, in_mean, in_std, out_mean, out_std = normalize_affine_data(
                 in_mat, out_mat, init_horizon, num_inputs, output_dim
             )
         else:
-            output_dim = num_outputs
             in_mat, out_mat, in_mean, in_std, out_mean, out_std = normalize_data(
                 in_mat, out_mat, init_horizon, num_inputs, output_dim
             )

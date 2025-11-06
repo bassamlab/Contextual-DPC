@@ -44,9 +44,14 @@ class DroneDPC:
         self.ref_time_s = 0.0
         self.ref_path = None
         self.debug_drone = self.ctrl.debug
-        # Build data matrices (same as before)...
+
+        # Building weight matrices
         if self.ctrl.control_affine:
             self.output_dim = self.ctrl.num_outputs + self.ctrl.num_inputs
+            self.q_k = np.diag(np.concatenate((np.diag(np.array(self.ctrl.q_k)), np.diag(np.array(self.ctrl.r_k)))))
+            self.q_fk = np.diag(np.concatenate((np.diag(np.array(self.ctrl.q_fk)), np.diag(np.array(self.ctrl.r_k)))))
+            self.r_k = np.array(self.ctrl.r_dk)
+            self.r_dk = np.zeros_like(self.ctrl.r_dk)
         else:
             self.output_dim = self.ctrl.num_outputs
             self.q_k = np.array(self.ctrl.q_k)

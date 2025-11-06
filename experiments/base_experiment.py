@@ -298,7 +298,7 @@ class BaseDroneExperiment:
         """
         if self.verbose:
             print("[INFO] Setting up data (planner creation is done by the experiment class).")
-        self.data, _ = self.find_compatible_processed_data()
+        self.data = self.find_compatible_processed_data(self.cfg.experiments.get("train_data", None))
 
         # No data available
         if self.verbose:
@@ -306,32 +306,55 @@ class BaseDroneExperiment:
         self.initial_inputs = []
         self.initial_outputs = []
 
-    def find_compatible_processed_data(self):
+    def find_compatible_datasets(self):
+        """Return a list of dataset names in data_dir that are compatible with this experiment config."""
+        data_dir = Path(self.cfg.experiments.data_dir)
+        candidates = [d for d in sorted(data_dir.iterdir()) if d.is_dir()]
+        compatible = []
+        for run_folder in candidates:
+            cfg_file = run_folder / "run_config.yaml"
+            if not cfg_file.exists():
+                continue
+            with open(cfg_file) as f:
+                rcfg = yaml.safe_load(f)
+            # Check frequency compatibility (add more criteria if needed)
+            if (
+                rcfg.get('experiments', {}).get('simulation_freq_hz') == self.cfg.experiments.simulation_freq_hz and
+                rcfg.get('experiments', {}).get('control_freq_hz') == self.cfg.experiments.control_freq_hz
+            ):
+                compatible.append(run_folder.name)
+        self.compatible_datasets = compatible
+        return compatible
+
+    def find_compatible_processed_data(self, train_data=None):
         """
         Searches for compatible preprocessed data. If a matching preprocessed file
         (preprocess YAML settings identical to current settings) is found,
         loads and returns it; otherwise processes from the best-matching raw data.
+        'train_data' can be a specific dataset name; if None, use first compatible.
         """
-        # Get directory and (optionally) a specific run
         data_dir = Path(self.cfg.experiments.data_dir)
-        data_run = getattr(self.cfg.experiments, "data_run", None)
+        # Use refactored dataset search!
+        compatible_names = self.find_compatible_datasets()
+        if not compatible_names:
+            raise FileNotFoundError(f"No compatible datasets found in {data_dir}")
 
-        # Compose which preprocess config to use for matching
-        wanted_preprocess = dict(getattr(self.cfg.controller, "preprocess", {}))
-        if not wanted_preprocess:
-            # Use fallback for typical minimal controller settings if preprocess block not present
-            for k in ["normalization", "alignment", "control_affine"]:
-                wanted_preprocess[k] = getattr(self.cfg.controller, k, False)
-            wanted_preprocess["initialization_horizon"] = self.cfg.controller.initialization_horizon
-            wanted_preprocess["prediction_horizon"] = self.cfg.controller.prediction_horizon
-            wanted_preprocess["num_inputs"] = self.cfg.controller.num_inputs
-            wanted_preprocess["num_outputs"] = self.cfg.controller.num_outputs
-
-        # Build candidate data folders
-        if data_run:
-            candidate_dirs = [data_dir / data_run]
+        # Find candidate directories
+        if train_data:
+            if train_data not in compatible_names:
+                raise ValueError(f"Requested data_run '{train_data}' not in compatible datasets: {compatible_names}")
+            candidate_dirs = [data_dir / train_data]
         else:
-            candidate_dirs = sorted([p for p in data_dir.iterdir() if p.is_dir()])
+            candidate_dirs = [data_dir / name for name in compatible_names]
+
+        wanted_preprocess = dict(getattr(self.cfg.controller, "preprocess", {}))   # loading other preprocess values
+        # loading required preprocess values
+        for k in ["normalization", "alignment", "control_affine"]:
+            wanted_preprocess[k] = getattr(self.cfg.controller, k, False)
+        wanted_preprocess["initialization_horizon"] = self.cfg.controller.initialization_horizon
+        wanted_preprocess["prediction_horizon"] = self.cfg.controller.prediction_horizon
+        wanted_preprocess["num_inputs"] = self.cfg.controller.num_inputs
+        wanted_preprocess["num_outputs"] = self.cfg.controller.num_outputs
 
         best_match = None
 
@@ -344,14 +367,11 @@ class BaseDroneExperiment:
                     continue
                 with open(cfg_file) as f:
                     rcfg = yaml.safe_load(f)
-
-                # Compare for compatibility
+                # Extra compatibility check for safety
                 if (
-                        rcfg.get('experiments', {}).get(
-                            'simulation_freq_hz') != self.cfg.experiments.simulation_freq_hz or
-                        rcfg.get('experiments', {}).get('control_freq_hz') != self.cfg.experiments.control_freq_hz
+                    rcfg.get('experiments', {}).get('simulation_freq_hz') != self.cfg.experiments.simulation_freq_hz or
+                    rcfg.get('experiments', {}).get('control_freq_hz') != self.cfg.experiments.control_freq_hz
                 ):
-                    print('incompatible data')
                     continue
 
                 # Search for ALL matching preprocessed versions
@@ -365,7 +385,6 @@ class BaseDroneExperiment:
                         with open(yfile) as pf:
                             pcfg = yaml.safe_load(pf)
                         actual_preprocess = pcfg.get('preprocessing', {})
-                        # Robust deep comparison (allow for missing keys/ordering)
                         keys_to_check = set(wanted_preprocess.keys()).union(set(actual_preprocess.keys()))
                         if all(wanted_preprocess.get(k) == actual_preprocess.get(k) for k in keys_to_check):
                             matching_preprocessed.append((npy_file, pcfg, yfile))
@@ -375,15 +394,15 @@ class BaseDroneExperiment:
                     matching_preprocessed.sort(key=lambda tup: tup[0].stat().st_mtime, reverse=True)
                     npy_file, pcfg, yfile = matching_preprocessed[0]
                     loaded = np.load(npy_file, allow_pickle=True)
-                    # if produced with np.save(dict(...)) use .item() to unwrap
                     if hasattr(loaded, "item"):
                         loaded = loaded.item()
-                    return loaded, pcfg
+                    return loaded
 
-                # fallback: best candidate raw if not found
+                # No matching preprocessing is found, but data matches
                 if best_match is None:
                     best_match = cfile
 
+        # No preprocessing results found, but matching data is found -> preprocess data is made
         if best_match:
             # Preprocess & save results for future reuse
             data = np.load(best_match)
@@ -396,9 +415,10 @@ class BaseDroneExperiment:
             np.save(data_file, processed)
             with open(yaml_file, "w") as f:
                 yaml.dump({"preprocessing": wanted_preprocess, "created": now_str}, f)
-            return processed, {"preprocessing": wanted_preprocess}
+            return processed
 
         raise FileNotFoundError(f"No compatible data found in {data_dir}")
+
     # ------------------ Control Step Methods ------------------
 
     def step_control(self, i: int, obs: Any, action: np.ndarray):
