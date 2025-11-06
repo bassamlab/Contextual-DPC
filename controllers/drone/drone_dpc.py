@@ -43,7 +43,7 @@ class DroneDPC:
         self.total_loops = 0
         self.ref_time_s = 0.0
         self.ref_path = None
-
+        self.debug_drone = self.ctrl.debug
         # Build data matrices (same as before)...
         if self.ctrl.control_affine:
             self.output_dim = self.ctrl.num_outputs + self.ctrl.num_inputs
@@ -223,7 +223,7 @@ class DroneDPC:
             (inputs, outputs, trajectory_weights, output_matrix_past, output_matrix_future) = result
 
         #debug plot
-        if self.ctrl.debug:
+        if self.debug_drone:
             try:
                 # forward sim metadata to plotting for filename and logging
                 self.debug_plot(reference_trajectory, initial_inputs, initial_outputs,

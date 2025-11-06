@@ -37,7 +37,9 @@ class DeePCprediction(BaseDroneExperiment):
         self.setup_test_matrices()
         # register metrics time-series container in the data logger
         self.data_logger.add_tracked_stats(['[PRED_EXP] metrics'])
-        pred, meas, input, outputs, indices, examples_for_plot = self.main_loop()
+        pred, meas, input, outputs, indices, examples_for_plot, per_step_maes, per_step_debug = self.main_loop()
+        if getattr(self.cfg.controller, "debug_plot_mae", False):
+            self.debug_plot_mae(per_step_maes,per_step_debug)
         self.post_processing(pred, meas, input, outputs, indices)
         # let data_logger generate prediction plots / csvs and write aggregated stats
         self.data_logger.save_stats() # only save custom logging and not
@@ -114,6 +116,8 @@ class DeePCprediction(BaseDroneExperiment):
         init_outputs_list = []
         indices = []
         examples_for_plot = []
+        per_step_maes = []
+        per_step_debug = []
 
         for t_rel in range(test_start_row, test_end_row, self.cfg.experiments.sample_step):
             init_window = self.test_raw[t_rel - init_h:t_rel, :]  # shape (init_h, features)
@@ -210,9 +214,31 @@ class DeePCprediction(BaseDroneExperiment):
                 "[PRED_EXP] mae_z": mae_per_axis[2],
             }
 
-            self.data_logger.stats_log({'[PRED_EXP] metrics':metrics})
+            per_step_maes.append(np.mean(mae_per_axis))
+            per_step_debug.append({
+                "t_rel": t_rel,
+                "initial_inputs": initial_inputs.copy(),
+                "initial_outputs": initial_outputs.copy(),
+                "reference_traj": reference_traj.copy(),
+                "preds": preds.copy(),
+                "trues": trues.copy(),
+            })
+            self.data_logger.stats_log({'[PRED_EXP] metrics': metrics})
 
-        return predicted_list, measured_list, init_inputs_list, init_outputs_list, indices, examples_for_plot
+        return predicted_list, measured_list, init_inputs_list, init_outputs_list, indices, examples_for_plot, per_step_maes, per_step_debug
+
+    def debug_plot_mae(self,per_step_maes,per_step_debug):
+        max_mae_idx = int(np.argmax(per_step_maes))
+        target = per_step_debug[max_mae_idx]
+        print(
+            f"[debug_drone] At max MAE idx {max_mae_idx} (t_rel {target['t_rel']}), rerunning and plotting via planner.plan")
+        self.planner.debug_drone = True
+        # Rerun planner at this index, to get the latest reliable dynamic output
+        roll, pitch, yaw, thrust, x, y, z = self.planner.plan(
+            target["initial_inputs"],
+            target["initial_outputs"],
+            target["reference_traj"]
+        )
 
     def post_processing(self, pred, meas, input, outputs, indices):
         predicted_arr = np.stack(pred, axis=0)  # (num_examples, num_outputs, pred_h)

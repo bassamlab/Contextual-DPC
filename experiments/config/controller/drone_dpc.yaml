@@ -47,12 +47,12 @@ path_sampling:
   distribution:
     name: gaussian
     params:
-      reference_score: 0.1
-  percentile_scale: 10.0
+      reference_score: 0.04
+  percentile_scale: 6
 
   clip_lower: 1.0
   clip_upper: 90.0
-  seed: 666
+
 
   visualize_once: true
   sampling_debug: true
@@ -65,3 +65,4 @@ persistently_exciting: false #wierd setting
 
 #other
 debug: false
+debug_plot_mae: true
