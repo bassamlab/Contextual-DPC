@@ -12,7 +12,7 @@ from gym_pybullet_drones.utils.Logger import Logger
 from gym_pybullet_drones.utils.enums import DroneModel, Physics
 from gym_pybullet_drones.utils.utils import sync, str2bool
 
-from controllers.data_processing import read_data
+from controllers.DataProcessing.loading import read_data
 from controllers.drone.configs import drone_dpc_config
 from controllers.drone.drone_attitude_controller import DroneAttitudeController
 from controllers.drone.drone_dpc import DroneDPC

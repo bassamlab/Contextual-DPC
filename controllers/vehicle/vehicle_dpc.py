@@ -47,13 +47,13 @@ from controllers.vehicle.vehicle_data_processing import (
     align_vehicle_outputs,
     wrap_heading_angle,
 )
-from controllers.data_processing import (
-    get_nparray_from_matrix,
-    normalize_data,
+
+from controllers.DataProcessing.matrix_ops import (
     normalize_inputs,
     normalize_outputs,
     denormalize_inputs,
     denormalize_outputs,
+    get_nparray_from_matrix,
     make_control_affine_input_output_matrices,
     make_input_output_matrices,
     normalize_affine_data,

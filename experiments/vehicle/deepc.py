@@ -7,11 +7,10 @@ import pandas as pd
 from copy import deepcopy
 from f1tenth_gym.envs import F110Env
 
-from controllers.base.dpc import DPCdata
 from controllers.vehicle.configs import vehicle_dpc_config
 from controllers.vehicle.vehicle_dpc import VehicleDPC
 from controllers.vehicle.kinematic_mpc import KineamticMPCPlanner
-from controllers.data_processing import read_data, make_input_output_matrices
+from controllers.DataProcessing.loading import read_data # readdata is likely not compatible anymore
 from scenarios.vehicle.sao_paolo import SaoPaolo
 from utils.visualize import render_waypoints, render_local_plan, render_mpc_sol
 

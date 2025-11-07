@@ -6,16 +6,12 @@ from typing import Optional, Tuple
 import os
 import numpy as np
 from controllers.base.dpc import DPC, DPCdata, DPCWeights
-from controllers.data_processing import (
-    make_input_output_matrices,
-    get_nparray_from_matrix,
-    make_control_affine_input_output_matrices,
-    normalize_data,
-    normalize_affine_data,
+from controllers.DataProcessing.matrix_ops import (
     normalize_inputs,
     normalize_outputs,
     denormalize_inputs,
     denormalize_outputs,
+    get_nparray_from_matrix,
 )
 from controllers.drone.drone_data_processing import (
     align_drone_outputs,
@@ -24,6 +20,7 @@ from controllers.drone.drone_data_processing import (
     align_drone_inputs,
     unalign_drone_inputs,
 )
+
 
 from matplotlib import cm
 from matplotlib.lines import Line2D
