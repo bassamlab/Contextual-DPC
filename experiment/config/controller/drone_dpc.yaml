@@ -78,6 +78,8 @@ preprocess:
     distance_function: "dtw"        # Default: 'dtw', options in distance_functions.py
     min_relative_distance: 0.1               # Minimum distance between unique paths
     max_relative_similarity: 0.95            # Remove paths with similarity above this threshold
+    show_progress: true
+    distance_sample_size: 2000
   data_augmentation:                # Data augmentation settings, if any
     enabled: false
     # more settings as needed

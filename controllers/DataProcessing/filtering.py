@@ -10,11 +10,13 @@ def filter_similar_paths(
     min_relative_distance=0.1,
     max_relative_similarity=0.95,
     verbose=False,
-    progress_callback=None,  # <-- new argument
+    show_progress=False,
+    distance_sample_size=5000,  # New parameter for sampling
+    seed=None,                  # For reproducibility, optional
 ):
     """
-    Remove similar/duplicate trajectories using a relative distance criteria.
-    Optionally provide a progress_callback(percent: float, i: int, N: int, msg: str).
+    Remove similar/duplicate trajectories using relative distance thresholds with sampled normalization.
+    Optionally shows a tqdm progress bar if show_progress=True.
     """
     if output_matrix.shape[1] < 2:
         return input_matrix, output_matrix  # nothing to filter
@@ -22,21 +24,46 @@ def filter_similar_paths(
     distance_fn = distance_function_selector(distance_function)
     N = output_matrix.shape[1]
 
-    # Compute all pairwise distances for normalization
+    # Sample pairwise indices
+    if verbose: print('Sampling data for normalization.')
+    rng = np.random.default_rng(seed)
+    total_pairs = N * (N - 1) // 2
+    # All pair indices (upper triangle only, i < j)
+    if distance_sample_size < total_pairs:
+        sampled_indices = set()
+        while len(sampled_indices) < distance_sample_size:
+            i = rng.integers(0, N - 1)
+            j = rng.integers(i + 1, N)
+            sampled_indices.add((i, j))
+        sampled_indices = list(sampled_indices)
+    else:
+        # If sample size exceeds available, use all
+        sampled_indices = [(i, j) for i in range(N) for j in range(i+1, N)]
+
     dvals = []
-    for i in range(N):
-        for j in range(i + 1, N):
-            d = distance_fn(output_matrix[:, i], output_matrix[:, j][:, None])
-            if isinstance(d, (tuple, list, np.ndarray)):
-                d = np.mean(d)
-            dvals.append(float(d))
+    for i, j in sampled_indices:
+        d = distance_fn(output_matrix[:, i], output_matrix[:, j][:, None])
+        if isinstance(d, (tuple, list, np.ndarray)):
+            d = np.mean(d)
+        dvals.append(float(d))
     dvals = np.array(dvals)
     min_dist, max_dist = np.min(dvals), np.max(dvals)
     d_range = max_dist - min_dist if max_dist > min_dist else 1.0
 
     keep = [0]  # always keep the first trajectory
 
-    for idx, i in enumerate(range(1, N), 1):
+    # Use tqdm if show_progress is True, else plain range
+    try:
+        if show_progress:
+            from tqdm import tqdm
+            iterator = tqdm(range(1, N), desc="Filtering paths")
+        else:
+            iterator = range(1, N)
+    except ImportError:
+        print("tqdm not installed, running without progress bar.")
+        iterator = range(1, N)
+
+    for i in iterator:
         candidate = output_matrix[:, i]
         is_similar = False
         for j in keep:
@@ -54,11 +81,6 @@ def filter_similar_paths(
                 break
         if not is_similar or (stochastic and np.random.rand() > 0.5):
             keep.append(i)
-
-        # PROGRESS CALLBACK
-        if progress_callback is not None:
-            percent = 100.0 * idx / (N-1)
-            progress_callback(percent=percent, current=idx, total=N-1, msg=f'Filtering path {i+1}/{N}')
 
     keep = np.array(sorted(set(keep)))
     return input_matrix[:, keep], output_matrix[:, keep]

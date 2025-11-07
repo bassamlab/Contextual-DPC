@@ -108,6 +108,8 @@ def preprocess_data(
             distance_function=filter_settings.get("distance_function", "dtw"),
             min_relative_distance=filter_settings.get("min_relative_distance", 0.1),
             max_relative_similarity=filter_settings.get("max_relative_similarity", 0.95),
+            show_progress=filter_settings.get("show_progress", False),
+            distance_sample_size=filter_settings.get("distance_sample_size", 1000),
             verbose=verbose
         )
         log["pipeline"].append("filter_similar_paths")
