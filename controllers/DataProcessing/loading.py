@@ -2,7 +2,7 @@ import os
 import numpy as np
 import pandas as pd
 import yaml
-import datetime
+from datetime import datetime
 from pathlib import Path
 from typing import Optional, List, Union
 
@@ -117,10 +117,10 @@ def find_compatible_processed_data(cfg, data_run=None, debug=False):
     if best_match:
         # Preprocess & save results for future reuse
         data = np.load(best_match)
-        processed, preprocessing_log = preprocess_data(data, cfg, verbose=True)
         out_dir = Path(best_match).parent / "preprocessed"
         out_dir.mkdir(exist_ok=True)
         now_str = datetime.now().strftime("%Y-%m-%dT%H-%M-%S")
+        processed, preprocessing_log = preprocess_data(data, cfg, out_dir, now_str, verbose=True)
         data_file = out_dir / f"preprocessed_{now_str}.npy"
         yaml_file = out_dir / f"preprocessed_{now_str}.yaml"
         np.save(data_file, processed)

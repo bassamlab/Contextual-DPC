@@ -2,6 +2,7 @@ import datetime
 from pathlib import Path
 import numpy as np
 import yaml
+import os
 
 from .matrix_ops import (
     make_input_output_matrices,
@@ -16,6 +17,8 @@ from .plotting import plot_trajectories, plot_preprocessing_distribution
 def preprocess_data(
     raw_data: np.ndarray,
     config: dict,
+    out_dir: str,
+    now_str: str,
     *,
     save_paths: dict = None,
     verbose: bool = False,
@@ -95,12 +98,13 @@ def preprocess_data(
         )
         log["pipeline"].append("alignment")
 
-    # FILTER - remove path duplicates/similarity if flagged in config
+    # ==== Filtering block ====
+    filter_metadata = None
     if preprocess_conf.get("remove_duplicates", False) or preprocess_conf.get("filter_similar_paths", {}).get("enabled", False):
         if verbose:
             print("[preprocess_data] Filtering out similar or duplicate paths...")
         filter_settings = preprocess_conf.get("filter_similar_paths", {})
-        in_mat, out_mat = filter_similar_paths(
+        in_mat, out_mat, filter_metadata = filter_similar_paths(
             in_mat,
             out_mat,
             method=filter_settings.get("method", "orthogonal"),
@@ -116,7 +120,17 @@ def preprocess_data(
         log["step_results"].append({
             "input_matrix_shape_filtered": in_mat.shape,
             "output_matrix_shape_filtered": out_mat.shape,
+            "distance_metadata": filter_metadata,
         })
+        # Save distance filter metadata
+        if preprocess_conf.get("save_preprocess_plots", True):
+            import yaml
+            with open(os.path.join(out_dir, "distance_metadata.yaml"), "w") as f:
+                yaml.safe_dump(filter_metadata, f)
+        # Optionally: plot the distribution of distances if "dvals" present
+        if filter_metadata is not None and "dvals" in filter_metadata:
+            from .plotting import plot_distance_histogram
+            plot_distance_histogram(filter_metadata, out_dir, fname=f"distance_histogram_{now_str}.png")
 
     # Normalization
     normalization_stats = None
