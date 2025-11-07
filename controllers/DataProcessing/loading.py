@@ -9,26 +9,25 @@ from typing import Optional, List, Union
 # Importing preprocessing function
 from .preprocess import preprocess_data
 
-def find_compatible_processed_data(self):
+def find_compatible_processed_data(cfg, data_run = None):
     """
     Searches for compatible preprocessed data. If a matching preprocessed file
     (preprocess YAML settings identical to current settings) is found,
     loads and returns it; otherwise processes from the best-matching raw data.
     """
     # Get directory and (optionally) a specific run
-    data_dir = Path(self.cfg.experiments.data_dir)
-    data_run = getattr(self.cfg.experiments, "data_run", None)
+    data_dir = Path(cfg.experiments.data_dir)
 
     # Compose which preprocess config to use for matching
-    wanted_preprocess = dict(getattr(self.cfg.controller, "preprocess", {}))
+    wanted_preprocess = dict(getattr(cfg.controller, "preprocess", {}))
     if not wanted_preprocess:
         # Use fallback for typical minimal controller settings if preprocess block not present
         for k in ["normalization", "alignment", "control_affine"]:
-            wanted_preprocess[k] = getattr(self.cfg.controller, k, False)
-        wanted_preprocess["initialization_horizon"] = self.cfg.controller.initialization_horizon
-        wanted_preprocess["prediction_horizon"] = self.cfg.controller.prediction_horizon
-        wanted_preprocess["num_inputs"] = self.cfg.controller.num_inputs
-        wanted_preprocess["num_outputs"] = self.cfg.controller.num_outputs
+            wanted_preprocess[k] = getattr(cfg.controller, k, False)
+        wanted_preprocess["initialization_horizon"] = cfg.controller.initialization_horizon
+        wanted_preprocess["prediction_horizon"] = cfg.controller.prediction_horizon
+        wanted_preprocess["num_inputs"] = cfg.controller.num_inputs
+        wanted_preprocess["num_outputs"] = cfg.controller.num_outputs
 
     # Build candidate data folders
     if data_run:
@@ -50,8 +49,8 @@ def find_compatible_processed_data(self):
 
             # Compare for compatibility
             if (
-                rcfg.get('experiment', {}).get('simulation_freq_hz') != self.cfg.experiments.simulation_freq_hz or
-                rcfg.get('experiment', {}).get('control_freq_hz') != self.cfg.experiments.control_freq_hz
+                rcfg.get('experiment', {}).get('simulation_freq_hz') != cfg.experiments.simulation_freq_hz or
+                rcfg.get('experiment', {}).get('control_freq_hz') != cfg.experiments.control_freq_hz
             ):
                 continue
 
@@ -88,7 +87,7 @@ def find_compatible_processed_data(self):
     if best_match:
         # Preprocess & save results for future reuse
         data = np.load(best_match)
-        processed, preprocessing_log = preprocess_data(data, self.cfg, verbose=True)
+        processed, preprocessing_log = preprocess_data(data, cfg, verbose=True)
         out_dir = Path(best_match).parent / "preprocessed"
         out_dir.mkdir(exist_ok=True)
         now_str = datetime.now().strftime("%Y-%m-%dT%H-%M-%S")

@@ -298,7 +298,7 @@ class BaseDroneExperiment:
         """
         if self.verbose:
             print("[INFO] Setting up data (planner creation is done by the experiment class).")
-        self.data = find_compatible_processed_data(self.cfg.experiments.get("train_data", None))
+        self.data = find_compatible_processed_data(self.cfg, self.cfg.experiments.get("train_data", None))
 
         # No data available
         if self.verbose:

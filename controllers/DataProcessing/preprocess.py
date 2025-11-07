@@ -3,7 +3,6 @@ from pathlib import Path
 import numpy as np
 import yaml
 
-from .loading import read_data
 from .matrix_ops import (
     make_input_output_matrices,
     make_control_affine_input_output_matrices,
