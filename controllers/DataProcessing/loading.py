@@ -9,19 +9,19 @@ from typing import Optional, List, Union
 # Importing preprocessing function
 from .preprocess import preprocess_data
 
-def find_compatible_processed_data(cfg, data_run = None):
+def find_compatible_processed_data(cfg, data_run=None, debug=False):
     """
     Searches for compatible preprocessed data. If a matching preprocessed file
-    (preprocess YAML settings identical to current settings) is found,
+    (with preprocess YAML settings identical to current settings) is found,
     loads and returns it; otherwise processes from the best-matching raw data.
-    """
-    # Get directory and (optionally) a specific run
-    data_dir = Path(cfg.experiments.data_dir)
 
-    # Compose which preprocess config to use for matching
+    If nothing is found, details of why each candidate failed are included in the error message.
+    """
+    data_dir = Path(cfg.experiment.data_dir)
     wanted_preprocess = dict(getattr(cfg.controller, "preprocess", {}))
+
+    # Fallback for minimal settings if block is missing
     if not wanted_preprocess:
-        # Use fallback for typical minimal controller settings if preprocess block not present
         for k in ["normalization", "alignment", "control_affine"]:
             wanted_preprocess[k] = getattr(cfg.controller, k, False)
         wanted_preprocess["initialization_horizon"] = cfg.controller.initialization_horizon
@@ -29,59 +29,89 @@ def find_compatible_processed_data(cfg, data_run = None):
         wanted_preprocess["num_inputs"] = cfg.controller.num_inputs
         wanted_preprocess["num_outputs"] = cfg.controller.num_outputs
 
+    debug_log = []
+
     # Build candidate data folders
     if data_run:
         candidate_dirs = [data_dir / data_run]
+        debug_log.append(f"Restricting search to provided data_run: {data_run}")
     else:
         candidate_dirs = sorted([p for p in data_dir.iterdir() if p.is_dir()])
+        debug_log.append(f"Found {len(candidate_dirs)} candidate run folders under {data_dir}")
 
     best_match = None
+    run_folder_checked = False
 
     for run_folder in candidate_dirs:
-        # Find all matching raw input npy files
+        if not run_folder.exists():
+            debug_log.append(f"Run folder {run_folder} does not exist.")
+            continue
+
+        run_folder_checked = True
         npy_files = sorted(run_folder.glob("inputs_outputs*.npy"))
+        if not npy_files:
+            debug_log.append(f"No inputs_outputs*.npy files found in {run_folder}")
+            continue
+
         for cfile in npy_files:
             cfg_file = cfile.parent / "run_config.yaml"
             if not cfg_file.exists():
+                debug_log.append(f"Missing run_config.yaml in {cfile.parent}")
                 continue
+
             with open(cfg_file) as f:
                 rcfg = yaml.safe_load(f)
-
-            # Compare for compatibility
-            if (
-                rcfg.get('experiment', {}).get('simulation_freq_hz') != cfg.experiments.simulation_freq_hz or
-                rcfg.get('experiment', {}).get('control_freq_hz') != cfg.experiments.control_freq_hz
-            ):
+            # Check frequency compatibility
+            freq_ok = (
+                rcfg.get('experiment', {}).get('simulation_freq_hz') == cfg.experiment.simulation_freq_hz and
+                rcfg.get('experiment', {}).get('control_freq_hz') == cfg.experiment.control_freq_hz
+            )
+            if not freq_ok:
+                debug_log.append(
+                    f"Incompatible frequencies in {cfg_file}: "
+                    f"Expected simulation_freq_hz={cfg.experiment.simulation_freq_hz}, "
+                    f"control_freq_hz={cfg.experiment.control_freq_hz}; "
+                    f"Found simulation_freq_hz={rcfg.get('experiment', {}).get('simulation_freq_hz')}, "
+                    f"control_freq_hz={rcfg.get('experiment', {}).get('control_freq_hz')}"
+                )
                 continue
 
-            # Search for ALL matching preprocessed versions
+            # Search preprocessed
             processed_dir = cfile.parent / "preprocessed"
             matching_preprocessed = []
             if processed_dir.exists():
                 yaml_files = sorted(processed_dir.glob("*.yaml"))
                 for yfile in yaml_files:
                     npy_file = yfile.with_suffix('.npy')
-                    if not npy_file.exists(): continue
+                    if not npy_file.exists():
+                        debug_log.append(f"Preprocessed YAML {yfile} found, but missing NPY file {npy_file}")
+                        continue
                     with open(yfile) as pf:
                         pcfg = yaml.safe_load(pf)
                     actual_preprocess = pcfg.get('preprocessing', {})
-                    # Robust deep comparison (allow for missing keys/ordering)
                     keys_to_check = set(wanted_preprocess.keys()).union(set(actual_preprocess.keys()))
-                    if all(wanted_preprocess.get(k) == actual_preprocess.get(k) for k in keys_to_check):
+                    mismatches = [k for k in keys_to_check if wanted_preprocess.get(k) != actual_preprocess.get(k)]
+                    if not mismatches:
                         matching_preprocessed.append((npy_file, pcfg, yfile))
+                    else:
+                        debug_log.append(
+                            f"Preprocessed config mismatch in {yfile}: mismatched keys {mismatches} "
+                            f"expected vs found = "
+                            f"{ {k: (wanted_preprocess.get(k), actual_preprocess.get(k)) for k in mismatches} }"
+                        )
 
             if matching_preprocessed:
-                # Pick the most recent file
                 matching_preprocessed.sort(key=lambda tup: tup[0].stat().st_mtime, reverse=True)
                 npy_file, pcfg, yfile = matching_preprocessed[0]
                 loaded = np.load(npy_file, allow_pickle=True)
-                # if produced with np.save(dict(...)) use .item() to unwrap
                 if hasattr(loaded, "item"):
                     loaded = loaded.item()
+                if debug:
+                    print("\n".join(debug_log))
                 return loaded, pcfg
 
-            # fallback: best candidate raw if not found
             if best_match is None:
+                # Only keep the first eligible raw as fallback
                 best_match = cfile
 
     if best_match:
@@ -96,9 +126,20 @@ def find_compatible_processed_data(cfg, data_run = None):
         np.save(data_file, processed)
         with open(yaml_file, "w") as f:
             yaml.dump({"preprocessing": wanted_preprocess, "created": now_str}, f)
+        if debug:
+            print("\n".join(debug_log))
         return processed, {"preprocessing": wanted_preprocess}
 
-    raise FileNotFoundError(f"No compatible data found in {data_dir}")
+    # Gather summary for the error
+    if not run_folder_checked:
+        debug_log.append(f"No run folders found or accessible in {data_dir}")
+
+    error_message = (
+        f"No compatible data found in {data_dir}\n\n"
+        "Debug summary of why no compatible data was found:\n"
+        + "\n".join(debug_log)
+    )
+    raise FileNotFoundError(error_message)
 
 
 def read_data(

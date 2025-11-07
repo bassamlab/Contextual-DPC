@@ -21,11 +21,11 @@ from controllers.drone.drone_position_controller import DronePositionController
 from controllers.drone.drone_attitude_controller import DroneAttitudeController
 
 # paths
-from experiments.paths import *
+from experiment.paths import *
 
 # logging
-from experiments.custom_logger import CustomLogger as DataLogger
-from experiments.central_logger import setup_logging, get_logger, stop_logging
+from experiment.custom_logger import CustomLogger as DataLogger
+from experiment.central_logger import setup_logging, get_logger, stop_logging
 import uuid
 
 # hydra imports
@@ -57,7 +57,7 @@ class BaseDroneExperiment:
         # Select output directory depending on mode
         if mode.name == "MULTIRUN":
             # For multirun jobs, each child has its own folder
-            self.output_folder = Path(hydra_cfg.runtime.output_dir)
+            self.output_folder = Pah(hydra_cfg.runtime.output_dir)
             sweep_parent = Path(hydra_cfg.sweep.dir)  # common parent for all runs
             print(f"[MULTIRUN] Parent folder: {sweep_parent}")
             print(f"[MULTIRUN] Current run folder: {self.output_folder}")
@@ -107,13 +107,13 @@ class BaseDroneExperiment:
         self.setup_data_and_planner()
 
         # initial step
-        action = np.zeros((self.cfg.experiments.num_drones, 4))
+        action = np.zeros((self.cfg.experiment.num_drones, 4))
         environment_start_time = time.time()
         obs, reward, terminated, truncated, info = self.env.step(action)
 
         if self.verbose:
             print("[INFO] Entering main loop...")
-        for i in range(int(self.cfg.experiments.duration_sec * self.env.CTRL_FREQ)):
+        for i in range(int(self.cfg.experiment.duration_sec * self.env.CTRL_FREQ)):
             start_time = time.time()
             action = self.step_control(i, obs, action)
             obs, reward, terminated, truncated, info = self.env.step(action)
@@ -132,7 +132,7 @@ class BaseDroneExperiment:
     # ------------------ Setup Methods ------------------
     def setup_logger(self) -> None:
         """
-        Create run metadata, initialize centralized logging, and expose a base run logger for experiments
+        Create run metadata, initialize centralized logging, and expose a base run logger for experiment
         and controllers to use. This intentionally exposes a plain logging.Logger instance (no adapter),
         since run_meta is injected by the central logger filter.
         """
@@ -160,19 +160,19 @@ class BaseDroneExperiment:
         except Exception:
             pass
 
-        # initialize centralized logging (experiments/central_logger.setup_logging)
+        # initialize centralized logging (experiment/central_logger.setup_logging)
         logging_cfg = getattr(self.cfg, "logging", {})
         setup_logging(logging_cfg, run_meta, str(self.output_folder))
 
-        # expose a base logger (plain Logger) for experiments to pass into components
+        # expose a base logger (plain Logger) for experiment to pass into components
         self.log = get_logger(f"experiment.{self.name}")
 
         # Keep env CSV/time-series logger separate
         self.data_logger = DataLogger(
-            logging_freq_hz=self.cfg.experiments.control_freq_hz,
-            num_drones=self.cfg.experiments.num_drones,
+            logging_freq_hz=self.cfg.experiment.control_freq_hz,
+            num_drones=self.cfg.experiment.num_drones,
             output_folder=str(self.output_folder),
-            colab=self.cfg.experiments.colab,
+            colab=self.cfg.experiment.colab,
         )
         self.data_logger.add_tracked_stats(['[EXP] control_time', '[EXP] env_timestep'])
 
@@ -187,30 +187,30 @@ class BaseDroneExperiment:
             print(f"[INFO] Initial positions: {self.INIT_XYZS}")
             print(f"[INFO] Initial orientations: {self.INIT_RPYS}")
         self.env = CtrlAviary(
-            drone_model=DroneModel(self.cfg.experiments.drone),
-            num_drones=self.cfg.experiments.num_drones,
+            drone_model=DroneModel(self.cfg.experiment.drone),
+            num_drones=self.cfg.experiment.num_drones,
             initial_xyzs=self.INIT_XYZS,
             initial_rpys=self.INIT_RPYS,
-            physics=Physics(self.cfg.experiments.physics),
+            physics=Physics(self.cfg.experiment.physics),
             neighbourhood_radius=10,
-            pyb_freq=self.cfg.experiments.simulation_freq_hz,
-            ctrl_freq=self.cfg.experiments.control_freq_hz,
-            gui=self.cfg.experiments.gui,
-            record=self.cfg.experiments.record_video,
-            obstacles=self.cfg.experiments.obstacles,
-            user_debug_gui=self.cfg.experiments.user_debug_gui
+            pyb_freq=self.cfg.experiment.simulation_freq_hz,
+            ctrl_freq=self.cfg.experiment.control_freq_hz,
+            gui=self.cfg.experiment.gui,
+            record=self.cfg.experiment.record_video,
+            obstacles=self.cfg.experiment.obstacles,
+            user_debug_gui=self.cfg.experiment.user_debug_gui
         )
         self.PYB_CLIENT = self.env.getPyBulletClient()
 
         self.setup_path_function()
-        self.control_step_interval = self.cfg.experiments.control_freq_hz / self.cfg.experiments.planner_freq_hz
+        self.control_step_interval = self.cfg.experiment.control_freq_hz / self.cfg.experiment.planner_freq_hz
 
     def setup_path_function(self):
         """
         Instantiate the correct PathFunction subclass for waypoints.
         Extend to support more path types.
         """
-        path_type = getattr(self.cfg.experiments, "path_type", "circular")
+        path_type = getattr(self.cfg.experiment, "path_type", "circular")
         if path_type == "circular":
             params = getattr(self.cfg.path, "circular", {})
             self.path_function = DroneCircularPath(**params)
@@ -239,8 +239,8 @@ class BaseDroneExperiment:
         """
         if self.verbose:
             print("[INFO] Initializing controllers...")
-        drone = DroneModel(self.cfg.experiments.drone)
-        num_drones = self.cfg.experiments.num_drones
+        drone = DroneModel(self.cfg.experiment.drone)
+        num_drones = self.cfg.experiment.num_drones
         self.position_ctrl = [DronePositionController(drone_model=drone) for _ in range(num_drones)]
         self.attitude_ctrl = [DroneAttitudeController(drone_model=drone) for _ in range(num_drones)]
         if self.verbose:
@@ -252,10 +252,10 @@ class BaseDroneExperiment:
         """
         if self.verbose:
             print("[INFO] Making initial positions...")
-        H = self.cfg.experiments.initial_height
-        H_STEP = self.cfg.experiments.initial_height_step
-        R = self.cfg.experiments.initial_radius
-        num_drones = self.cfg.experiments.num_drones
+        H = self.cfg.experiment.initial_height
+        H_STEP = self.cfg.experiment.initial_height_step
+        R = self.cfg.experiment.initial_radius
+        num_drones = self.cfg.experiment.num_drones
         self.target_rpy = np.zeros(3)
         self.target_thrust = 0.0
         xyzs = np.array([
@@ -271,9 +271,9 @@ class BaseDroneExperiment:
     def setup_waypoints(self):
         if self.verbose:
             print("[INFO] Setting up waypoints...")
-        num_drones = self.cfg.experiments.num_drones
-        control_freq_hz = self.cfg.experiments.control_freq_hz
-        duration = self.cfg.experiments.duration_sec
+        num_drones = self.cfg.experiment.num_drones
+        control_freq_hz = self.cfg.experiment.control_freq_hz
+        duration = self.cfg.experiment.duration_sec
         NUM_WP = int(control_freq_hz * duration + self.cfg.controller.prediction_horizon)
         TARGET_POS = []
         for j in range(num_drones):
@@ -293,12 +293,12 @@ class BaseDroneExperiment:
 
     def setup_data_and_planner(self):
         """
-        Loads dataset (if present). Do NOT instantiate planner here; experiments should create planners
+        Loads dataset (if present). Do NOT instantiate planner here; experiment should create planners
         and pass self.run_logger into them.
         """
         if self.verbose:
             print("[INFO] Setting up data (planner creation is done by the experiment class).")
-        self.data = find_compatible_processed_data(self.cfg, self.cfg.experiments.get("train_data", None))
+        self.data = find_compatible_processed_data(self.cfg, self.cfg.experiment.get("train_data", None))
 
         # No data available
         if self.verbose:
@@ -315,7 +315,7 @@ class BaseDroneExperiment:
         Calls overridable hooks for pre, main, and post step logic.
         Subclasses should override these hooks, not this method.
         """
-        for j in range(self.cfg.experiments.num_drones):
+        for j in range(self.cfg.experiment.num_drones):
 
             self.pre_step_control(i, j, obs, action)
             if i % self.control_step_interval == 0:  # determine if it s a control step
@@ -390,7 +390,7 @@ class BaseDroneExperiment:
         """
         if self.verbose and i % 10 == 0:
             print(f"[INFO] Step {i}: log_step called. obs: {obs}")
-        for j in range(self.cfg.experiments.num_drones):
+        for j in range(self.cfg.experiment.num_drones):
             try:
                 self.data_logger.log(
                     drone=j,
@@ -421,7 +421,7 @@ class BaseDroneExperiment:
         """
         Synchronize simulation step timing if GUI is enabled.
         """
-        if self.cfg.experiments.gui:
+        if self.cfg.experiment.gui:
             if self.verbose and i % 50 == 0:
                 print(f"[INFO] Syncing step {i} at {time.time()-start_time:.3f}s")
             sync(i, start_time, self.env.CTRL_TIMESTEP)
@@ -438,7 +438,7 @@ class BaseDroneExperiment:
             self.env.close()
         except Exception:
             pass
-        if self.cfg.experiments.save_flight:
+        if self.cfg.experiment.save_flight:
             self.data_logger.save_as_csv(self.name) #save flight and data as csv
         else:
             self.data_logger.save_stats() #only save the resulting stats

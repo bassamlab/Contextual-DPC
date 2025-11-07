@@ -68,7 +68,19 @@ alignment_conf:
 control_affine: false
 persistently_exciting: false #wierd setting
 preprocess:
-  remove_duplicates: true
+  remove_duplicates: true           # already present, retain
+  save_preprocess_plots: true       # Save trajectory/distribution plots for each preprocessed result
+  plot_distribution: true           # Visualize distribution of selected trajectories
+  filter_similar_paths:             # Block for filtering similar paths
+    enabled: true                   # Enable trajectory-based filtering
+    method: "orthogonal"            # ['orthogonal', 'velocity', ...]
+    stochastic: true                # If filtering should be stochastic
+    distance_function: "dtw"        # Default: 'dtw', options in distance_functions.py
+    min_distance: 0.1               # Minimum distance between unique paths
+    max_similarity: 0.95            # Remove paths with similarity above this threshold
+  data_augmentation:                # Data augmentation settings, if any
+    enabled: false
+    # more settings as needed
 
 #other
 debug: false

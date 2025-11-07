@@ -35,8 +35,8 @@ class DroneRandomSineSuperpositionPath(PathFunction):
         self.seed = seed
 
     def get_waypoints(self, num_wp, drone_idx, num_drones, cfg):
-        duration_sec = cfg.experiments.duration_sec
-        ctrl_freq = cfg.experiments.control_freq_hz
+        duration_sec = cfg.experiment.duration_sec
+        ctrl_freq = cfg.experiment.control_freq_hz
         return self.random_sine_superposition_path(
             num_wp=num_wp,
             ctrl_freq=ctrl_freq,

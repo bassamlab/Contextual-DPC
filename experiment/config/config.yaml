@@ -7,7 +7,7 @@ hydra:
 defaults:
   - collect_data/default
   - controller/drone_dpc
-  - experiments/DPC_prediction  # points to your experiment config which overrides the above configuration
+  - experiment/base_drone_experiment  # points to your experiment config which overrides the above configuration
   - path/params
   - logging/default_logging
  # - hydra/SAMPLER_sweep_percentile_and_score
@@ -26,6 +26,5 @@ verbose: true
 # mode: "config" -> use name below
 # mode: "interactive" -> show console menu at runtime
 experiment:
-  mode: "config"         # "config" or "interactive" #CollectPEData
-  name: "DeePCprediction"  # name of the experiment class to run (e.g. DeePCprediction, ClosedLoopPrediction, BaseDroneExperiment)
+  name: "ClosedLoopPrediction"  # name of the experiment class to run (e.g. DeePCprediction, ClosedLoopPrediction, BaseDroneExperiment)
 

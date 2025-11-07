@@ -1,7 +1,7 @@
 import numpy as np
 from collections import deque
 import copy
-from experiments.drone_new.closed_loop_prediction import get_reference_horizon_segment
+from experiment.drone_new.closed_loop_prediction import get_reference_horizon_segment
 import numpy as np
 from scipy.linalg import expm
 
@@ -66,7 +66,7 @@ def quadrotor_linearized_matrices(params, Ts=0.02):
 
     return A_d, B_d, C, D
 
-from experiments.base_experiment import BaseDroneExperiment
+from experiment.base_experiment import BaseDroneExperiment
 from controllers.DroneMPC.DroneMPC import DroneMPCplanner
 
 class MPC(BaseDroneExperiment):
@@ -74,7 +74,7 @@ class MPC(BaseDroneExperiment):
 
     def setup_data_and_planner(self):
         # Discretize model for simulation timestep
-        A, B, C, D = quadrotor_linearized_matrices(CF2X_PARAMS,Ts = 1/self.cfg.experiments.control_freq_hz,)
+        A, B, C, D = quadrotor_linearized_matrices(CF2X_PARAMS,Ts = 1/self.cfg.experiment.control_freq_hz,)
         self.planner = DroneMPCplanner(
             dynamics_matrices={"A": A, "B": B, "C": C, "D": D},
             cfg=self.cfg,

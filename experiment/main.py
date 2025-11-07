@@ -8,8 +8,8 @@ import os
 import hydra
 from omegaconf import DictConfig, OmegaConf
 
-from experiments.drone_new import AVAILABLE_EXPERIMENTS
-from experiments.central_logger import stop_logging
+from experiment.drone_new import AVAILABLE_EXPERIMENTS
+from experiment.central_logger import stop_logging
 
 
 @hydra.main(config_path="config", config_name="config", version_base=None)
@@ -31,7 +31,7 @@ def main(cfg: DictConfig) -> None:
     # get class from mapping
     experiment_cls = AVAILABLE_EXPERIMENTS.get(chosen)
     if experiment_cls is None:
-        experiments_mod = importlib.import_module("experiments")
+        experiments_mod = importlib.import_module("experiment")
         experiment_cls = getattr(experiments_mod, chosen)
 
     # Instantiate experiment using constructor inspection

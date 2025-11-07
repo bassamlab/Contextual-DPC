@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import Any
 
 import numpy as np
-from experiments.base_experiment import BaseDroneExperiment
+from experiment.base_experiment import BaseDroneExperiment
 from pybullet import applyExternalForce, getEulerFromQuaternion, getQuaternionFromEuler, LINK_FRAME
 from pathlib import Path
 
@@ -45,7 +45,7 @@ class CollectPEData(BaseDroneExperiment):
 
     def disturbance_step(self, obs, action):
         #todo validate if this disturbance is actually working
-        for j in range(self.cfg.experiments.num_drones):
+        for j in range(self.cfg.experiment.num_drones):
             if self.cfg.collect_data.NOISE:
                 obs[j][0:3] += np.random.normal(0, self.cfg.collect_data.position_noise, 3)
                 current_euler = getEulerFromQuaternion(obs[j][3:7])

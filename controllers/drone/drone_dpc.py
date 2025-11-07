@@ -1,5 +1,5 @@
 import logging
-from experiments.custom_logger import CustomLogger as DataLogger
+from experiment.custom_logger import CustomLogger as DataLogger
 from copy import deepcopy
 from typing import Optional, Tuple
 

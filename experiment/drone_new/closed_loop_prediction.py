@@ -1,10 +1,9 @@
 import copy
 import logging
-import os
 from collections import deque
-from experiments.base_experiment import BaseDroneExperiment
+from experiment.base_experiment import BaseDroneExperiment
 import numpy as np
-from matplotlib import pyplot as plt
+
 
 # import DroneDPC explicitly since the experiment will create the planner and pass logger into it
 from controllers.drone.drone_dpc import DroneDPC

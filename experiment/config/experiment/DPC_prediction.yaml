@@ -18,6 +18,5 @@ plot: true
 num_drones: 1
 
 #Prediction parameters
-
 max_test_points: 5000
 sample_step: 10

@@ -1,6 +1,6 @@
 import os
 import numpy as np
-from experiments.base_experiment import BaseDroneExperiment
+from experiment.base_experiment import BaseDroneExperiment
 from controllers.DataProcessing.matrix_ops import (
     make_input_output_matrices,
     make_control_affine_input_output_matrices,
@@ -53,7 +53,7 @@ class DeePCprediction(BaseDroneExperiment):
         """
         Loads *raw* test data (not preprocessed) for closed loop prediction using test_data config key.
         """
-        test_data_name = self.cfg.experiments.get("test_data", None)
+        test_data_name = self.cfg.experiment.get("test_data", None)
         if test_data_name is None:
             raise ValueError("No test_data specified in config")
         test_raw = self.find_compatible_raw_data(test_data_name)
@@ -102,7 +102,7 @@ class DeePCprediction(BaseDroneExperiment):
         examples_for_plot, per_step_maes, per_step_debug = [], [], []
 
 
-        for t_rel in range(test_start_row, test_end_row, self.cfg.experiments.sample_step):
+        for t_rel in range(test_start_row, test_end_row, self.cfg.experiment.sample_step):
             init_window = self.test_raw[t_rel - init_h : t_rel, :]
             future_window = self.test_raw[t_rel : t_rel + pred_h, :]
             initial_inputs = init_window[:, :num_inputs].T.copy()
@@ -208,7 +208,7 @@ class DeePCprediction(BaseDroneExperiment):
         import numpy as np
         import yaml
 
-        data_dir = Path(self.cfg.experiments.data_dir)
+        data_dir = Path(self.cfg.experiment.data_dir)
         compatible_names = self.find_compatible_datasets()
         if not compatible_names:
             raise FileNotFoundError(f"No compatible datasets found in {data_dir}")
@@ -232,8 +232,8 @@ class DeePCprediction(BaseDroneExperiment):
                     rcfg = yaml.safe_load(f)
                 # Compare frequency etc for compatibility
                 if (
-                        rcfg.get('experiments', {}).get('simulation_freq_hz') == self.cfg.experiments.simulation_freq_hz and
-                        rcfg.get('experiments', {}).get('control_freq_hz') == self.cfg.experiments.control_freq_hz
+                        rcfg.get('experiment', {}).get('simulation_freq_hz') == self.cfg.experiment.simulation_freq_hz and
+                        rcfg.get('experiment', {}).get('control_freq_hz') == self.cfg.experiment.control_freq_hz
                 ):
                     data = np.load(cfile)
                     return data  # Return first compatible

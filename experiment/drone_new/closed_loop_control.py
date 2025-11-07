@@ -1,4 +1,4 @@
-from experiments.base_experiment import BaseDroneExperiment
+from experiment.base_experiment import BaseDroneExperiment
 import numpy as np
 from pybullet import addUserDebugText, addUserDebugLine
 

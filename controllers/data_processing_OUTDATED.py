@@ -651,8 +651,8 @@ def find_compatible_processed_data(self):
     loads and returns it; otherwise processes from the best-matching raw data.
     """
     # Get directory and (optionally) a specific run
-    data_dir = Path(self.cfg.experiments.data_dir)
-    data_run = getattr(self.cfg.experiments, "data_run", None)
+    data_dir = Path(self.cfg.experiment.data_dir)
+    data_run = getattr(self.cfg.experiment, "data_run", None)
 
     # Compose which preprocess config to use for matching
     wanted_preprocess = dict(getattr(self.cfg.controller, "preprocess", {}))
@@ -685,8 +685,8 @@ def find_compatible_processed_data(self):
 
             # Compare for compatibility
             if (
-                rcfg.get('experiment', {}).get('simulation_freq_hz') != self.cfg.experiments.simulation_freq_hz or
-                rcfg.get('experiment', {}).get('control_freq_hz') != self.cfg.experiments.control_freq_hz
+                rcfg.get('experiment', {}).get('simulation_freq_hz') != self.cfg.experiment.simulation_freq_hz or
+                rcfg.get('experiment', {}).get('control_freq_hz') != self.cfg.experiment.control_freq_hz
             ):
                 continue
 
