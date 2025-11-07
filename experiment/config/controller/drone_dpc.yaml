@@ -76,8 +76,8 @@ preprocess:
     method: "orthogonal"            # ['orthogonal', 'velocity', ...]
     stochastic: true                # If filtering should be stochastic
     distance_function: "dtw"        # Default: 'dtw', options in distance_functions.py
-    min_distance: 0.1               # Minimum distance between unique paths
-    max_similarity: 0.95            # Remove paths with similarity above this threshold
+    min_relative_distance: 0.1               # Minimum distance between unique paths
+    max_relative_similarity: 0.95            # Remove paths with similarity above this threshold
   data_augmentation:                # Data augmentation settings, if any
     enabled: false
     # more settings as needed

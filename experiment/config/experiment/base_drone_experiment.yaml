@@ -32,6 +32,3 @@ initial_radius: 0.3
 
 #path setup
 path_type: "DroneSuperposedPath"
-
-
-#todo this folder should be called "experiment" for consistency, but this will require a lot of manual refactoring

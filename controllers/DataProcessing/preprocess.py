@@ -106,8 +106,8 @@ def preprocess_data(
             method=filter_settings.get("method", "orthogonal"),
             stochastic=filter_settings.get("stochastic", True),
             distance_function=filter_settings.get("distance_function", "dtw"),
-            min_distance=filter_settings.get("min_distance", 0.1),
-            max_similarity=filter_settings.get("max_similarity", 0.95),
+            min_relative_distance=filter_settings.get("min_relative_distance", 0.1),
+            max_relative_similarity=filter_settings.get("max_relative_similarity", 0.95),
             verbose=verbose
         )
         log["pipeline"].append("filter_similar_paths")
