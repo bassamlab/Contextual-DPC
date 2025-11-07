@@ -1,0 +1,173 @@
+import datetime
+from pathlib import Path
+import numpy as np
+import yaml
+
+from .loading import read_data
+from .matrix_ops import (
+    make_input_output_matrices,
+    make_control_affine_input_output_matrices,
+    normalize_data,
+    normalize_affine_data,
+)
+from .filtering import filter_similar_paths
+from .plotting import plot_trajectories, plot_preprocessing_distribution
+
+
+def preprocess_data(
+    raw_data: np.ndarray,
+    config: dict,
+    *,
+    save_paths: dict = None,
+    verbose: bool = False,
+) -> tuple:
+    """
+    Preprocess raw drone data with config from run_config['controller'] block.
+
+    Args:
+        raw_data: np.ndarray, shape (N, M), full data (e.g., loaded from npy)
+        config: dict or OmegaConf, full run_config
+        save_paths: Optional dict {"npy": ..., "yaml": ...} to write outputs
+        verbose: If True, print step info
+
+    Returns:
+        processed_data: dict with keys: input_matrix, output_matrix, normalization_stats, ...
+        log: log dictionary
+    """
+    controller = config["controller"]
+    num_inputs = int(controller["num_inputs"])
+    num_outputs = int(controller["num_outputs"])
+    pred_horizon = int(controller["prediction_horizon"])
+    init_horizon = int(controller["initialization_horizon"])
+    normalization = bool(controller.get("normalization", False))
+    alignment = bool(controller.get("alignment", False))
+    control_affine = bool(controller.get("control_affine", False))
+    preprocess_conf = controller.get("preprocess", {})
+
+    log = {
+        "timestamp": str(datetime.datetime.utcnow().isoformat()),
+        "pipeline": [],
+        "params": {
+            "num_inputs": num_inputs,
+            "num_outputs": num_outputs,
+            "prediction_horizon": pred_horizon,
+            "initialization_horizon": init_horizon,
+            "normalization": normalization,
+            "alignment": alignment,
+            "control_affine": control_affine,
+        },
+        "step_results": [],
+    }
+
+    # Data cleaning: strip time and index columns
+    data = np.copy(raw_data[:, 2:])
+
+    # INPUT/OUTPUT matrix construction
+    if control_affine:
+        output_dim = num_outputs + num_inputs
+        if verbose:
+            print("[preprocess_data] Control affine IO matrices.")
+        in_mat, out_mat = make_control_affine_input_output_matrices(
+            data, init_horizon, pred_horizon, num_inputs
+        )
+        log["pipeline"].append("control_affine_io_matrix")
+        log["step_results"].append({
+            "input_matrix_shape": in_mat.shape,
+            "output_matrix_shape": out_mat.shape
+        })
+    else:
+        output_dim = num_outputs
+        if verbose:
+            print("[preprocess_data] Standard IO matrices.")
+        in_mat, out_mat = make_input_output_matrices(
+            data, init_horizon, pred_horizon, num_inputs
+        )
+        log["pipeline"].append("standard_io_matrix")
+        log["step_results"].append({
+            "input_matrix_shape": in_mat.shape,
+            "output_matrix_shape": out_mat.shape
+        })
+
+    # Alignment
+    if alignment:
+        from .matrix_ops import align_drone_data
+        in_mat, out_mat = align_drone_data(
+            in_mat, out_mat, init_horizon, output_dim
+        )
+        log["pipeline"].append("alignment")
+
+    # FILTER - remove path duplicates/similarity if flagged in config
+    if preprocess_conf.get("remove_duplicates", False) or preprocess_conf.get("filter_similar_paths", {}).get("enabled", False):
+        if verbose:
+            print("[preprocess_data] Filtering out similar or duplicate paths...")
+        filter_settings = preprocess_conf.get("filter_similar_paths", {})
+        in_mat, out_mat = filter_similar_paths(
+            in_mat,
+            out_mat,
+            method=filter_settings.get("method", "orthogonal"),
+            stochastic=filter_settings.get("stochastic", True),
+            distance_function=filter_settings.get("distance_function", "dtw"),
+            min_distance=filter_settings.get("min_distance", 0.1),
+            max_similarity=filter_settings.get("max_similarity", 0.95),
+            verbose=verbose
+        )
+        log["pipeline"].append("filter_similar_paths")
+        log["step_results"].append({
+            "input_matrix_shape_filtered": in_mat.shape,
+            "output_matrix_shape_filtered": out_mat.shape,
+        })
+
+    # Normalization
+    normalization_stats = None
+    if normalization:
+        if verbose: print("[preprocess_data] Normalization enabled.")
+        if control_affine:
+            in_mat, out_mat, in_mean, in_std, out_mean, out_std = normalize_affine_data(
+                in_mat, out_mat, init_horizon, num_inputs, output_dim
+            )
+        else:
+            in_mat, out_mat, in_mean, in_std, out_mean, out_std = normalize_data(
+                in_mat, out_mat, init_horizon, num_inputs, output_dim
+            )
+        normalization_stats = {
+            "input_mean": in_mean.tolist(),
+            "input_std": in_std.tolist(),
+            "output_mean": out_mean.tolist(),
+            "output_std": out_std.tolist(),
+        }
+        log["pipeline"].append("normalization")
+        log["step_results"].append({"normalization_stats": normalization_stats})
+
+    # PLOTS (if enabled in config)
+    preprocess_dir = None
+    if save_paths and "npy" in save_paths:
+        preprocess_dir = str(Path(save_paths["npy"]).parent)
+    elif save_paths and "yaml" in save_paths:
+        preprocess_dir = str(Path(save_paths["yaml"]).parent)
+    else:
+        preprocess_dir = "preprocessed"
+    Path(preprocess_dir).mkdir(exist_ok=True)
+    if preprocess_conf.get("save_preprocess_plots", True):
+        plot_trajectories(out_mat, output_dim, preprocess_dir)
+        if preprocess_conf.get("plot_distribution", True):
+            plot_preprocessing_distribution(out_mat, output_dim, preprocess_dir)
+
+    processed_data = {
+        "input_matrix": in_mat,
+        "output_matrix": out_mat,
+        "normalization_stats": normalization_stats,
+        "preprocess_config": log["params"],
+        "history": log,
+    }
+
+    # Saving
+    if save_paths is not None:
+        if "npy" in save_paths:
+            np.save(save_paths["npy"], processed_data)
+        if "yaml" in save_paths:
+            log_dump = dict(log)
+            log_dump.update({"normalization_stats": normalization_stats})
+            with open(save_paths["yaml"], "w") as f:
+                yaml.safe_dump(log_dump, f)
+
+    return processed_data, log
