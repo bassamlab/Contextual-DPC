@@ -65,6 +65,7 @@ def preprocess_data(
     data = np.copy(raw_data[:, 2:])
 
     # INPUT/OUTPUT matrix construction
+    #
     if control_affine:
         output_dim = num_outputs + num_inputs
         if verbose:
@@ -97,6 +98,27 @@ def preprocess_data(
             in_mat, out_mat, init_horizon, output_dim
         )
         log["pipeline"].append("alignment")
+
+    # Normalization
+    normalization_stats = None
+    if normalization:
+        if verbose: print("[preprocess_data] Normalization enabled.")
+        if control_affine:
+            in_mat, out_mat, in_mean, in_std, out_mean, out_std = normalize_affine_data(
+                in_mat, out_mat, init_horizon, num_inputs, output_dim
+            )
+        else:
+            in_mat, out_mat, in_mean, in_std, out_mean, out_std = normalize_data(
+                in_mat, out_mat, init_horizon, num_inputs, output_dim
+            )
+        normalization_stats = {
+            "input_mean": in_mean.tolist(),
+            "input_std": in_std.tolist(),
+            "output_mean": out_mean.tolist(),
+            "output_std": out_std.tolist(),
+        }
+        log["pipeline"].append("normalization")
+        log["step_results"].append({"normalization_stats": normalization_stats})
 
     # ==== Filtering block ====
     filter_metadata = None
@@ -132,26 +154,7 @@ def preprocess_data(
             from .plotting import plot_distance_histogram
             plot_distance_histogram(filter_metadata, out_dir, fname=f"distance_histogram_{now_str}.png")
 
-    # Normalization
-    normalization_stats = None
-    if normalization:
-        if verbose: print("[preprocess_data] Normalization enabled.")
-        if control_affine:
-            in_mat, out_mat, in_mean, in_std, out_mean, out_std = normalize_affine_data(
-                in_mat, out_mat, init_horizon, num_inputs, output_dim
-            )
-        else:
-            in_mat, out_mat, in_mean, in_std, out_mean, out_std = normalize_data(
-                in_mat, out_mat, init_horizon, num_inputs, output_dim
-            )
-        normalization_stats = {
-            "input_mean": in_mean.tolist(),
-            "input_std": in_std.tolist(),
-            "output_mean": out_mean.tolist(),
-            "output_std": out_std.tolist(),
-        }
-        log["pipeline"].append("normalization")
-        log["step_results"].append({"normalization_stats": normalization_stats})
+
 
     # PLOTS (if enabled in config)
     preprocess_dir = None
