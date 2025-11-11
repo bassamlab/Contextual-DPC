@@ -1,4 +1,3 @@
-# Drone DPC configuration
 
 num_trajectories: 1 #TODO what does this variable do? cause confusion with num_traj?
 num_traj: 50 # number of trajectories to sample from the data matrix
@@ -67,6 +66,8 @@ alignment_conf:
 
 control_affine: false
 persistently_exciting: false #wierd setting
+
+# Pre-processing
 preprocess:
   remove_duplicates: true           # already present, retain
   save_preprocess_plots: true       # Save trajectory/distribution plots for each preprocessed result
@@ -80,10 +81,26 @@ preprocess:
     max_relative_similarity: 0.95            # Remove paths with similarity above this threshold
     show_progress: true
     distance_sample_size: 2000
-  data_augmentation:                # Data augmentation settings, if any
-    enabled: false
-    # more settings as needed
 
-#other
+
+# Non-mandatory runtime options that do not need to match saved preprocessed data
+preprocess_options:
+  save_preprocess_plots: true
+  plot_distribution: true
+  num_workers: 12
+  target_avg_bucket_size: 50
+  show_progress: true
+  seed: 42
+
+# Which parts must match between saved preprocessed data and current config?
+# "mandatory" => only controller.preprocess keys must match (default)
+# "all" => both preprocess and preprocess_options must match
+preprocess_match_scope: "mandatory"
+
+# Data augmentation placeholder
+data_augmentation:
+  enabled: false
+
+# debug flags
 debug: false
 debug_plot_mae: true

@@ -80,7 +80,7 @@ def process_bucket_worker(args):
     """
     Worker: process a single bucket sequentially.
     Args:
-      args = (bucket_indices, reps_idx_snapshot, min_dist, d_range, min_rel, max_rel)
+      args = (bucket_indices, reps_idx_snapshot, min_dist, d_range, min_rel, max_rel, distance_fn_name)
     Returns:
       dict with keys:
         'kept': list of indices kept from this bucket (including the rep)
@@ -113,6 +113,38 @@ def process_bucket_worker(args):
         if add:
             kept_local.append(int(i))
     return {"kept": kept_local, "processed": processed}
+
+
+def _compute_matrix_stats(matrix, num_outputs):
+    """
+    Compute summary statistics useful for validating / visualizing preprocessing changes.
+
+    Returns:
+        dict with endpoint mean/std and overall mean/std per output-dimension.
+    """
+    if matrix is None or matrix.size == 0:
+        return {}
+    T = matrix.shape[0] // num_outputs
+    N = matrix.shape[1]
+    try:
+        resh = matrix.reshape((T, num_outputs, N), order="C")
+    except Exception:
+        # fallback
+        return {}
+    endpoint = resh[-1, :, :]  # shape (num_outputs, N)
+    endpoint_mean = endpoint.mean(axis=1).tolist()
+    endpoint_std = endpoint.std(axis=1).tolist()
+    # overall mean/std per output dim across all timesteps and trajectories
+    overall_mean = resh.mean(axis=(0, 2)).tolist()
+    overall_std = resh.std(axis=(0, 2)).tolist()
+    return {
+        "T": int(T),
+        "N": int(N),
+        "endpoint_mean": endpoint_mean,
+        "endpoint_std": endpoint_std,
+        "overall_mean": overall_mean,
+        "overall_std": overall_std,
+    }
 
 
 def trajectory_hash_batch(output_matrix,
@@ -207,30 +239,49 @@ def filter_similar_paths(
     output_matrix,
     init_horizon,
     pred_horizon,
-    method="orthogonal",
-    stochastic=True,
-    distance_function="dtw",
-    min_relative_distance=0.1,
-    max_relative_similarity=0.95,
+    filter_settings: dict = None,
+    preprocess_options: dict = None,
     verbose=False,
-    show_progress=True,
-    distance_sample_size=5000,
-    seed=None,
-    num_workers=12,
-    target_avg_bucket_size=None,
+    orig_output_matrix=None,
+    num_outputs=None,
 ):
     """
     CPU-parallel filter:
-    - uses shared memory for output_matrix (if available) so worker processes don't duplicate memory
-    - sampling is hash-aware
-    - buckets are dynamically scheduled: workers get new buckets as they finish (keeps all workers busy)
-    - each bucket is processed sequentially inside the worker (single-thread-per-bucket)
+    - Loads configuration from `filter_settings` (which should come from controller.preprocess.filter_similar_paths)
+    - Returns: filtered (input_matrix, output_matrix, metadata)
+    Metadata contains:
+      - kept_indices, removed_indices
+      - filter_settings used (subsection)
+      - dvals_summary (count,min,max,mean) for sampling distances
+      - pre_filter_stats and post_filter_stats (endpoint/overall mean/std per output dimension)
+      - hash_meta (information about hashing)
     """
+
+    # Provide defaults and extract from provided settings dict
+    if filter_settings is None:
+        filter_settings = {}
+
+    distance_function = filter_settings.get("distance_function", "dtw")
+    min_relative_distance = float(filter_settings.get("min_relative_distance", 0.1))
+    max_relative_similarity = float(filter_settings.get("max_relative_similarity", 0.95))
+    stochastic = bool(filter_settings.get("stochastic", True))
+    method = filter_settings.get("method", "orthogonal")
+    distance_sample_size = int(filter_settings.get("distance_sample_size", 5000))
+
+    show_progress = preprocess_options.get("show_progress", False),
+    seed = preprocess_options.get("seed", None),
+    num_workers = preprocess_options.get("num_workers", 12),
+    target_avg_bucket_size = preprocess_options.get("target_avg_bucket_size", None),
+
+    if seed is None:
+        seed = filter_settings.get("seed", None)
 
     start_total = time.time()
     distance_fn_main = distance_function_selector(distance_function)
     N = output_matrix.shape[1]
 
+    # compute pre/post filter stats if orig matrices provided, otherwise compute pre from a snapshot
+    pre_stats = _compute_matrix_stats(orig_output_matrix if orig_output_matrix is not None else output_matrix, num_outputs) if num_outputs else {}
     if verbose:
         print("[filtering] started hashing")
     hash_start = time.time()
@@ -512,32 +563,58 @@ def filter_similar_paths(
 
     # ----- STATS & METADATA -----
     total_time = time.time() - start_total
+
+    # Build concise summary for the sampled distances (avoid saving full arrays which can be large)
+    try:
+        dvals_summary = {
+            "count": int(len(dvals)),
+            "min": float(np.min(dvals)) if dvals.size else None,
+            "max": float(np.max(dvals)) if dvals.size else None,
+            "mean": float(np.mean(dvals)) if dvals.size else None,
+            "std": float(np.std(dvals)) if dvals.size else None,
+        }
+    except Exception:
+        dvals_summary = {"count": int(len(dvals))}
+
+    # compute post-filter stats (if requested)
+    post_stats = _compute_matrix_stats(output_matrix[:, keep], num_outputs) if num_outputs else {}
+
     meta = {
         "total_time_sec": float(total_time),
         "bucket_count": int(len(buckets_sorted)),
         "avg_bucket_size": float(np.mean([len(b) for b in buckets_sorted])) if buckets_sorted else 0.0,
         "comparisons_after_filter": int(compare_count),
         "process_workers": int(num_workers) if num_workers > 1 else 1,
-        "sampling_count": int(len(dvals)),
+        "sampling_count": int(dvals_summary.get("count", 0)),
         "shared_memory_used": bool(shm_created),
+        # settings used for this filter run (useful for later compatibility checks)
+        "filter_settings": {
+            "method": method,
+            "stochastic": stochastic,
+            "distance_function": distance_function,
+            "min_relative_distance": min_relative_distance,
+            "max_relative_similarity": max_relative_similarity,
+            "distance_sample_size": distance_sample_size,
+            "seed": seed,
+        },
+        "dvals_summary": dvals_summary,
     }
-    # Add kept/removed indices and sampled distances to metadata
+
+    # kept/removed indices and simple counts
     meta["kept_indices"] = keep.tolist()
     all_idx = np.arange(N, dtype=int)
     removed_idx = np.setdiff1d(all_idx, keep).tolist()
     meta["removed_indices"] = removed_idx
-    # dvals -> list (may be large); include for plotting/debugging if requested by caller
-    try:
-        meta["dvals"] = dvals.tolist()
-    except Exception:
-        # if conversion fails for any reason, include a small summary instead
-        meta["dvals_summary"] = {
-            "count": int(len(dvals)),
-            "min": float(np.min(dvals)) if dvals.size else None,
-            "max": float(np.max(dvals)) if dvals.size else None,
-            "mean": float(np.mean(dvals)) if dvals.size else None,
-        }
+    meta["kept_count"] = int(len(keep))
+    meta["removed_count"] = int(len(removed_idx))
 
+    # Add compact stats for pre/post filtering spread (means/stds)
+    if pre_stats:
+        meta["pre_filter_stats"] = pre_stats
+    if post_stats:
+        meta["post_filter_stats"] = post_stats
+
+    # include hashing metadata (useful to reproduce same bucketing)
     meta.update(hash_meta)
 
     if verbose:
@@ -551,6 +628,7 @@ def filter_similar_paths(
         print(f"Sampling used {meta['sampling_count']} pairs")
         print(f"Time spent hashing: {hash_time:.3f}s")
         print(f"Total time: {total_time:.3f}s")
+        print("Filter settings:", meta["filter_settings"])
         print("Hash meta:", {k: meta[k] for k in ['ratio_bins_per', 'desired_bucket_count', 'total_possible_buckets']})
         print()
 

@@ -12,15 +12,35 @@ from .preprocess import preprocess_data
 def find_compatible_processed_data(cfg, data_run=None, debug=False):
     """
     Searches for compatible preprocessed data. If a matching preprocessed file
-    (with preprocess YAML settings identical to current settings) is found,
-    loads and returns it; otherwise processes from the best-matching raw data.
+    (with preprocess YAML settings identical to current settings according to
+    controller.preprocess_match_scope) is found, loads and returns it; otherwise
+    processes from the best-matching raw data.
 
-    If nothing is found, details of why each candidate failed are included in the error message.
+    Behavior:
+      - controller.preprocess: mandatory preprocessing settings (used by default for matching)
+      - controller.preprocess_options: optional runtime options (e.g., save plots, num_workers)
+      - controller.preprocess_match_scope:
+          - "mandatory" (default) -> only controller.preprocess is used for matching
+          - "all"                 -> controller.preprocess + controller.preprocess_options are used for matching
     """
     data_dir = Path(cfg.experiment.data_dir)
-    wanted_preprocess = dict(getattr(cfg.controller, "preprocess", {}))
 
-    # Fallback for minimal settings if block is missing
+    # Mandatory preprocessing config
+    wanted_preprocess = dict(getattr(cfg.controller, "preprocess", {})) or {}
+    # Non-mandatory runtime options (do not have to match saved preprocessed data)
+    wanted_options = dict(getattr(cfg.controller, "preprocess_options", {})) or {}
+
+    # Decide matching scope: "mandatory" (default) or "all" (include options)
+    match_scope = getattr(cfg.controller, "preprocess_match_scope", "mandatory")
+
+    # Build the dict that will be used to compare against saved YAML depending on match_scope
+    if match_scope == "all":
+        wanted_preprocess_full = dict(wanted_preprocess)
+        wanted_preprocess_full.update(wanted_options)
+    else:
+        wanted_preprocess_full = dict(wanted_preprocess)
+
+    # Fallback for minimal settings if preprocess block is missing
     if not wanted_preprocess:
         for k in ["normalization", "alignment", "control_affine"]:
             wanted_preprocess[k] = getattr(cfg.controller, k, False)
@@ -28,6 +48,10 @@ def find_compatible_processed_data(cfg, data_run=None, debug=False):
         wanted_preprocess["prediction_horizon"] = cfg.controller.prediction_horizon
         wanted_preprocess["num_inputs"] = cfg.controller.num_inputs
         wanted_preprocess["num_outputs"] = cfg.controller.num_outputs
+        # Update full desired if match_scope == all
+        if match_scope == "all":
+            wanted_preprocess_full = dict(wanted_preprocess)
+            wanted_preprocess_full.update(wanted_options)
 
     debug_log = []
 
@@ -88,16 +112,27 @@ def find_compatible_processed_data(cfg, data_run=None, debug=False):
                         continue
                     with open(yfile) as pf:
                         pcfg = yaml.safe_load(pf)
-                    actual_preprocess = pcfg.get('preprocessing', {})
-                    keys_to_check = set(wanted_preprocess.keys()).union(set(actual_preprocess.keys()))
-                    mismatches = [k for k in keys_to_check if wanted_preprocess.get(k) != actual_preprocess.get(k)]
+
+                    # Extract saved mandatory preprocess and options
+                    actual_preprocess = pcfg.get('preprocessing', {}) or {}
+                    actual_options = pcfg.get('preprocess_options', {}) or {}
+
+                    if match_scope == "all":
+                        actual_preprocess_full = dict(actual_preprocess)
+                        actual_preprocess_full.update(actual_options)
+                    else:
+                        actual_preprocess_full = dict(actual_preprocess)
+
+                    # Compare only the keys present in wanted_preprocess_full (exact equality required for those keys)
+                    keys_to_check = set(wanted_preprocess_full.keys()).union(set(actual_preprocess_full.keys()))
+                    mismatches = [k for k in keys_to_check if wanted_preprocess_full.get(k) != actual_preprocess_full.get(k)]
                     if not mismatches:
                         matching_preprocessed.append((npy_file, pcfg, yfile))
                     else:
                         debug_log.append(
                             f"Preprocessed config mismatch in {yfile}: mismatched keys {mismatches} "
                             f"expected vs found = "
-                            f"{ {k: (wanted_preprocess.get(k), actual_preprocess.get(k)) for k in mismatches} }"
+                            f"{ {k: (wanted_preprocess_full.get(k), actual_preprocess_full.get(k)) for k in mismatches} }"
                         )
 
             if matching_preprocessed:
@@ -120,15 +155,21 @@ def find_compatible_processed_data(cfg, data_run=None, debug=False):
         out_dir = Path(best_match).parent / "preprocessed"
         out_dir.mkdir(exist_ok=True)
         now_str = datetime.now().strftime("%Y-%m-%dT%H-%M-%S")
-        processed, preprocessing_log = preprocess_data(data, cfg, out_dir, now_str, verbose=True)
-        data_file = out_dir / f"preprocessed_{now_str}.npy"
-        yaml_file = out_dir / f"preprocessed_{now_str}.yaml"
-        np.save(data_file, processed)
-        with open(yaml_file, "w") as f:
-            yaml.dump({"preprocessing": wanted_preprocess, "created": now_str}, f)
+
+        # ensure we pass save paths so preprocess_data can write files
+        npy_path = out_dir / f"preprocessed_{now_str}.npy"
+        yaml_path = out_dir / f"preprocessed_{now_str}.yaml"
+
+        processed, preprocessing_log = preprocess_data(data, cfg, out_dir, now_str, verbose=True, save_paths={"npy": str(npy_path), "yaml": str(yaml_path)})
+
+        # Save YAML with both preprocessing (mandatory) and preprocess_options (non-mandatory)
+        preprocess_options = dict(getattr(cfg.controller, "preprocess_options", {})) or {}
+        with open(yaml_path, "w") as f:
+            yaml.dump({"preprocessing": wanted_preprocess, "preprocess_options": preprocess_options, "created": now_str}, f)
+
         if debug:
             print("\n".join(debug_log))
-        return processed, {"preprocessing": wanted_preprocess}
+        return processed, {"preprocessing": wanted_preprocess, "preprocess_options": preprocess_options}
 
     # Gather summary for the error
     if not run_folder_checked:
