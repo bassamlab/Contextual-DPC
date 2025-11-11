@@ -1,3 +1,4 @@
+# Updated preprocess.py - plotting responsibilities moved to plotting.plot_preprocess_results
 import datetime
 from pathlib import Path
 import numpy as np
@@ -12,8 +13,7 @@ from .matrix_ops import (
     align_drone_data,
 )
 from .filtering import filter_similar_paths
-from .plotting import plot_trajectories, plot_preprocessing_distribution, plot_distance_histogram
-
+from .plotting import plot_preprocess_results  # single orchestration function
 
 def preprocess_data(
     raw_data: np.ndarray,
@@ -27,15 +27,8 @@ def preprocess_data(
     """
     Preprocess raw drone data with config from run_config['controller'] block.
 
-    Args:
-        raw_data: np.ndarray, shape (N, M), full data (e.g., loaded from npy)
-        config: dict or OmegaConf, full run_config
-        save_paths: Optional dict {"npy": ..., "yaml": ...} to write outputs
-        verbose: If True, print step info
-
-    Returns:
-        processed_data: dict with keys: input_matrix, output_matrix, normalization_stats, ...
-        log: log dictionary
+    This version moves ALL plotting / writing of plotting-related artifacts into plotting.plot_preprocess_results.
+    preprocess_data only prepares matrices and metadata, then delegates plotting to the plotting module.
     """
     controller = config["controller"]
     num_inputs = int(controller["num_inputs"])
@@ -67,7 +60,6 @@ def preprocess_data(
     data = np.copy(raw_data[:, 2:])
 
     # INPUT/OUTPUT matrix construction
-    #
     if control_affine:
         output_dim = num_outputs + num_inputs
         if verbose:
@@ -123,16 +115,18 @@ def preprocess_data(
 
     # ==== Filtering block ====
     filter_metadata = None
+    in_mat_before = None
+    out_mat_before = None
     if preprocess_conf.get("remove_duplicates", False) or preprocess_conf.get("filter_similar_paths", {}).get("enabled", False):
         if verbose:
             print("[preprocess_data] Filtering out similar or duplicate paths...")
         filter_settings = preprocess_conf.get("filter_similar_paths", {})
 
-        # Keep copies of matrices before filtering so we can plot removed items later
+        # Keep copies of matrices before filtering so plotting module can create removed-traj plots
         in_mat_before = in_mat.copy()
         out_mat_before = out_mat.copy()
 
-        # Pass filter_settings and options into filter_similar_paths so it can apply defaults and record what it used
+        # Pass filter_settings and options into filter_similar_paths
         in_mat, out_mat, filter_metadata = filter_similar_paths(
             in_mat,
             out_mat,
@@ -141,7 +135,6 @@ def preprocess_data(
             filter_settings=filter_settings,
             preprocess_options=preprocess_options,
             verbose=verbose,
-            orig_input_matrix=in_mat_before,
             orig_output_matrix=out_mat_before,
             num_outputs=output_dim,
         )
@@ -151,47 +144,8 @@ def preprocess_data(
             "output_matrix_shape_filtered": out_mat.shape,
             "distance_metadata": filter_metadata,
         })
-        # Save distance filter metadata (only relevant config and summaries)
-        if preprocess_options.get("save_preprocess_plots", True) and filter_metadata is not None:
-            try:
-                with open(os.path.join(out_dir, "distance_metadata.yaml"), "w") as f:
-                    yaml.safe_dump(filter_metadata, f)
-            except Exception:
-                if verbose:
-                    print("[preprocess_data] Warning: could not write distance_metadata.yaml")
 
-        # Optionally: plot the distribution of distances if "dvals_summary" present
-        if filter_metadata is not None and "dvals_summary" in filter_metadata:
-            plot_distance_histogram(filter_metadata, out_dir, fname=f"distance_histogram_{now_str}.png")
-
-        # Plot trajectories that were removed by filter (if any)
-        if preprocess_options.get("save_preprocess_plots", True) and filter_metadata is not None:
-            removed = filter_metadata.get("removed_indices", [])
-            if removed:
-                try:
-                    removed = np.array(removed, dtype=int)
-                    removed_in_mat = in_mat_before[:, removed]
-                    removed_out_mat = out_mat_before[:, removed]
-
-                    # write removed indices for reference
-                    removed_dir = os.path.join(out_dir, "preprocess_removed")
-                    Path(removed_dir).mkdir(parents=True, exist_ok=True)
-                    with open(os.path.join(removed_dir, f"removed_indices_{now_str}.yaml"), "w") as f:
-                        yaml.safe_dump({"removed_indices": removed.tolist()}, f)
-
-                    # plot removed trajectories into a dedicated folder
-                    removed_plot_dir = os.path.join(removed_dir, "plots")
-                    Path(removed_plot_dir).mkdir(parents=True, exist_ok=True)
-                    # Use the same plotting helpers you already have; they accept (matrix, output_dim, out_dir)
-                    plot_trajectories(removed_out_mat, output_dim, removed_plot_dir)
-                    # also plot distribution of removed trajectories if requested
-                    if preprocess_options.get("plot_distribution", True):
-                        plot_preprocessing_distribution(removed_out_mat, output_dim, removed_plot_dir)
-                except Exception as e:
-                    if verbose:
-                        print(f"[preprocess_data] Failed to plot removed trajectories: {e}")
-
-    # PLOTS (if enabled in config)
+    # PLOTS (moved entirely to plotting module)
     preprocess_dir = None
     if save_paths and "npy" in save_paths:
         preprocess_dir = str(Path(save_paths["npy"]).parent)
@@ -200,11 +154,22 @@ def preprocess_data(
     else:
         preprocess_dir = "preprocessed"
     Path(preprocess_dir).mkdir(exist_ok=True)
+
     if preprocess_options.get("save_preprocess_plots", True):
         try:
-            plot_trajectories(out_mat, output_dim, preprocess_dir)
-            if preprocess_options.get("plot_distribution", True):
-                plot_preprocessing_distribution(out_mat, output_dim, preprocess_dir)
+            # Delegate all plotting, saving of distance metadata, removed indices, etc. to the plotting module.
+            plot_preprocess_results(
+                in_mat_before=in_mat_before,
+                out_mat_before=out_mat_before,
+                in_mat_after=in_mat,
+                out_mat_after=out_mat,
+                filter_metadata=filter_metadata,
+                preprocess_options=preprocess_options,
+                output_dir=preprocess_dir,
+                now_str=now_str,
+                output_dim=output_dim,
+                verbose=verbose,
+            )
         except Exception as e:
             if verbose:
                 print(f"[preprocess_data] Warning: plotting failed: {e}")
