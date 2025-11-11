@@ -20,7 +20,7 @@ save_flight: false
 user_debug_gui: false
 output_folder: "results"
 data_dir: "data/drone"
-train_data: "3s_1000Hz"
+train_data: "300s_1000hz_run"
 colab: false
 plot: true
 
