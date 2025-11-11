@@ -9,6 +9,7 @@ from .matrix_ops import (
     make_control_affine_input_output_matrices,
     normalize_data,
     normalize_affine_data,
+    align_drone_data,
 )
 from .filtering import filter_similar_paths
 from .plotting import plot_trajectories, plot_preprocessing_distribution
@@ -93,7 +94,6 @@ def preprocess_data(
 
     # Alignment
     if alignment:
-        from .matrix_ops import align_drone_data
         in_mat, out_mat = align_drone_data(
             in_mat, out_mat, init_horizon, output_dim
         )
@@ -129,6 +129,8 @@ def preprocess_data(
         in_mat, out_mat, filter_metadata = filter_similar_paths(
             in_mat,
             out_mat,
+            init_horizon,
+            pred_horizon,
             method=filter_settings.get("method", "orthogonal"),
             stochastic=filter_settings.get("stochastic", True),
             distance_function=filter_settings.get("distance_function", "dtw"),
