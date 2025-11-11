@@ -12,7 +12,7 @@ from .matrix_ops import (
     align_drone_data,
 )
 from .filtering import filter_similar_paths
-from .plotting import plot_trajectories, plot_preprocessing_distribution
+from .plotting import plot_trajectories, plot_preprocessing_distribution, plot_distance_histogram
 
 
 def preprocess_data(
@@ -126,6 +126,11 @@ def preprocess_data(
         if verbose:
             print("[preprocess_data] Filtering out similar or duplicate paths...")
         filter_settings = preprocess_conf.get("filter_similar_paths", {})
+
+        # Keep copies of matrices before filtering so we can plot removed items later
+        in_mat_before = in_mat.copy()
+        out_mat_before = out_mat.copy()
+
         in_mat, out_mat, filter_metadata = filter_similar_paths(
             in_mat,
             out_mat,
@@ -153,10 +158,34 @@ def preprocess_data(
                 yaml.safe_dump(filter_metadata, f)
         # Optionally: plot the distribution of distances if "dvals" present
         if filter_metadata is not None and "dvals" in filter_metadata:
-            from .plotting import plot_distance_histogram
             plot_distance_histogram(filter_metadata, out_dir, fname=f"distance_histogram_{now_str}.png")
 
+        # Plot trajectories that were removed by filter (if any)
+        if preprocess_conf.get("save_preprocess_plots", True) and filter_metadata is not None:
+            removed = filter_metadata.get("removed_indices", [])
+            if removed:
+                try:
+                    removed = np.array(removed, dtype=int)
+                    removed_in_mat = in_mat_before[:, removed]
+                    removed_out_mat = out_mat_before[:, removed]
 
+                    # write removed indices for reference
+                    removed_dir = os.path.join(out_dir, "preprocess_removed")
+                    Path(removed_dir).mkdir(parents=True, exist_ok=True)
+                    with open(os.path.join(removed_dir, f"removed_indices_{now_str}.yaml"), "w") as f:
+                        yaml.safe_dump({"removed_indices": removed}, f)
+
+                    # plot removed trajectories into a dedicated folder
+                    removed_plot_dir = os.path.join(removed_dir, "plots")
+                    Path(removed_plot_dir).mkdir(parents=True, exist_ok=True)
+                    # Use the same plotting helpers you already have; they accept (matrix, output_dim, out_dir)
+                    plot_trajectories(removed_out_mat, output_dim, removed_plot_dir)
+                    # also plot distribution of removed trajectories if requested
+                    if preprocess_conf.get("plot_distribution", True):
+                        plot_preprocessing_distribution(removed_out_mat, output_dim, removed_plot_dir)
+                except Exception as e:
+                    if verbose:
+                        print(f"[preprocess_data] Failed to plot removed trajectories: {e}")
 
     # PLOTS (if enabled in config)
     preprocess_dir = None
