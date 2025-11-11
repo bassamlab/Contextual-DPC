@@ -135,7 +135,6 @@ def preprocess_data(
             filter_settings=filter_settings,
             preprocess_options=preprocess_options,
             verbose=verbose,
-            orig_input_matrix=in_mat_before,
             orig_output_matrix=out_mat_before,
             num_outputs=output_dim,
         )

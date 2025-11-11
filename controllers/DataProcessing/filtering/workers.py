@@ -8,7 +8,7 @@ import numpy as np
 
 # distance_function_selector lives at package root (same place as preprocess.py / distance_functions.py)
 # from the filtering subpackage we go up two levels: mypkg.data_processing.filtering -> mypkg
-from ...distance_functions import distance_function_selector
+from controllers.DataProcessing.distance_functions import distance_function_selector
 
 # Try to import shared_memory; gracefully degrade if not available.
 try:

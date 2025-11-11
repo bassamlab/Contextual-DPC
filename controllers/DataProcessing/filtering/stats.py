@@ -1,8 +1,7 @@
 """
-Hashing helpers and a thin re-export if needed.
-This module computes trajectory hashes and returns a hash meta dict.
+Hashing helpers and detailed debug instrumentation for hashing.
 """
-from typing import Tuple, Dict, Any
+from typing import Tuple, Dict, Any, List
 import numpy as np
 
 def trajectory_hash_batch(
@@ -85,7 +84,7 @@ def trajectory_hash_batch(
 
     hashes = np.stack([ax1, ax2, ax3, r21_bin, r32_bin], axis=1).astype(np.int32)
 
-    meta = {
+    meta: Dict[str, Any] = {
         "N": int(N),
         "dir_combos": int(dir_combos),
         "ratio_bins_per": int(ratio_bins_per),
@@ -97,3 +96,34 @@ def trajectory_hash_batch(
         "T_mid": int(T_mid),
     }
     return hashes, meta
+
+
+def hash_debug_info(hashes: np.ndarray, top_k: int = 20) -> Dict[str, Any]:
+    """
+    Produce a compact debug summary for the computed integer hashes.
+    - top_keys: list of (hash_tuple, count) for the most frequent keys
+    - per_dim_unique_counts: unique counts per hash-dimension
+    - sample_hashes: sample of hash vectors for quick inspection
+    """
+    N = hashes.shape[0]
+    # produce key counts
+    keys = [tuple(h) for h in hashes.tolist()]
+    from collections import Counter
+    key_counts = Counter(keys)
+    most_common = key_counts.most_common(top_k)
+
+    # per-dimension unique counts
+    per_dim_unique_counts = [int(len(np.unique(hashes[:, d]))) for d in range(hashes.shape[1])]
+
+    # sample unique hashes (up to top_k)
+    unique_hashes = np.unique(hashes, axis=0)
+    sample_hashes = unique_hashes[:min(len(unique_hashes), top_k)].tolist()
+
+    debug = {
+        "total_hash_vectors": int(N),
+        "unique_hash_count": int(len(unique_hashes)),
+        "per_dim_unique_counts": per_dim_unique_counts,
+        "most_common_keys": [{"key": list(k), "count": int(c)} for k, c in most_common],
+        "sample_hash_vectors": sample_hashes,
+    }
+    return debug
