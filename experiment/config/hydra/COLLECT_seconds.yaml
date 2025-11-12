@@ -1,0 +1,8 @@
+# Sweep lower and upper independently (cartesian product)
+sweeper:
+  params:
+    experiment.duration_sec: 10,20,30,40,50,60,70,80,90,100,125,150,175,200,300
+sweep:
+  dir: ./outputs/multirun/${now:%Y-%m-%d_%H-%M-%S}
+  subdir: "${experiment.duration_sec}s_1000Hz"
+

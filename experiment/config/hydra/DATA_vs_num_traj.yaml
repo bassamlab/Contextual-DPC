@@ -1,0 +1,11 @@
+# This file stores the default sweep values that you want to run by default.
+# The keys are full config keys (as you would pass on the CLI).
+sweeper:
+  params:
+    experiment.train_data: 10s_1000Hz,20s_1000Hz,30s_1000Hz,40s_1000Hz,50s_1000Hz,60s_1000Hz,70s_1000Hz,80s_1000Hz,90s_1000Hz,100s_1000Hz,125s_1000Hz,150s_1000Hz,175s_1000Hz,200s_1000Hz,300s_1000Hz
+    controller.num_traj: 50,60,70,80,90,100,125,150,200
+
+
+sweep:
+  dir: ./outputs/multirun/${now:%Y-%m-%d_%H-%M-%S} # file folder
+  subdir: Data=${experiment.train_data}_num_traj=${controller.num_traj}

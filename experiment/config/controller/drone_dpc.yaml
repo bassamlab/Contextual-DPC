@@ -69,41 +69,55 @@ persistently_exciting: false #wierd setting
 
 # Pre-processing
 preprocess:
-  remove_duplicates: true           # already present, retain
-  save_preprocess_plots: true       # Save trajectory/distribution plots for each preprocessed result
-  plot_distribution: true           # Visualize distribution of selected trajectories
-  filter_similar_paths:             # Block for filtering similar paths
-    enabled: true                   # Enable trajectory-based filtering
-    method: "orthogonal"            # ['orthogonal', 'velocity', ...]
-    stochastic: true                # If filtering should be stochastic
-    distance_function: "dtw"        # Default: 'dtw', options in distance_functions.py
-    min_relative_distance: 0.2               # Minimum distance between unique paths
-    max_relative_similarity: 0.90            # Remove paths with similarity above this threshold
+  remove_duplicates: false
+  save_preprocess_plots: true
+  plot_distribution: true
+  filter_similar_paths:
+    enabled: false
+    method: "orthogonal"
+    stochastic: true
+    distance_function: "dtw"
+    min_relative_distance: 0.05
+    max_relative_similarity: 0.95
     show_progress: true
     max_number_distance_samples: 2000
     max_sample_buckets: 500
 
-  #rehash settings
+  # rehash settings
   rehash_threshold: 50
   rehash_threshold_second: 50
-  rehash_bins: 5
+  rehash_bins: 100
 
+  # hashing overrides (optional)
+  ratio_bins_per: 64            # explicit control over hash discretization (higher -> finer)
+  target_avg_bucket_size: 20
 
-# Non-mandatory runtime options that do not need to match saved preprocessed data
+# Non-mandatory runtime options (do not need to match saved preprocessed data)
 preprocess_options:
   save_preprocess_plots: true
   plot_distribution: true
-  num_workers: 12
-  target_avg_bucket_size: 50
+  num_workers: 24
+  target_avg_bucket_size: 20
+  ratio_bins_per: 64
+  merge_small_buckets_below: 10
+  enable_rehash: true
+  rehash_threshold: 50
+  rehash_threshold_second: 50
+  rehash_bins: 100
+  rehash_skip_shrink_abs: 2
+  rehash_skip_shrink_ratio: 0.05
+  rehash_skip_unchanged: true
   show_progress: true
   seed: 42
+  debug_buckets: false
+  debug_hashing: false
+  debug_rehash: false
+  save_full_preprocess_log: false
 
 # Which parts must match between saved preprocessed data and current config?
-# "mandatory" => only controller.preprocess keys must match (default)
-# "all" => both preprocess and preprocess_options must match
 preprocess_match_scope: "mandatory"
 
-# Data augmentation placeholder
+# Data augmentation
 data_augmentation:
   enabled: false
 
