@@ -77,7 +77,6 @@ class CollectPEData(BaseDroneExperiment):
         print(f"[DEBUG] Step {i}, Drone {j}: row={row}")
 
     def end_experiment(self) -> None:
-        super().end_experiment()
         folder = Path(self.output_folder)  # Use hydra run dir
         folder.mkdir(parents=True, exist_ok=True)
         base_filename = "inputs_outputs"
