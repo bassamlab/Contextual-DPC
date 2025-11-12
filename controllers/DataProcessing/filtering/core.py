@@ -1,11 +1,22 @@
 """
-Filtering submodule core orchestrator.
+Filtering submodule core orchestrator (new version).
 
-Now includes logic to:
- - run an optional rehash pass,
- - compute and print new max bucket sizes after rehash,
- - skip buckets (avoid filtering them) when rehashing did not meaningfully reduce
-   the bucket size (two configurable thresholds).
+This file replaces the previous single-file implementation with a focused,
+config-driven orchestrator that:
+
+- Reads tuning options from `filter_settings` and `preprocess_options`.
+- Supports an explicit `ratio_bins_per` override to make hashing finer.
+- Runs the rehash pass (two thresholds), prints pre/post sizes, and records
+  rehash debug info in meta.
+- Merges very small buckets (size < merge_small_buckets_below) into nearest
+  larger buckets (hash-space L1) to avoid many tiny buckets.
+- Skips filtering trajectories belonging to buckets that did not meaningfully
+  shrink after rehash (configurable thresholds) to save compute.
+- Uses shared memory + ProcessPoolExecutor for parallel distance computations
+  when available.
+- Returns (input_matrix[:, keep], output_matrix[:, keep], meta) as before.
+
+Drop this file at data_processing/filtering/core.py
 """
 import time
 from typing import Optional, Dict, Any, List, Tuple
@@ -15,7 +26,10 @@ from tqdm.auto import tqdm
 
 from .stats import trajectory_hash_batch, hash_debug_info
 from .sampling import sample_pairs_hash_aware, sample_distance_bounds
-from .rehash import rehash_large_buckets_using_extra_feature
+from .rehash import (
+    rehash_large_buckets_using_extra_feature,
+    merge_small_buckets,
+)
 from .workers import _worker_init, process_bucket_worker
 
 try:
@@ -36,19 +50,26 @@ def filter_similar_paths(
     num_outputs: Optional[int] = None,
 ) -> Tuple[np.ndarray, np.ndarray, Dict[str, Any]]:
     """
-    Orchestrator. Same public signature as before. Import this from
-    data_processing.filtering.
+    Orchestrator: apply hash -> optional rehash -> optional merge small buckets ->
+    sample distances -> filter buckets in parallel. Returns filtered matrices + meta.
 
-    Changes:
-    - After rehash, print new max sizes and (optionally) skip buckets that did not
-      shrink meaningfully to avoid wasting compute during filtering.
+    Important config keys (in filter_settings or preprocess_options):
+      - distance_function: name for distance selector
+      - target_avg_bucket_size: int
+      - ratio_bins_per: override int (makes hashing finer)
+      - enable_rehash: bool
+      - rehash_threshold, rehash_threshold_second, rehash_bins
+      - merge_small_buckets_below: int (default 5)
+      - rehash_skip_shrink_abs, rehash_skip_shrink_ratio, rehash_skip_unchanged
+      - debug_buckets, debug_hashing, debug_rehash
+      - num_workers, show_progress, seed
     """
     if filter_settings is None:
         filter_settings = {}
     if preprocess_options is None:
         preprocess_options = {}
 
-    # parse settings
+    # ---------- parse settings ----------
     distance_function = filter_settings.get("distance_function", "dtw")
     min_relative_distance = float(filter_settings.get("min_relative_distance", 0.1))
     max_relative_similarity = float(filter_settings.get("max_relative_similarity", 0.95))
@@ -63,29 +84,38 @@ def filter_similar_paths(
     num_workers = int(preprocess_options.get("num_workers", 12))
     target_avg_bucket_size = preprocess_options.get("target_avg_bucket_size", None)
 
+    # hashing override (explicit)
+    ratio_bins_per_override = preprocess_options.get("ratio_bins_per", filter_settings.get("ratio_bins_per", None))
+
     # rehash config
+    rehash_enabled = bool(preprocess_options.get("enable_rehash", True))
     rehash_threshold = int(preprocess_options.get("rehash_threshold", 50))
     rehash_threshold_second = int(preprocess_options.get("rehash_threshold_second", 50))
     rehash_bins = int(preprocess_options.get("rehash_bins", 4))
 
-    # skipping behavior config (new)
-    # skip if rehash did not reduce largest subbucket by at least this absolute amount
+    # merging (small buckets)
+    min_merge_size = int(preprocess_options.get("merge_small_buckets_below", 5))
+
+    # skipping behavior (after rehash)
     rehash_skip_shrink_abs = int(preprocess_options.get("rehash_skip_shrink_abs", 2))
-    # skip if rehash did not reduce largest subbucket by at least this fraction of original
     rehash_skip_shrink_ratio = float(preprocess_options.get("rehash_skip_shrink_ratio", 0.05))
-    # if True, skip unchanged_assumed_same buckets automatically
     rehash_skip_unchanged = bool(preprocess_options.get("rehash_skip_unchanged", True))
 
     start_total = time.time()
-
     N = output_matrix.shape[1]
 
-    # hashing
+    # ---------- HASHING ----------
     if verbose:
         print("[filtering] computing hashes")
-    hashes, hash_meta = trajectory_hash_batch(output_matrix, init_horizon, pred_horizon, target_avg_bucket_size=target_avg_bucket_size)
+    hashes, hash_meta = trajectory_hash_batch(
+        output_matrix,
+        init_horizon,
+        pred_horizon,
+        target_avg_bucket_size=target_avg_bucket_size,
+        ratio_bins_per_override=ratio_bins_per_override,
+    )
 
-    # debug: hashing summary
+    # optional hash debug
     hash_debug = None
     if debug_hashing or debug_buckets or verbose:
         try:
@@ -99,24 +129,23 @@ def filter_similar_paths(
             if verbose:
                 print(f"[filtering][hash_debug] failed: {e}")
 
-    # bucket trajectories by hash (original buckets before rehash)
+    # group trajectories into buckets (pre-rehash)
     bucket_dict = {}
     for idx, h in enumerate(map(tuple, hashes)):
         bucket_dict.setdefault(h, []).append(idx)
     buckets_sorted = sorted(bucket_dict.values(), key=len, reverse=True)
 
-    # collect pre-rehash stats so we can compare later
+    # save pre-rehash bucket list for comparisons
     buckets_pre_rehash = [list(b) for b in buckets_sorted]
     bucket_sizes_pre = np.array([len(b) for b in buckets_pre_rehash], dtype=int) if buckets_pre_rehash else np.array([], dtype=int)
     if debug_buckets or verbose:
         if bucket_sizes_pre.size:
             print(f"[filtering][bucket_debug][pre_rehash] bucket_count={len(buckets_pre_rehash)}, mean_size={bucket_sizes_pre.mean():.2f}, max_size={bucket_sizes_pre.max()}")
 
-    # profiling and optional rehash
-    bucket_stats: List[Dict[str, Any]] = []
+    # ---------- REHASH PASS ----------
     rehash_debug = None
-    if preprocess_options.get("enable_rehash", True):
-        try:
+    try:
+        if rehash_enabled:
             buckets_sorted_after_rehash, rehash_stats = rehash_large_buckets_using_extra_feature(
                 buckets_sorted=buckets_sorted,
                 hashes=hashes,
@@ -128,42 +157,50 @@ def filter_similar_paths(
                 rehash_threshold_second=rehash_threshold_second,
                 n_bins=rehash_bins,
             )
-            # attach rehash stats to bucket_stats / debug
-            bucket_stats.extend(rehash_stats)
             rehash_debug = rehash_stats
             if debug_rehash or verbose:
                 print(f"[filtering][rehash_debug] rehash pass produced {len(rehash_stats)} reports; buckets before -> {len(buckets_sorted)} after -> {len(buckets_sorted_after_rehash)}")
-        except Exception as e:
-            if verbose:
-                print(f"[filtering] rehash failed: {e}")
-            # fallback: no rehash applied
+        else:
             buckets_sorted_after_rehash = buckets_sorted
-
-    else:
+            rehash_debug = None
+    except Exception as e:
+        if verbose:
+            print(f"[filtering] rehash failed: {e}")
         buckets_sorted_after_rehash = buckets_sorted
+        rehash_debug = None
 
-    # compute and print new max sizes after rehash
+    # print post rehash sizes
     bucket_sizes_post = np.array([len(b) for b in buckets_sorted_after_rehash], dtype=int) if buckets_sorted_after_rehash else np.array([], dtype=int)
     if debug_buckets or verbose:
         if bucket_sizes_post.size:
             print(f"[filtering][bucket_debug][post_rehash] bucket_count={len(buckets_sorted_after_rehash)}, mean_size={bucket_sizes_post.mean():.2f}, max_size={bucket_sizes_post.max()}")
-            # show top-10 sizes
             topk_post = np.sort(bucket_sizes_post)[-10:][::-1]
             print(f"[filtering][bucket_debug][post_rehash] top sizes (post): {topk_post.tolist()}")
 
-    # Decide which original buckets (if any) to skip in the filtering step to save computation:
-    # Use rehash_stats: for each report, if unchanged_assumed_same=True OR shrink amount < configured thresholds, mark that original bucket to skip.
+    # ---------- MERGE VERY SMALL BUCKETS ----------
+    merge_stats = None
+    buckets_post_merge = buckets_sorted_after_rehash
+    if min_merge_size > 1:
+        try:
+            merged_buckets, merge_stats = merge_small_buckets(buckets_sorted_after_rehash, hashes, min_size=min_merge_size)
+            if merge_stats and (verbose or debug_buckets):
+                print(f"[filtering][merge] merged {len(merge_stats)} small buckets into larger buckets; new bucket count: {len(merged_buckets)}")
+            buckets_post_merge = merged_buckets
+        except Exception as e:
+            if verbose:
+                print(f"[filtering][merge] merge_small_buckets failed: {e}")
+            buckets_post_merge = buckets_sorted_after_rehash
+
+    # ---------- Decide skip set based on rehash reports ----------
     skip_indices = set()
     skipped_original_buckets_info: List[Dict[str, Any]] = []
     if rehash_debug:
-        # Build mapping from original bucket_index -> original member indices
         orig_bucket_map = {i: buckets_pre_rehash[i] for i in range(len(buckets_pre_rehash))}
         for rs in rehash_debug:
             bi = int(rs.get("bucket_index", -1))
             orig_size = int(rs.get("original_size", 0))
             largest_sub = int(rs.get("largest_subbucket", orig_size))
             unchanged_flag = bool(rs.get("unchanged_assumed_same", False))
-            # compute thresholds
             shrink_abs = orig_size - largest_sub
             shrink_ratio = (orig_size - largest_sub) / float(orig_size) if orig_size > 0 else 0.0
             must_skip = False
@@ -172,7 +209,6 @@ def filter_similar_paths(
                 must_skip = True
                 reason = "unchanged_assumed_same"
             else:
-                # skip if shrink less than either absolute or ratio threshold
                 if shrink_abs < rehash_skip_shrink_abs and shrink_ratio < rehash_skip_shrink_ratio:
                     must_skip = True
                     reason = f"shrink_too_small (abs={shrink_abs}, ratio={shrink_ratio:.3f})"
@@ -190,35 +226,33 @@ def filter_similar_paths(
                     "skipped_members_count": int(len(orig_bucket_map[bi])),
                 })
 
-    # If we have skip_indices, remove those indices from the post-rehash buckets used for filtering.
+    # ---------- Build final bucket list for filtering (exclude skipped trajectories) ----------
     if skip_indices:
         if verbose or debug_buckets:
             print(f"[filtering][bucket_debug] skipping {len(skip_indices)} trajectories from filtering because rehash did not meaningfully split their original buckets")
-        # Filter out skipped indices from buckets_sorted_after_rehash
         filtered_buckets = []
-        for b in buckets_sorted_after_rehash:
+        for b in buckets_post_merge:
             filtered = [int(i) for i in b if int(i) not in skip_indices]
             if filtered:
                 filtered_buckets.append(filtered)
         buckets_sorted_for_filtering = sorted(filtered_buckets, key=len, reverse=True)
     else:
-        buckets_sorted_for_filtering = buckets_sorted_after_rehash
+        buckets_sorted_for_filtering = buckets_post_merge
 
-    # Show a brief summary of the buckets that will actually be filtered
     if debug_buckets or verbose:
         sizes_for_filtering = np.array([len(b) for b in buckets_sorted_for_filtering], dtype=int) if buckets_sorted_for_filtering else np.array([], dtype=int)
         if sizes_for_filtering.size:
             print(f"[filtering][bucket_debug] buckets to be filtered: count={len(buckets_sorted_for_filtering)}, mean_size={sizes_for_filtering.mean():.2f}, max_size={sizes_for_filtering.max()}")
         else:
-            print("[filtering][bucket_debug] no buckets to be filtered after applying skip rules")
+            print("[filtering][bucket_debug] no buckets to be filtered after applying skip/merge rules")
 
-    # sampling: use buckets_sorted_for_filtering
+    # ---------- HASH-AWARE SAMPLING (on buckets_sorted_for_filtering) ----------
     rng = np.random.default_rng(seed)
     total_pairs = N * (N - 1) // 2
     max_samples = min(distance_sample_size, total_pairs)
     sampled_indices = sample_pairs_hash_aware(rng, buckets_sorted_for_filtering, hashes, max_samples)
 
-    # prepare shared memory and executor
+    # ---------- Prepare shared memory and executor ----------
     executor = None
     shm_main = None
     shm_created = False
@@ -244,8 +278,7 @@ def filter_similar_paths(
             if verbose:
                 print(f"[filtering] executor started with {num_workers} workers (shared_mem={shm_created})")
 
-        # sampling: sample_distance_bounds expects either a distance_fn_main or executor
-        # we use executor when available (workers compute distances via shared memory)
+        # sampling: find min/max bounds
         min_dist, max_dist, dvals = sample_distance_bounds(
             sampled_indices=sampled_indices,
             output_matrix=output_matrix,
@@ -258,7 +291,7 @@ def filter_similar_paths(
 
         d_range = max_dist - min_dist if max_dist > min_dist else 1.0
 
-        # main filter loop: operate on buckets_sorted_for_filtering (not the skipped buckets)
+        # ---------- MAIN FILTER LOOP: parallel or sequential ----------
         keep: List[int] = []
         compare_count = 0
         total_buckets = len(buckets_sorted_for_filtering)
@@ -323,11 +356,8 @@ def filter_similar_paths(
             except Exception:
                 pass
 
-    # Re-introduce skipped indices into kept set if desired behavior is to keep them (we assumed skipping avoids computing, but we should keep them)
-    # Decision: when we skip a whole original bucket we assume trajectories are identical and therefore keep one representative.
-    # Implementation: for each skipped original bucket, keep its representative (first index)
+    # keep one representative for skipped original buckets (if any)
     if skip_indices:
-        # map original buckets to representatives and ensure at least one from each skipped original bucket is kept
         for info in skipped_original_buckets_info:
             bi = int(info["orig_bucket_index"])
             members = buckets_pre_rehash[bi]
@@ -337,9 +367,9 @@ def filter_similar_paths(
                     keep.append(rep_idx)
 
     keep = np.array(sorted(set(keep)))
-
     total_time = time.time() - start_total
 
+    # dvals summary
     dvals_arr = np.array(dvals)
     dvals_summary = {
         "count": int(dvals_arr.size),
@@ -347,6 +377,26 @@ def filter_similar_paths(
         "max": float(dvals_arr.max()) if dvals_arr.size else None,
         "mean": float(dvals_arr.mean()) if dvals_arr.size else None,
         "std": float(dvals_arr.std()) if dvals_arr.size else None,
+    }
+
+    # Build compact filter_settings to include in meta (only keys that control behavior)
+    filter_settings_compact = {
+        "method": filter_settings.get("method", "orthogonal"),
+        "distance_function": filter_settings.get("distance_function", distance_function),
+        "min_relative_distance": filter_settings.get("min_relative_distance", min_relative_distance),
+        "max_relative_similarity": filter_settings.get("max_relative_similarity", max_relative_similarity),
+        "distance_sample_size": distance_sample_size,
+        "seed": seed,
+        "ratio_bins_per_override": ratio_bins_per_override,
+        "target_avg_bucket_size": target_avg_bucket_size,
+        "enable_rehash": rehash_enabled,
+        "rehash_threshold": rehash_threshold,
+        "rehash_threshold_second": rehash_threshold_second,
+        "rehash_bins": rehash_bins,
+        "merge_small_buckets_below": min_merge_size,
+        "rehash_skip_shrink_abs": rehash_skip_shrink_abs,
+        "rehash_skip_shrink_ratio": rehash_skip_shrink_ratio,
+        "rehash_skip_unchanged": rehash_skip_unchanged,
     }
 
     meta: Dict[str, Any] = {
@@ -357,24 +407,12 @@ def filter_similar_paths(
         "process_workers": int(num_workers) if num_workers > 1 else 1,
         "sampling_count": int(dvals_summary.get("count", 0)),
         "shared_memory_used": bool(shm_created),
-        "filter_settings": {
-            "method": "hash-rehash-filter",
-            "stochastic": bool(filter_settings.get("stochastic", True)),
-            "distance_function": distance_function,
-            "min_relative_distance": min_relative_distance,
-            "max_relative_similarity": max_relative_similarity,
-            "distance_sample_size": distance_sample_size,
-            "seed": seed,
-            "rehash_threshold": rehash_threshold,
-            "rehash_threshold_second": rehash_threshold_second,
-            "rehash_skip_shrink_abs": rehash_skip_shrink_abs,
-            "rehash_skip_shrink_ratio": rehash_skip_shrink_ratio,
-        },
+        "filter_settings": filter_settings_compact,
         "dvals_summary": dvals_summary,
-        "bucket_stats": bucket_stats if bucket_stats else None,
+        "bucket_stats": (merge_stats if merge_stats else None) or (rehash_debug if rehash_debug else None),
         "hash_debug": hash_debug,
         "rehash_debug": rehash_debug,
-        "skipped_original_buckets": skipped_original_buckets_info if skipped_original_buckets_info else None,
+        "skipped_original_buckets": (skipped_original_buckets_info if skipped_original_buckets_info else None),
     }
 
     meta["kept_indices"] = keep.tolist()
@@ -384,5 +422,7 @@ def filter_similar_paths(
     meta["kept_count"] = int(len(keep))
     meta["removed_count"] = int(len(removed_idx))
 
+    # keep original hash_meta fields (including T_mid)
     meta.update(hash_meta)
+
     return input_matrix[:, keep], output_matrix[:, keep], meta

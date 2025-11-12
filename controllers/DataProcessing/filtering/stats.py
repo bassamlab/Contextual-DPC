@@ -4,17 +4,28 @@ Hashing helpers and detailed debug instrumentation for hashing.
 from typing import Tuple, Dict, Any, List
 import numpy as np
 
+"""
+Hashing helpers and a thin re-export if needed.
+This module computes trajectory hashes and returns a hash meta dict.
+"""
+
+from typing import Tuple, Dict, Any, Optional
+import numpy as np
+
 def trajectory_hash_batch(
     output_matrix: np.ndarray,
     init_horizon: int,
     pred_horizon: int,
-    target_avg_bucket_size: int = None,
+    target_avg_bucket_size: Optional[int] = None,
     min_ratio_bins: int = 2,
     max_ratio_bins: int = 128,
+    ratio_bins_per_override: Optional[int] = None,  # NEW: explicit override
 ) -> Tuple[np.ndarray, Dict[str, Any]]:
     """
     Compute compact integer hashes per trajectory to bucket similar trajectories.
     Returns (hashes, meta).
+
+    New: if ratio_bins_per_override is set, use that instead of auto-computing ratio_bins_per.
     """
     T = output_matrix.shape[0] // 3
     N = output_matrix.shape[1]
@@ -59,8 +70,12 @@ def trajectory_hash_batch(
 
     desired_bucket_count = max(256, int(np.ceil(N / float(max(1, target_avg_bucket_size)))))
 
-    ratio_bins_per = int(np.ceil(np.sqrt(desired_bucket_count / dir_combos)))
-    ratio_bins_per = max(min_ratio_bins, min(max_ratio_bins, ratio_bins_per))
+    # If override provided, use it; otherwise compute as before
+    if ratio_bins_per_override is not None:
+        ratio_bins_per = int(ratio_bins_per_override)
+    else:
+        ratio_bins_per = int(np.ceil(np.sqrt(desired_bucket_count / dir_combos)))
+        ratio_bins_per = max(min_ratio_bins, min(max_ratio_bins, ratio_bins_per))
 
     r21 = L2 / L1
     r32 = L3 / L2
@@ -84,7 +99,7 @@ def trajectory_hash_batch(
 
     hashes = np.stack([ax1, ax2, ax3, r21_bin, r32_bin], axis=1).astype(np.int32)
 
-    meta: Dict[str, Any] = {
+    meta = {
         "N": int(N),
         "dir_combos": int(dir_combos),
         "ratio_bins_per": int(ratio_bins_per),

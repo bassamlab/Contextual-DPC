@@ -1,4 +1,4 @@
-# Updated preprocess.py - plotting responsibilities moved to plotting.plot_preprocess_results
+# Updated preprocess.py - save only compact, preprocessing-relevant settings to YAML
 import datetime
 from pathlib import Path
 import numpy as np
@@ -13,7 +13,36 @@ from .matrix_ops import (
     align_drone_data,
 )
 from .filtering import filter_similar_paths
-from .plotting import plot_preprocess_results  # single orchestration function
+from .plotting import plot_preprocess_results
+
+
+def _compact_filter_summary(filter_metadata: dict, keep_preview: int = 20, include_kept_indices: bool = False):
+    """
+    Return a compact summary of filter metadata suitable for saving in
+    preprocess YAML. Avoids large arrays (bucket_stats, dvals lists) unless
+    explicitly requested by options.
+    """
+    if not filter_metadata:
+        return None
+    summary = {}
+    # copy the settings that affect preprocessing (what was used to run the filter)
+    if "filter_settings" in filter_metadata:
+        summary["filter_settings"] = filter_metadata.get("filter_settings")
+    # sampling summary (small)
+    if "dvals_summary" in filter_metadata:
+        summary["dvals_summary"] = filter_metadata.get("dvals_summary")
+    # counts and small bookkeeping
+    summary["kept_count"] = filter_metadata.get("kept_count")
+    summary["removed_count"] = filter_metadata.get("removed_count")
+    # keep a small preview of kept/removed indices only
+    if include_kept_indices and "kept_indices" in filter_metadata:
+        kept = filter_metadata.get("kept_indices", [])
+        summary["kept_indices_preview"] = kept[:keep_preview]
+    if include_kept_indices and "removed_indices" in filter_metadata:
+        removed = filter_metadata.get("removed_indices", [])
+        summary["removed_indices_preview"] = removed[:keep_preview]
+    return summary
+
 
 def preprocess_data(
     raw_data: np.ndarray,
@@ -27,8 +56,10 @@ def preprocess_data(
     """
     Preprocess raw drone data with config from run_config['controller'] block.
 
-    This version moves ALL plotting / writing of plotting-related artifacts into plotting.plot_preprocess_results.
-    preprocess_data only prepares matrices and metadata, then delegates plotting to the plotting module.
+    Now: when saving the YAML manifest, only include the compact set of
+    settings and small summaries that actually affect preprocessing.
+    The full runtime history / debug dumps are available separately and
+    only saved when explicit options request them.
     """
     controller = config["controller"]
     num_inputs = int(controller["num_inputs"])
@@ -40,6 +71,30 @@ def preprocess_data(
     control_affine = bool(controller.get("control_affine", False))
     preprocess_conf = controller.get("preprocess", {}) or {}
     preprocess_options = controller.get("preprocess_options", {}) or {}
+
+    # Define which preprocess options are considered "affecting" preprocessing
+    exportable_preprocess_options = [
+        "show_progress",
+        "seed",
+        "num_workers",
+        "target_avg_bucket_size",
+        "save_preprocess_plots",
+        "plot_distribution",
+        # rehash / bucket tuning & debug-related options
+        "enable_rehash",
+        "rehash_threshold",
+        "rehash_threshold_second",
+        "rehash_bins",
+        "rehash_skip_shrink_abs",
+        "rehash_skip_shrink_ratio",
+        # debug flags (they affect whether additional computations run)
+        "debug_buckets",
+        "debug_hashing",
+        "debug_rehash",
+    ]
+
+    # Build options subset for export (only keys present)
+    preprocess_options_export = {k: preprocess_options[k] for k in exportable_preprocess_options if k in preprocess_options}
 
     log = {
         "timestamp": str(datetime.datetime.utcnow().isoformat()),
@@ -60,6 +115,7 @@ def preprocess_data(
     data = np.copy(raw_data[:, 2:])
 
     # INPUT/OUTPUT matrix construction
+    #
     if control_affine:
         output_dim = num_outputs + num_inputs
         if verbose:
@@ -142,8 +198,20 @@ def preprocess_data(
         log["step_results"].append({
             "input_matrix_shape_filtered": in_mat.shape,
             "output_matrix_shape_filtered": out_mat.shape,
-            "distance_metadata": filter_metadata,
+            "distance_metadata": _compact_filter_summary(filter_metadata),
         })
+
+        # Save compact distance filter metadata (only relevant config and summaries)
+        if preprocess_options.get("save_preprocess_plots", True) and filter_metadata is not None:
+            try:
+                compact = _compact_filter_summary(filter_metadata, keep_preview=20, include_kept_indices=False)
+                # timestamped filename
+                dm_path = os.path.join(out_dir, f"distance_metadata_compact_{now_str}.yaml")
+                with open(dm_path, "w") as f:
+                    yaml.safe_dump(compact, f)
+            except Exception:
+                if verbose:
+                    print("[preprocess_data] Warning: could not write distance_metadata_compact yaml")
 
     # PLOTS (moved entirely to plotting module)
     preprocess_dir = None
@@ -157,7 +225,6 @@ def preprocess_data(
 
     if preprocess_options.get("save_preprocess_plots", True):
         try:
-            # Delegate all plotting, saving of distance metadata, removed indices, etc. to the plotting module.
             plot_preprocess_results(
                 in_mat_before=in_mat_before,
                 out_mat_before=out_mat_before,
@@ -193,11 +260,26 @@ def preprocess_data(
                 if verbose:
                     print("[preprocess_data] Warning: saving npy failed")
         if "yaml" in save_paths:
-            log_dump = dict(log)
-            log_dump.update({"normalization_stats": normalization_stats, "preprocessing": preprocess_conf, "preprocess_options": preprocess_options})
+            # Build a compact YAML manifest containing only preprocessing-relevant settings
+            export_manifest = {
+                "preprocess_params": log["params"],
+                # include preprocess configuration (controller preprocess section)
+                "preprocess_config": preprocess_conf,
+                # include only the subset of preprocess_options that actually affect preprocessing
+                "preprocess_options": preprocess_options_export,
+                # normalization stats are small and helpful; include if present
+                "normalization_stats": normalization_stats,
+                # compact filter summary (not full debug meta)
+                "filter_summary": _compact_filter_summary(filter_metadata, keep_preview=20, include_kept_indices=False),
+            }
+            # Optionally include full debug metadata only when explicitly requested
+            if preprocess_options.get("save_full_preprocess_log", False):
+                export_manifest["full_history"] = log
+                export_manifest["full_filter_metadata"] = filter_metadata
+
             try:
                 with open(save_paths["yaml"], "w") as f:
-                    yaml.safe_dump(log_dump, f)
+                    yaml.safe_dump(export_manifest, f)
             except Exception:
                 if verbose:
                     print("[preprocess_data] Warning: saving yaml failed")

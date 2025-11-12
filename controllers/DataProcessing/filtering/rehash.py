@@ -4,6 +4,72 @@ from typing import List, Dict, Any, Optional, Tuple
 import numpy as np
 
 
+def merge_small_buckets(
+    buckets_sorted: List[List[int]],
+    hashes: np.ndarray,
+    min_size: int = 5,
+    method: str = "hash_l1",  # currently only "hash_l1" supported; could add "endpoint" later
+    rng: Optional[np.random.Generator] = None,
+) -> Tuple[List[List[int]], List[Dict[str, Any]]]:
+    """
+    Merge buckets with size < min_size into the nearest larger bucket.
+    - buckets_sorted: list of buckets (each is list of indices) sorted by size desc
+    - hashes: NxD array of integer hash vectors (N trajectories)
+    Returns (new_buckets_sorted, merge_stats)
+
+    Approach:
+    - Compute representatives (rep_idx) for all buckets with size >= min_size (target buckets).
+    - For each small bucket, compute its members' mean hash (or rep hash) and find the nearest
+      representative by L1 distance in hash-space. Attach all members to that representative bucket.
+    - If there are no large buckets (edge case), keep original buckets unchanged.
+    """
+    if rng is None:
+        rng = np.random.default_rng(None)
+
+    # Separate small and large buckets
+    large_buckets = []
+    small_buckets = []
+    for b in buckets_sorted:
+        if len(b) >= min_size:
+            large_buckets.append(list(b))
+        else:
+            small_buckets.append(list(b))
+
+    # If no large buckets, nothing to merge into
+    merge_stats: List[Dict[str, Any]] = []
+    if not large_buckets:
+        return buckets_sorted, merge_stats
+
+    # Build rep hashes for large buckets (use the first element as representative)
+    rep_indices = [b[0] for b in large_buckets]
+    rep_hashes = hashes[np.array(rep_indices, dtype=int)]
+
+    # For each small bucket, compute a representative hash (mean of member hashes rounded)
+    for sb in small_buckets:
+        if not sb:
+            continue
+        member_hashes = hashes[np.array(sb, dtype=int)]
+        # compute a simple integer 'centroid' by rounding mean
+        centroid = np.round(member_hashes.mean(axis=0)).astype(int)
+        # L1 distances to rep_hashes
+        dists = np.abs(rep_hashes - centroid).sum(axis=1)
+        nearest_idx = int(np.argmin(dists))
+        target_bucket = large_buckets[nearest_idx]
+        # attach small bucket members to that target
+        target_bucket.extend(sb)
+        merge_stats.append({
+            "merged_from_size": len(sb),
+            "merged_into_rep_bucket_index": nearest_idx,
+            "merged_into_rep_index": int(rep_indices[nearest_idx]),
+            "dist_to_rep": float(dists[nearest_idx]),
+            "merged_member_preview": sb[:10],
+        })
+
+    # Re-sort buckets by size descending
+    new_buckets = sorted(large_buckets, key=len, reverse=True)
+    return new_buckets, merge_stats
+
+
 def rehash_large_buckets_using_extra_feature(
     buckets_sorted: List[List[int]],
     hashes: np.ndarray,
