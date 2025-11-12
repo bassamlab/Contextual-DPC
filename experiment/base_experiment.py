@@ -57,7 +57,7 @@ class BaseDroneExperiment:
         # Select output directory depending on mode
         if mode.name == "MULTIRUN":
             # For multirun jobs, each child has its own folder
-            self.output_folder = Pah(hydra_cfg.runtime.output_dir)
+            self.output_folder = Path(hydra_cfg.runtime.output_dir)
             sweep_parent = Path(hydra_cfg.sweep.dir)  # common parent for all runs
             print(f"[MULTIRUN] Parent folder: {sweep_parent}")
             print(f"[MULTIRUN] Current run folder: {self.output_folder}")
