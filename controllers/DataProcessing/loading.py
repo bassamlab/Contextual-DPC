@@ -113,9 +113,9 @@ def find_compatible_processed_data(cfg, data_run=None, debug=False):
                     with open(yfile) as pf:
                         pcfg = yaml.safe_load(pf)
 
-                    # Extract saved mandatory preprocess and options
-                    actual_preprocess = pcfg.get('preprocessing', {}) or {}
-                    actual_options = pcfg.get('preprocess_options', {}) or {}
+                    # Support both the new manifest style ("preprocessing") and legacy keys ("preprocess_config" / "preprocess_params")
+                    actual_preprocess = pcfg.get('preprocessing') or pcfg.get('preprocess_config') or {}
+                    actual_options = pcfg.get('preprocess_options') or {}
 
                     if match_scope == "all":
                         actual_preprocess_full = dict(actual_preprocess)
@@ -162,13 +162,6 @@ def find_compatible_processed_data(cfg, data_run=None, debug=False):
 
         processed, preprocessing_log = preprocess_data(data, cfg, out_dir, now_str, verbose=True, save_paths={"npy": str(npy_path), "yaml": str(yaml_path)})
 
-        # Save YAML with both preprocessing (mandatory) and preprocess_options (non-mandatory)
-        preprocess_options = dict(getattr(cfg.controller, "preprocess_options", {})) or {}
-        with open(yaml_path, "w") as f:
-            yaml.dump({"preprocessing": wanted_preprocess, "preprocess_options": preprocess_options, "created": now_str}, f)
-
-        if debug:
-            print("\n".join(debug_log))
         return processed, {"preprocessing": wanted_preprocess, "preprocess_options": preprocess_options}
 
     # Gather summary for the error
@@ -274,4 +267,3 @@ def read_data(
     if len(results) == 1:
         return results[0]
     return results
-
