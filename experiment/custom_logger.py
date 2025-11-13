@@ -170,17 +170,6 @@ class CustomLogger(Logger):
         self._summary_written = True  # indicate that the user provided a summary (so we don't create duplicates)
         self.logger.info("[CustomLogger] Summary deferred (will be merged and written on save()).")
 
-    def save(self):
-        super().save()
-        self.save_stats()
-        try:
-            self._stats_log_file.close()
-        except Exception:
-            pass
-
-    def save_as_csv(self, comment: str = ""):
-        super().save_as_csv()
-        self.save_stats()
 
     def plot_state_window(self, ax, t, states, label, idx, drones,
                           ref_idx=None, max_timesteps=None,

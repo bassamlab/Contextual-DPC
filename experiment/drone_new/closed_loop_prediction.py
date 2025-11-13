@@ -120,17 +120,6 @@ class ClosedLoopPrediction(BaseDroneExperiment):
                         self.log.exception("data_logger.log_prediction() failed", extra={"t": i, "drone": j})
                 self.log.debug("Logged measured outputs (to data_logger)", extra={"t": i, "drone": j})
 
-    def end_experiment(self):
-        self.log.info("Experiment finishing: plotting and saving", extra={"len_modes": len(self.controller_mode_log)})
-        # delegate plotting/saving of predicted vs measured to the data_logger
-        try:
-            # Save and produce prediction vs measured plots/stats in logger
-            self.data_logger.save_stats()
-        except Exception:
-            self.log.exception("data_logger.save_stats() raised", extra={})
-        #super closes and saves the loggers
-        super().end_experiment()
-
     def plot_controller_modes(self):
         import matplotlib.pyplot as plt
         mode_map = {"PositionController": 0, "DeePC_PredictionSequence": 1, "DeePC_PlanCall": 2}

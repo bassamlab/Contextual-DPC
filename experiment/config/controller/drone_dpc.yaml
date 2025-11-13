@@ -1,4 +1,6 @@
+# --- Controller settings ----
 
+# --- DPC settings ---
 num_trajectories: 1 #TODO what does this variable do? cause confusion with num_traj?
 num_traj: 50 # number of trajectories to sample from the data matrix
 #minimal trajectories is prediction_horizon * num_outputs
@@ -15,48 +17,45 @@ num_inputs: 4  # length of input vector: u = = [steering speed, acceleration]
 prediction_horizon: 10 # finite time horizon length kinematic
 initialization_horizon: 5  # number of past inputs and outputs used for implicit state estimation
 
-dtk: 0.04 # Discretization time step (1/25)
-
+# Penalty matrices
 r_k:  # input cost matrix, penalty for inputs - [roll, pitch, yaw, thrust]
   - [0.1, 0.0, 0.0, 0.0]
   - [0.0, 0.1, 0.0, 0.0]
   - [0.0, 0.0, 0.1, 0.0]
   - [0.0, 0.0, 0.0, 0.0]
-
 r_dk:  # input difference cost matrix, penalty for change of inputs
   - [0.1, 0.0, 0.0, 0.0]
   - [0.0, 0.1, 0.0, 0.0]
   - [0.0, 0.0, 0.1, 0.0]
   - [0.0, 0.0, 0.0, 0.0]
-
 q_k:  # state error cost matrix, for the next (T) prediction time steps [x, y, z]
   - [1, 0, 0]
   - [0, 1, 0]
   - [0, 0, 1]
-
 q_fk:  # final state error matrix, penalty for the final state constraints: [x, y, z]
   - [1, 0, 0]
   - [0, 1, 0]
   - [0, 0, 1]
 
-#sampling settings
-online_sampling: true #Check if the online or offline sampling is compatible with the method
-sampling: path  # Data sampling method
+# --- sampling settings ---
+online_sampling: true
+sampling: path # Sampling method
+# Settings
 path_sampling:
   distribution:
     name: gaussian
     params:
       reference_score: 0.04
   percentile_scale: 6
-
   clip_lower: 1.0
   clip_upper: 90.0
-
-
   visualize_once: true
-  sampling_debug: true
 
-#Data augmentation
+  # Debug
+  sampling_debug: false
+
+# --- Pre-processing ---
+# Data augmentation
 normalization: true  # Normalize data if True
 alignment: true
 alignment_conf:
@@ -67,7 +66,7 @@ alignment_conf:
 control_affine: false
 persistently_exciting: false #wierd setting
 
-# Pre-processing
+# General pipeline settings
 preprocess:
   remove_duplicates: false
   save_preprocess_plots: true
@@ -109,6 +108,8 @@ preprocess_options:
   rehash_skip_unchanged: true
   show_progress: true
   seed: 42
+
+  # Debug
   debug_buckets: false
   debug_hashing: false
   debug_rehash: false
@@ -117,10 +118,6 @@ preprocess_options:
 # Which parts must match between saved preprocessed data and current config?
 preprocess_match_scope: "mandatory"
 
-# Data augmentation
-data_augmentation:
-  enabled: false
-
-# debug flags
+# debug flags #todo update these to be more specific
 debug: false
 debug_plot_mae: true

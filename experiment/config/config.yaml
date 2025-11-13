@@ -18,9 +18,9 @@ data_dir: "data/drone"
 logging:
   level: "INFO"
 
-# 3. Other common settings
+# 3. Other common settings #todo remove these setting as they are not specific
 plot: true
-verbose: true
+verbose: false
 
 # 4. Experiment selection
 # mode: "config" -> use name below

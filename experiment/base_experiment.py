@@ -328,7 +328,6 @@ class BaseDroneExperiment:
 
                 # increasing waypoint counter
                 self.wp_counters[j] = self.wp_counters[j] + 1 if self.wp_counters[j] < (self.NUM_WP - 1) else 0
-                print(self.wp_counters[j])
 
             # Now, always safe to call computeRPM
             action[j, :] = self.attitude_ctrl[j].computeRPM(
@@ -410,12 +409,10 @@ class BaseDroneExperiment:
         """
         Render the simulation environment (if enabled).
         """
-        if self.verbose:
-            print("[INFO] Rendering environment...")
-        try:
+        if self.cfg.experiment.render:
+            if self.verbose:
+                print("[INFO] Rendering environment...")
             self.env.render()
-        except Exception:
-            pass
 
     def sync_step(self, i: int, start_time: float) -> None:
         """
@@ -431,17 +428,20 @@ class BaseDroneExperiment:
         Clean up environment, save logs, and optionally plot results.
         Additional aggressive cleanup to avoid memory leaks across multirun in the same process.
         """
-        if self.verbose:
+        if self.verbose: #self.verbose:
             print("[INFO] Ending experiment. Saving logs and plotting if requested.")
         # Close env first (should free PyBullet client)
         try :
             self.env.close()
         except Exception:
             pass
+
         if self.cfg.experiment.save_flight:
-            self.data_logger.save_as_csv(self.name) #save flight and data as csv
-        else:
-            self.data_logger.save_stats() #only save the resulting stats
+            self.data_logger.save_as_csv(self.name)
+        if self.cfg.experiment.save_stats:
+            self.data_logger.save_stats()  # only save the resulting stats
+        if self.cfg.experiment.plot_trajectories:
+            self.data_logger.plot()
         self.data_logger.close()
 
         # Close any matplotlib figures that might have been created
