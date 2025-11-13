@@ -206,4 +206,4 @@ def align_drone_data(
     return input_matrix, output_matrix
 
 def get_nparray_from_matrix(x):
-    return
+    return np.array(x).flatten()
