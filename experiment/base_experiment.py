@@ -93,6 +93,13 @@ class BaseDroneExperiment:
 
         self.verbose = cfg.verbose
 
+        self.crash_error_threshold = getattr(self.cfg.experiment, "crash_error_threshold", None)
+
+        # Internal crash state
+        self._stop_due_to_crash: bool = False
+        self._crash_time: Optional[float] = None
+        self._crash_step: Optional[int] = None
+
     def run(self) -> None:
         """
         Main experiment loop. Sets up environment, controllers, planner, runs simulation, and handles logging.
@@ -119,6 +126,11 @@ class BaseDroneExperiment:
             obs, reward, terminated, truncated, info = self.env.step(action)
             self.disturbance_step(obs, action)
             self.log_step(i, obs)
+            if self._stop_due_to_crash:
+                if self.verbose:
+                    print(f"[WARN] Stopping simulation early due to crash detection at step {self._crash_step}, sim_time={self._crash_time:.3f}s")
+                break
+
             self.render_step()
             self.sync_step(i, environment_start_time)
             dt = (time.time() - start_time)
@@ -386,24 +398,60 @@ class BaseDroneExperiment:
     def log_step(self, i: int, obs: Any) -> None:
         """
         Log state and control information for each drone at current step.
+        Also performs optional crash detection based on configured threshold.
         """
         if self.verbose and i % 10 == 0:
             print(f"[INFO] Step {i}: log_step called. obs: {obs}")
+
+        total_squared_position_error = 0.0
         for j in range(self.cfg.experiment.num_drones):
             try:
+                current_ref = None
+                try:
+                    current_ref = self.TARGET_POS[j][self.wp_counters[j]]
+                except Exception:
+                    current_ref = None
+
                 self.data_logger.log(
                     drone=j,
                     timestamp=i / self.env.CTRL_FREQ,
                     state=obs[j],
                     control=np.hstack(
-                        [self.TARGET_POS[j][self.wp_counters[j]],  # ref pos xyz
+                        [current_ref if current_ref is not None else np.zeros(3),  # ref pos xyz
                          np.zeros(3),  # ref velocity xyz
                          self.target_rpy,  # ref rpy
                          np.zeros(3)])  # ref velocity rpy
                 )
+
+                # accumulate squared position error if we have targets
+                if current_ref is not None:
+                    pos = np.array(obs[j][0:3], dtype=float)
+                    refpos = np.array(current_ref, dtype=float)
+                    err = np.linalg.norm(pos - refpos)
+                    total_squared_position_error += float(err * err)
             except Exception:
                 # continue even if logging one drone fails
                 self.log.exception("data_logger.log() failed", extra={"t": i, "drone": j})
+
+        if (self.crash_error_threshold is not None) and (total_squared_position_error > float(self.crash_error_threshold)):
+            # record crash metadata
+            sim_time = i / self.env.CTRL_FREQ if getattr(self, "env", None) and getattr(self.env, "CTRL_FREQ", None) else None
+            self._stop_due_to_crash = True
+            self._crash_time = float(sim_time) if sim_time is not None else time.time()
+            self._crash_step = int(i)
+            # log and attempt to save immediately to stats
+            self.log.warning(
+                f"Crash detection triggered: total_squared_position_error={total_squared_position_error:.3f} > threshold={self.crash_error_threshold}",
+                extra={"t": i, "total_squared_position_error": total_squared_position_error, "threshold": self.crash_error_threshold}
+            )
+
+            try:
+                if getattr(self, "data_logger", None) is not None:
+                    # save crash time & error value to tracked stats so they end up in saved results
+                    self.data_logger.stats_log({'[EXP] crash_time': self._crash_time, '[EXP] crash_step': self._crash_step, '[EXP] crash_total_error': total_squared_position_error})
+            except Exception:
+                self.log.exception("Failed to write crash info to data_logger.stats_log()")
+
 
     def render_step(self) -> None:
         """
@@ -437,12 +485,34 @@ class BaseDroneExperiment:
             pass
 
         if self.cfg.experiment.save_flight:
-            self.data_logger.save_as_csv(self.name)
+            try:
+                # If we stopped early due to crash, include that info in the filename or stats already recorded
+                self.data_logger.save_as_csv(self.name)
+            except Exception:
+                self.log.exception("Failed to save flight CSV")
+
         if self.cfg.experiment.save_stats:
-            self.data_logger.save_stats()  # only save the resulting stats
+            try:
+                # Ensure crash metadata is present in final stats if crash occurred and wasn't saved earlier
+                if self._stop_due_to_crash and getattr(self, "data_logger", None) is not None:
+                    try:
+                        self.data_logger.stats_log({'[EXP] crash_time': self._crash_time, '[EXP] crash_step': self._crash_step, '[EXP] crash_triggered': True})
+                    except Exception:
+                        pass
+                self.data_logger.save_stats()  # only save the resulting stats
+            except Exception:
+                self.log.exception("Failed to save stats")
+
         if self.cfg.experiment.plot_trajectories:
-            self.data_logger.plot()
-        self.data_logger.close()
+            try:
+                self.data_logger.plot()
+            except Exception:
+                self.log.exception("Failed to plot trajectories")
+
+        try:
+            self.data_logger.close()
+        except Exception:
+            pass
 
         # Close any matplotlib figures that might have been created
         try:
