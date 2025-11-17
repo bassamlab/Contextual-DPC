@@ -20,7 +20,7 @@ logging:
 
 # 3. Other common settings #todo remove these setting as they are not specific
 plot: true
-verbose: false
+verbose: true
 
 # 4. Experiment selection
 # mode: "config" -> use name below

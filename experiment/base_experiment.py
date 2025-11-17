@@ -110,7 +110,6 @@ class BaseDroneExperiment:
         self.setup_logger()
         self.setup_environment()
         self.setup_controllers()
-        # Note: setup_waypoints is already called from setup_environment so don't call it again here.
         self.setup_data_and_planner()
 
         # initial step
@@ -268,94 +267,96 @@ class BaseDroneExperiment:
 
     def make_initial_positions(self) -> Tuple[np.ndarray, np.ndarray]:
         """
-        Generate default positions and orientations (circle). We'll use the rpys from here
-        but override XYZs with the first waypoint positions (so drones start on the waypoint head).
+        Default circular initial positions and orientations
         """
         if self.verbose:
             print("[INFO] Making default initial positions (for RPYS / defaults)...")
+
         H = self.cfg.experiment.initial_height
         H_STEP = self.cfg.experiment.initial_height_step
         R = self.cfg.experiment.initial_radius
         num_drones = self.cfg.experiment.num_drones
+
         self.target_rpy = np.zeros(3)
         self.target_thrust = 0.0
+
         xyzs = np.array([
-            [R*np.cos((i/6)*2*np.pi+np.pi/2), R*np.sin((i/6)*2*np.pi+np.pi/2)-R, H+i*H_STEP]
+            [R * np.cos((i / 6) * 2 * np.pi + np.pi / 2),
+             R * np.sin((i / 6) * 2 * np.pi + np.pi / 2) - R,
+             H + i * H_STEP]
             for i in range(num_drones)
-        ])
-        rpys = np.array([[0, 0, i * (np.pi/2)/num_drones] for i in range(num_drones)])
+        ], dtype=float)
+
+        rpys = np.array([[0.0, 0.0, i * (np.pi / 2) / num_drones] for i in range(num_drones)], dtype=float)
+
+        if self.verbose:
+            for j in range(num_drones):
+                print(f"[DEBUG] drone={j} default_xyz={xyzs[j].tolist()} default_rpy={rpys[j].tolist()}")
+
         return xyzs, rpys
 
     def setup_waypoints(self):
         """
-        Generate TARGET_POS for each drone first. Then:
-         - apply minimal_height if configured (lift waypoint z values so min z >= minimal_height),
-         - set INIT_XYZS to the first waypoint of each drone (so initial drone pos matches waypoint head),
-         - keep INIT_RPYS from make_initial_positions() (so orientation defaults preserved).
+        Generate TARGET_POS for each drone, then:
+          - get default initial positions first (INIT_XYZS / INIT_RPYS),
+          - shift each drone's waypoint trajectory so waypoint[0] == INIT_XYZS[drone],
+          - enforce minimal_height by lifting the whole trajectory if needed and raising INIT_XYZS z by same delta,
+          - set TARGET_POS, NUM_WP, wp_counters.
+        This preserves alignment between the environment initial positions and the first waypoint.
         """
         if self.verbose:
-            print("[INFO] Setting up waypoints (generated before environment creation)...")
+            print("[INFO] Setting up waypoints (align waypoints to initial positions)...")
+
         num_drones = self.cfg.experiment.num_drones
         control_freq_hz = self.cfg.experiment.control_freq_hz
         duration = self.cfg.experiment.duration_sec
         NUM_WP = int(control_freq_hz * duration + self.cfg.controller.prediction_horizon)
-
         minimal_height = getattr(self.cfg.experiment, "minimal_height", None)
+
+        # Determine default initial positions and orientations first
+        default_xyzs, default_rpys = self.make_initial_positions()
+        # Use these as the starting initial positions (may be adjusted below if minimal_height forces a lift)
+        init_xyzs = default_xyzs.copy()
+        init_rpys = default_rpys.copy()
 
         TARGET_POS = []
         for j in range(num_drones):
-            # generate raw waypoints
-            drone_target_pos = self.path_function.get_waypoints(NUM_WP, j, num_drones, self.cfg)
-            # ensure we only keep xyz columns (if returned full-state), and convert to np.array
-            try:
-                drone_target_pos = np.array(drone_target_pos)  # ensure numpy
-                # If the path function returns more columns, take first 3 as xyz
-                if drone_target_pos.ndim == 2 and drone_target_pos.shape[1] >= 3:
-                    drone_xyzs = drone_target_pos[:, 0:3].astype(float)
-                else:
-                    # fallback: try to interpret as a (N,3) already
-                    drone_xyzs = drone_target_pos.astype(float)
-            except Exception:
-                # defensive fallback
-                drone_xyzs = np.zeros((NUM_WP, 3), dtype=float)
+            raw = np.array(self.path_function.get_waypoints(NUM_WP, j, num_drones, self.cfg), dtype=float)
+            drone_xyzs = raw[:, 0:3] if (raw.ndim == 2 and raw.shape[1] >= 3) else raw.reshape((-1, 3))
 
-            # minimal height adjustment: if any waypoint z < minimal_height, lift whole trajectory
+            # Shift trajectory so its first waypoint equals the chosen initial position
+            offset = init_xyzs[j] - drone_xyzs[0]
+            drone_xyzs = drone_xyzs + offset
+
+            # Enforce minimal_height by lifting entire trajectory if any z < minimal_height.
+            # Also raise init_xyzs z by the same delta so init remains aligned with waypoint[0].
             if minimal_height is not None:
-                try:
-                    min_z = float(np.min(drone_xyzs[:, 2]))
-                    if min_z < float(minimal_height):
-                        delta = float(minimal_height) - min_z
-                        drone_xyzs[:, 2] += delta
-                        if self.verbose:
-                            print(f"[INFO] Lifted waypoints for drone {j} by {delta:.3f} to respect minimal_height={minimal_height}")
-                except Exception:
-                    # if any indexing fails, ignore minimal height enforcement for this drone
-                    self.log.exception("Failed to enforce minimal_height on waypoints", extra={"drone": j})
+                min_z = float(drone_xyzs[:, 2].min())
+                if min_z < float(minimal_height):
+                    delta = float(minimal_height) - min_z
+                    drone_xyzs[:, 2] += delta
+                    init_xyzs[j, 2] += delta
+                    if self.verbose:
+                        print(
+                            f"[INFO] drone={j} lifted by {delta:.3f} to respect minimal_height={minimal_height} (after alignment)")
+
+            if self.verbose:
+                preview_n = min(3, drone_xyzs.shape[0])
+                preview = [list(map(float, drone_xyzs[k])) for k in range(preview_n)]
+                print(f"[DEBUG] drone={j} waypoints_shape={drone_xyzs.shape} preview_first_{preview_n}={preview}")
+                print(f"[DEBUG] drone={j} final_init_xyz={init_xyzs[j].tolist()}")
 
             TARGET_POS.append(drone_xyzs)
 
-        # Set internal fields
+        # Assign fields back to the experiment
         self.TARGET_POS = TARGET_POS
         self.NUM_WP = NUM_WP
         self.wp_counters = np.zeros(num_drones, dtype=int)
-
-        # Now decide initial positions: we want the drones to start at the first waypoint
-        # Use default RPYS from make_initial_positions() to preserve orientations
-        default_xyzs, default_rpys = self.make_initial_positions()
-        init_xyzs = np.zeros_like(default_xyzs)
-        for j in range(num_drones):
-            try:
-                first_wp = TARGET_POS[j][0]
-                init_xyzs[j, :] = first_wp
-            except Exception:
-                # fallback to default position if waypoint missing
-                init_xyzs[j, :] = default_xyzs[j, :]
         self.INIT_XYZS = init_xyzs
-        self.INIT_RPYS = default_rpys
+        self.INIT_RPYS = init_rpys
 
         if self.verbose:
-            print(f"[INFO] Waypoint counters: {self.wp_counters}")
-            print(f"[INFO] NUM_WP: {self.NUM_WP}")
+            print(f"[INFO] NUM_WP={self.NUM_WP} wp_counters={self.wp_counters.tolist()}")
 
     def setup_data_and_planner(self):
         """
