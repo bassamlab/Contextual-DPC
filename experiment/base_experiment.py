@@ -110,7 +110,7 @@ class BaseDroneExperiment:
         self.setup_logger()
         self.setup_environment()
         self.setup_controllers()
-        self.setup_waypoints()
+        # Note: setup_waypoints is already called from setup_environment so don't call it again here.
         self.setup_data_and_planner()
 
         # initial step
@@ -190,14 +190,24 @@ class BaseDroneExperiment:
 
     def setup_environment(self) -> None:
         """
-        Set up the simulation environment and logger.
+        Now: create path function and waypoints FIRST, adjust initial positions to the first waypoint
+        (and apply minimal_height lifting if configured), then construct the CtrlAviary with those
+        initial positions.
         """
         if self.verbose:
-            print("[INFO] Setting up environment and logger...")
-        self.INIT_XYZS, self.INIT_RPYS = self.make_initial_positions()
+            print("[INFO] Setting up environment and logger (path & waypoints first)...")
+
+        # instantiate path generator
+        self.setup_path_function()
+
+        # generate waypoints (this will also set self.INIT_XYZS and self.INIT_RPYS)
+        self.setup_waypoints()
+
         if self.verbose:
-            print(f"[INFO] Initial positions: {self.INIT_XYZS}")
+            print(f"[INFO] Initial positions (after waypoint alignment): {self.INIT_XYZS}")
             print(f"[INFO] Initial orientations: {self.INIT_RPYS}")
+
+        # Now that INIT_XYZS / INIT_RPYS are set, create the environment
         self.env = CtrlAviary(
             drone_model=DroneModel(self.cfg.experiment.drone),
             num_drones=self.cfg.experiment.num_drones,
@@ -213,8 +223,6 @@ class BaseDroneExperiment:
             user_debug_gui=self.cfg.experiment.user_debug_gui
         )
         self.PYB_CLIENT = self.env.getPyBulletClient()
-
-        self.setup_path_function()
         self.control_step_interval = self.cfg.experiment.control_freq_hz / self.cfg.experiment.planner_freq_hz
 
     def setup_path_function(self):
@@ -260,10 +268,11 @@ class BaseDroneExperiment:
 
     def make_initial_positions(self) -> Tuple[np.ndarray, np.ndarray]:
         """
-        Generate initial positions and orientations for drones in a circle by default.
+        Generate default positions and orientations (circle). We'll use the rpys from here
+        but override XYZs with the first waypoint positions (so drones start on the waypoint head).
         """
         if self.verbose:
-            print("[INFO] Making initial positions...")
+            print("[INFO] Making default initial positions (for RPYS / defaults)...")
         H = self.cfg.experiment.initial_height
         H_STEP = self.cfg.experiment.initial_height_step
         R = self.cfg.experiment.initial_radius
@@ -275,30 +284,75 @@ class BaseDroneExperiment:
             for i in range(num_drones)
         ])
         rpys = np.array([[0, 0, i * (np.pi/2)/num_drones] for i in range(num_drones)])
-        if self.verbose:
-            print(f"[INFO] xyzs: {xyzs}")
-            print(f"[INFO] rpys: {rpys}")
         return xyzs, rpys
 
     def setup_waypoints(self):
+        """
+        Generate TARGET_POS for each drone first. Then:
+         - apply minimal_height if configured (lift waypoint z values so min z >= minimal_height),
+         - set INIT_XYZS to the first waypoint of each drone (so initial drone pos matches waypoint head),
+         - keep INIT_RPYS from make_initial_positions() (so orientation defaults preserved).
+        """
         if self.verbose:
-            print("[INFO] Setting up waypoints...")
+            print("[INFO] Setting up waypoints (generated before environment creation)...")
         num_drones = self.cfg.experiment.num_drones
         control_freq_hz = self.cfg.experiment.control_freq_hz
         duration = self.cfg.experiment.duration_sec
         NUM_WP = int(control_freq_hz * duration + self.cfg.controller.prediction_horizon)
+
+        minimal_height = getattr(self.cfg.experiment, "minimal_height", None)
+
         TARGET_POS = []
         for j in range(num_drones):
+            # generate raw waypoints
             drone_target_pos = self.path_function.get_waypoints(NUM_WP, j, num_drones, self.cfg)
+            # ensure we only keep xyz columns (if returned full-state), and convert to np.array
+            try:
+                drone_target_pos = np.array(drone_target_pos)  # ensure numpy
+                # If the path function returns more columns, take first 3 as xyz
+                if drone_target_pos.ndim == 2 and drone_target_pos.shape[1] >= 3:
+                    drone_xyzs = drone_target_pos[:, 0:3].astype(float)
+                else:
+                    # fallback: try to interpret as a (N,3) already
+                    drone_xyzs = drone_target_pos.astype(float)
+            except Exception:
+                # defensive fallback
+                drone_xyzs = np.zeros((NUM_WP, 3), dtype=float)
 
-            # making sure that the initial positions of the reference and drone match
-            init_pos_offset = self.INIT_XYZS - drone_target_pos[0, 0:3]
-            drone_target_pos = drone_target_pos[:, 0:3] + init_pos_offset
-            TARGET_POS.append(drone_target_pos)
+            # minimal height adjustment: if any waypoint z < minimal_height, lift whole trajectory
+            if minimal_height is not None:
+                try:
+                    min_z = float(np.min(drone_xyzs[:, 2]))
+                    if min_z < float(minimal_height):
+                        delta = float(minimal_height) - min_z
+                        drone_xyzs[:, 2] += delta
+                        if self.verbose:
+                            print(f"[INFO] Lifted waypoints for drone {j} by {delta:.3f} to respect minimal_height={minimal_height}")
+                except Exception:
+                    # if any indexing fails, ignore minimal height enforcement for this drone
+                    self.log.exception("Failed to enforce minimal_height on waypoints", extra={"drone": j})
 
+            TARGET_POS.append(drone_xyzs)
+
+        # Set internal fields
         self.TARGET_POS = TARGET_POS
-        self.wp_counters = np.zeros(num_drones, dtype=int)
         self.NUM_WP = NUM_WP
+        self.wp_counters = np.zeros(num_drones, dtype=int)
+
+        # Now decide initial positions: we want the drones to start at the first waypoint
+        # Use default RPYS from make_initial_positions() to preserve orientations
+        default_xyzs, default_rpys = self.make_initial_positions()
+        init_xyzs = np.zeros_like(default_xyzs)
+        for j in range(num_drones):
+            try:
+                first_wp = TARGET_POS[j][0]
+                init_xyzs[j, :] = first_wp
+            except Exception:
+                # fallback to default position if waypoint missing
+                init_xyzs[j, :] = default_xyzs[j, :]
+        self.INIT_XYZS = init_xyzs
+        self.INIT_RPYS = default_rpys
+
         if self.verbose:
             print(f"[INFO] Waypoint counters: {self.wp_counters}")
             print(f"[INFO] NUM_WP: {self.NUM_WP}")
@@ -311,13 +365,10 @@ class BaseDroneExperiment:
         if self.verbose:
             print("[INFO] Setting up data (planner creation is done by the experiment class).")
         self.data, log = find_compatible_processed_data(self.cfg, self.cfg.experiment.get("train_data", None))
-
-        # No data available
         if self.verbose:
             print("[INFO] No data found.")
         self.initial_inputs = []
         self.initial_outputs = []
-
 
     # ------------------ Control Step Methods ------------------
 
@@ -328,20 +379,16 @@ class BaseDroneExperiment:
         Subclasses should override these hooks, not this method.
         """
         for j in range(self.cfg.experiment.num_drones):
-
             self.pre_step_control(i, j, obs, action)
-            if i % self.control_step_interval == 0:  # determine if it s a control step
+            if i % self.control_step_interval == 0:
                 start_time = time.time()
                 self.target_rpy, self.target_thrust = self.main_step_control(i, j, obs, action)
                 dt = (time.time() - start_time)
                 if getattr(self, "data_logger", None) is not None:
                     self.data_logger.stats_log({'[EXP] control_time': dt})
                 self.post_step_control(i, j, obs, action)
-
-                # increasing waypoint counter
                 self.wp_counters[j] = self.wp_counters[j] + 1 if self.wp_counters[j] < (self.NUM_WP - 1) else 0
 
-            # Now, always safe to call computeRPM
             action[j, :] = self.attitude_ctrl[j].computeRPM(
                 control_timestep=self.env.CTRL_TIMESTEP,
                 cur_quat=obs[j][3:7],
@@ -355,6 +402,7 @@ class BaseDroneExperiment:
         Hook for pre-control logic (e.g., noise, wind).
         Subclasses override as needed.
         """
+        pass
 
     def main_step_control(self, i: int, j: int, obs: Any, action: np.ndarray):
         """
@@ -386,7 +434,6 @@ class BaseDroneExperiment:
                 # be defensive: don't fail experiment due to logging buffer problems
                 if self.verbose:
                     print("[WARN] post_step_control logging append failed")
-
         return
 
     def disturbance_step(self, obs, action):
