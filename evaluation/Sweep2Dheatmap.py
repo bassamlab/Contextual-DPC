@@ -1,17 +1,17 @@
-#!/usr/bin/env python3
 """
 Sweep2Dheatmap.py
 
-Improved sweep visualizer with robust parameter detection and flexible multirun selection.
+Drop-in replacement that preserves sweep ordering and provides an option to
+numeric-sort axis labels by extracting numbers from labels like "10s", "100s".
 
-Notes:
-- Use --list to print candidate multirun dirs, detected sweep params (from multirun.yaml),
-  inferred param keys from run folder names, and available metric keys from a sample summary file.
-  This is intended to help debug missing param_x/param_y/metric problems.
-- The default metric (when --metric is not provided) is set to:
-    drone0.[LOG-TRAC].tracking.err_x
-  You can override it with --metric "<metric-key>".
-  - Example run
+Usage example (your command adapted):
+  python evaluation\Sweep2Dheatmap.py --metric "drone0.[LOG-TRAC].tracking.abs_tracking_error" --log_color --n-before 0 --x_numeric_sort
+
+Added features:
+- Keeps raw string copies of parsed parameters (param_x_raw / param_y_raw) and groups/pivots on these.
+- groupby(..., sort=False) to avoid lexicographic reordering.
+- --x_numeric_sort / --y_numeric_sort flags to extract numeric tokens from labels and sort axes numerically.
+- Robust alignment helper for requested YAML orders (if supplied).
 """
 from __future__ import annotations
 import argparse
@@ -46,16 +46,8 @@ def find_multirun_yaml(start: Path) -> Optional[Path]:
 
 
 def _parse_timestamp_from_name(name: str) -> Optional[datetime]:
-    """
-    Try to parse common timestamp-like folder names such as:
-      - 2025-10-31_10-05-35
-      - 2025-10-31T10-05-35
-      - 2025-10-31_10-05-35.123456
-    Returns a datetime if parseable, else None.
-    """
     if not name:
         return None
-    # Normalize separators (allow both underscore and 'T' before time)
     patterns = [
         "%Y-%m-%d_%H-%M-%S.%f",
         "%Y-%m-%d_%H-%M-%S",
@@ -75,20 +67,6 @@ def _is_timestamp_dir(name: str) -> bool:
 
 
 def list_multirun_dirs(base: Path) -> List[Path]:
-    """
-    Return a list of candidate multirun directories.
-
-    The function will:
-      - If base itself contains multirun.yaml, return [base].
-      - Otherwise, look at immediate children of base and return those that contain multirun.yaml.
-      - If none found, do a shallow recursive search for multirun.yaml and return their parent dirs.
-
-    Sorting behavior:
-      - Prefer directories whose names parse as timestamps (YYYY-mm-dd_HH-MM-SS...), ordering them
-        by parsed timestamp descending (newest first).
-      - For non-timestamp names, fall back to filesystem mtime (descending).
-      - This avoids accidental alphabetical selection when users rename folders.
-    """
     if (base / "multirun.yaml").exists():
         return [base]
 
@@ -101,22 +79,18 @@ def list_multirun_dirs(base: Path) -> List[Path]:
         pass
 
     if candidates:
-        # Sort: timestamp dirs first (by parsed time desc), then remaining by mtime desc
         def sort_key(p: Path):
             ts = _parse_timestamp_from_name(p.name)
             if ts is not None:
-                # timestamp dirs: sort before non-timestamp; use timestamp as primary key
                 return (0, -ts.timestamp())
             try:
                 m = p.stat().st_mtime
             except Exception:
                 m = 0.0
-            # non-timestamp dirs go after timestamp dirs
             return (1, -m)
 
         return sorted(candidates, key=sort_key)
 
-    # fallback: recursive search but limit depth to avoid pathological scans
     found = []
     try:
         for f in base.rglob("multirun.yaml"):
@@ -129,7 +103,6 @@ def list_multirun_dirs(base: Path) -> List[Path]:
     if not found:
         return []
 
-    # sort with same timestamp/mtime preference
     def sort_key2(p: Path):
         ts = _parse_timestamp_from_name(p.name)
         if ts is not None:
@@ -140,122 +113,67 @@ def list_multirun_dirs(base: Path) -> List[Path]:
             m = 0.0
         return (1, -m)
 
-    found_sorted = sorted(found, key=sort_key2)
-    return found_sorted
+    return sorted(found, key=sort_key2)
 
 
 # -----------------------
 # Run-name matching
 # -----------------------
 def matches_run_name(candidate_dir: Path, run_name: str) -> bool:
-    """
-    Decide if candidate_dir matches run_name. Matching rules:
-      - exact match against directory name OR full path
-      - substring match against directory name
-      - substring match against hydra.sweep.subdir string in multirun.yaml
-      - substring match against hydra.overrides.task entries (if present)
-    """
     if not run_name:
         return False
-
     rn = run_name.lower()
-
-    # exact name or path match first (allow specifying the folder name exactly)
     if rn == candidate_dir.name.lower() or rn == str(candidate_dir).lower():
         return True
-
-    # substring match against directory name
     if rn in candidate_dir.name.lower():
         return True
-
     multirun_yaml = candidate_dir / "multirun.yaml"
     if not multirun_yaml.exists():
         return False
-
     try:
         doc = yaml.safe_load(multirun_yaml.open("r", encoding="utf-8"))
     except Exception:
         return False
-
     subdir = doc.get("hydra", {}).get("sweep", {}).get("subdir")
     if isinstance(subdir, str) and rn in subdir.lower():
         return True
-
     overrides = doc.get("hydra", {}).get("overrides", {}).get("task", []) or []
     for o in overrides:
         if isinstance(o, str) and rn in o.lower():
             return True
-
-    # If subdir defines key=value pairs like name=..., also check values individually
     if isinstance(subdir, str):
         for m in re.finditer(r'([^_=\/\s]+)=\$\{([^}]+)\}', subdir):
             left, inside = m.group(1), m.group(2)
             if rn in left.lower() or rn in inside.lower():
                 return True
-
     return False
 
 
 def select_multirun_dir(base: Path, n_before: int = 0, run_name: Optional[str] = None) -> Optional[Path]:
-    """
-    Select a multirun directory given the base path and selection method.
-
-    Behavior changes to avoid accidental alphabetical selection:
-      - If base contains multirun.yaml -> return base.
-      - Else find candidate multirun dirs under base.
-      - If run_name provided: filter candidates by matches_run_name(run_name).
-          * exact name or full path allowed.
-      - If run_name is NOT provided: prefer timestamp-like directories (YYYY-mm-dd_HH-MM-SS).
-          * If timestamp-like candidates exist, use those only.
-          * If none exist, fall back to all candidates (with a warning).
-      - Choose the candidate at index n_before from the sorted (newest-first) candidates.
-    """
     candidates = list_multirun_dirs(base)
     if not candidates:
         return None
-
-    # If user provided a run_name, filter by matching (exact or substring or YAML matches)
     if run_name:
         filtered = [c for c in candidates if matches_run_name(c, run_name)]
         if not filtered:
-            # No filtered matches; return None to let caller know
             return None
         candidates = filtered
     else:
-        # No run_name: prefer timestamp-like directories only
         ts_candidates = [c for c in candidates if _is_timestamp_dir(c.name)]
         if ts_candidates:
             candidates = ts_candidates
-        else:
-            # fallback: keep all candidates but warn (caller may print diagnostics)
-            # We do not fail here; we just keep the existing ordering which already prefers mtime
-            pass
-
-    # candidates should already be sorted newest-first by list_multirun_dirs
-    if n_before < 0:
-        return None
-    if n_before >= len(candidates):
+    if n_before < 0 or n_before >= len(candidates):
         return None
     return candidates[n_before]
 
 
 def find_summary_files(base: Path, file_type: str = "jsonl") -> List[Path]:
-    """
-    Find summary files. Supports:
-      - stats-summary.jsonl
-      - stats-summary.csv
-      - stats-summary-aggregated.csv  (new format)
-    Aggregated CSV is always considered; file_type controls the preferred other pattern.
-    """
     patterns = []
     if file_type == "jsonl":
         patterns.append("*/stats/stats-summary.jsonl")
     elif file_type == "csv":
         patterns.append("*/stats/stats-summary.csv")
-    # aggregated CSV may exist regardless of file_type; include it
     patterns.append("*/stats/stats-summary-aggregated.csv")
-
-    # also include the other patterns as fallback so users who pass csv/jsonl don't miss anything
     if file_type != "jsonl":
         patterns.append("*/stats/stats-summary.jsonl")
     if file_type != "csv":
@@ -264,7 +182,6 @@ def find_summary_files(base: Path, file_type: str = "jsonl") -> List[Path]:
     found = []
     for pat in patterns:
         found.extend(list(base.rglob(pat)))
-    # deduplicate preserving order
     seen = set()
     unique = []
     for p in found:
@@ -277,19 +194,9 @@ def find_summary_files(base: Path, file_type: str = "jsonl") -> List[Path]:
 # -----------------------
 # Parse helpers
 # -----------------------
-# Note: robust parse that splits combined tokens like "name=exponential_sigma=0.01"
 def parse_params_from_path(path: Path) -> Dict[str, str]:
-    """
-    Robustly parse key=value pairs from path parts.
-
-    Handles cases where a single path part contains multiple key=value pairs joined by underscores,
-    e.g. 'name=exponential_sigma=0.01' -> {'name': 'exponential', 'sigma': '0.01'}.
-
-    It also supports plain key=value path parts (without underscores) and multiple path components.
-    """
     params: Dict[str, str] = {}
     for part in reversed(path.parts):
-        # split on underscores to separate tokens like "name=exponential" and "sigma=0.01"
         tokens = str(part).split("_")
         for tok in tokens:
             if "=" in tok:
@@ -301,7 +208,7 @@ def parse_params_from_path(path: Path) -> Dict[str, str]:
     return params
 
 
-FOLDER_KV_RE = re.compile(r'([A-Za-z0-9_.\-]+)=([^_\/]+)')  # fallback regex (retained for other uses)
+FOLDER_KV_RE = re.compile(r'([A-Za-z0-9_.\-]+)=([^_\/]+)')
 
 
 def try_numeric(s: Any):
@@ -313,10 +220,8 @@ def try_numeric(s: Any):
         s_str = str(s)
         if s_str.lower() in ("nan", "none", ""):
             return None
-        # prefer float when decimal or scientific notation present
         if re.search(r'[\.eE]', s_str):
             return float(s_str)
-        # otherwise try int
         return int(s_str)
     except Exception:
         try:
@@ -355,18 +260,6 @@ def read_last_csv(path: Path) -> Optional[Dict[str, Any]]:
 
 
 def read_aggregated_csv(path: Path, agg_col_idx: int = 1, agg_field: Optional[str] = None) -> Optional[Dict[str, Any]]:
-    """
-    Parse stats-summary-aggregated.csv.
-
-    Behavior:
-      - If the CSV contains a header row (first cell equals 'metric' case-insensitive),
-        then try to select the column named by agg_field (case-insensitive). If not found,
-        fall back to agg_col_idx.
-      - If there is no header, treat the file as headerless and use agg_col_idx (0-based).
-      - Returns mapping metric_name -> selected_value (or None).
-    agg_col_idx is 0-based (internal), agg_field is a case-insensitive column name (e.g. "mean").
-    """
-    # Read the first line to detect header
     try:
         with path.open("r", encoding="utf-8") as f:
             first_line = f.readline()
@@ -384,22 +277,18 @@ def read_aggregated_csv(path: Path, agg_col_idx: int = 1, agg_field: Optional[st
     out: Dict[str, Any] = {}
 
     if has_header:
-        # Read with header and string dtype
         try:
             df = pd.read_csv(path, dtype=str).fillna('')
         except Exception as e:
             print(f"Failed to read aggregated CSV with header {path}: {e}")
             return None
 
-        # Choose column: prefer agg_field if provided
         col_to_use = None
         if agg_field:
-            # try case-insensitive exact match
             cols_lower = {c.lower(): c for c in df.columns}
             if agg_field.lower() in cols_lower:
                 col_to_use = cols_lower[agg_field.lower()]
             else:
-                # try more permissive normalization (remove brackets, non-alnum)
                 def normalize(s: str) -> str:
                     return re.sub(r'[^a-z0-9]', '', s.lower())
                 cols_norm = {normalize(c): c for c in df.columns}
@@ -408,17 +297,14 @@ def read_aggregated_csv(path: Path, agg_col_idx: int = 1, agg_field: Optional[st
                     col_to_use = cols_norm[key_norm]
 
         if col_to_use is None:
-            # fallback to agg_col_idx if it exists (agg_col_idx is absolute CSV column index, 0-based)
             if 0 <= agg_col_idx < len(df.columns):
                 col_to_use = df.columns[agg_col_idx]
             else:
-                # if requested column index out-of-range, try the second column if present
                 if len(df.columns) >= 2:
                     col_to_use = df.columns[1]
                 else:
                     col_to_use = df.columns[0]
 
-        # Build mapping: first column is metric name
         metric_col = df.columns[0]
         for _, row in df.iterrows():
             name = str(row[metric_col]).strip()
@@ -429,7 +315,6 @@ def read_aggregated_csv(path: Path, agg_col_idx: int = 1, agg_field: Optional[st
         print(f"Info: using aggregated CSV column '{col_to_use}' from file {path}")
         return out
 
-    # No header: treat as headerless, read with header=None
     try:
         df = pd.read_csv(path, header=None, dtype=str, keep_default_na=False)
     except Exception as e:
@@ -448,7 +333,6 @@ def read_aggregated_csv(path: Path, agg_col_idx: int = 1, agg_field: Optional[st
                 candidate = str(row.iloc[agg_col_idx]).strip()
                 value = try_numeric(candidate)
             else:
-                # scan for the first numeric / non-empty column after the name
                 for j in range(1, len(row)):
                     cand = str(row.iloc[j]).strip()
                     if cand.lower() not in ("", "none", "nan"):
@@ -499,6 +383,24 @@ def parse_multirun_yaml(path: Path) -> Tuple[List[str], Dict[str, List[Any]]]:
         if param_name not in ordered:
             ordered.append(param_name)
 
+    try:
+        sweeper_params = doc.get("hydra", {}).get("sweeper", {}).get("params", {}) or {}
+    except Exception:
+        sweeper_params = {}
+
+    if isinstance(sweeper_params, dict):
+        for k, v in sweeper_params.items():
+            param_name = k.split(".")[-1].strip()
+            vals: List[str] = []
+            if isinstance(v, str):
+                vals = [it.strip() for it in v.split(",") if it.strip() != ""]
+            elif isinstance(v, (list, tuple)):
+                vals = [str(it) for it in v]
+            if vals:
+                values[param_name] = vals
+            if param_name not in ordered:
+                ordered.append(param_name)
+
     return ordered, values
 
 
@@ -523,7 +425,7 @@ def detect_top_varying_params(base: Path, file_type: str = "jsonl", top_k: int =
 
 
 # -----------------------
-# Build DataFrame (robust)
+# Build DataFrame (robust) - also include raw string columns param_x_raw/param_y_raw
 # -----------------------
 def find_key_in_record(rec: Dict[str, Any], key: str) -> Optional[Any]:
     if key in rec:
@@ -614,46 +516,119 @@ def build_dataframe(base: Path, param_x: str, param_y: str, metric: str,
         run_folder = f.parent.parent
         params_from_path = parse_params_from_path(run_folder)
 
-        def extract_param(name: str):
+        def extract_param_raw_and_num(name: str):
             if not name:
-                return None
+                return None, None
+            # prefer explicit folder kvs (raw)
             if name in params_from_path:
-                return try_numeric(params_from_path[name])
+                raw = params_from_path[name]
+                return raw, try_numeric(raw)
             v = find_key_in_record(rec, name)
             if v is not None:
-                return try_numeric(v)
+                return str(v), try_numeric(v)
             for k, kv in params_from_path.items():
                 if k.endswith(name):
-                    return try_numeric(kv)
+                    return kv, try_numeric(kv)
             for k, kv in params_from_path.items():
                 if name in k:
-                    return try_numeric(kv)
-            return None
+                    return kv, try_numeric(kv)
+            return None, None
 
-        valx = extract_param(param_x) if param_x else None
-        valy = extract_param(param_y) if param_y else None
+        raw_x, valx = extract_param_raw_and_num(param_x) if param_x else (None, None)
+        raw_y, valy = extract_param_raw_and_num(param_y) if param_y else (None, None)
 
         metric_val = None
-        matched_key = None
         mv, mk = find_key_match(rec, metric)
         if mv is not None:
             metric_val = try_numeric(mv)
-            matched_key = mk
             if mk is not None and mk != metric:
                 print(f"Info: metric '{metric}' matched record key '{mk}' in file {f}")
-        else:
-            metric_val = None
 
         rows.append({
             "path": str(f),
             "param_x": valx,
             "param_y": valy,
+            "param_x_raw": None if raw_x is None else str(raw_x),
+            "param_y_raw": None if raw_y is None else str(raw_y),
             "metric": metric_val,
-            **{k: v for k, v in rec.items()}
+            **{k: v for k, v in (rec.items() if isinstance(rec, dict) else [])}
         })
 
     df = pd.DataFrame(rows)
     return df
+
+
+# -----------------------
+# Alignment & numeric helpers
+# -----------------------
+def _align_order_with_labels(order: Optional[List[Any]], labels) -> List[Any]:
+    if order is None:
+        return list(labels)
+    labels_list = list(labels)
+    matched = set()
+    out = []
+
+    def _num_val(x):
+        if x is None:
+            return None
+        s = str(x)
+        m = re.search(r'[-+]?\d*\.?\d+(?:[eE][-+]?\d+)?', s)
+        if not m:
+            return None
+        try:
+            return float(m.group(0))
+        except Exception:
+            return None
+
+    # First pass: strict match (identity or str equality)
+    for o in order:
+        found = False
+        o_str = str(o)
+        for lab in labels_list:
+            if lab in matched:
+                continue
+            if lab == o or str(lab) == o_str:
+                out.append(lab)
+                matched.add(lab)
+                found = True
+                break
+        if found:
+            continue
+
+    # Second pass: numeric match (if both contain a numeric token)
+    for o in order:
+        o_str = str(o)
+        if any((lab == o or str(lab) == o_str) for lab in out):
+            continue
+        o_num = _num_val(o)
+        if o_num is None:
+            continue
+        for lab in labels_list:
+            if lab in matched:
+                continue
+            lab_num = _num_val(lab)
+            if lab_num is not None and np.isclose(o_num, lab_num):
+                out.append(lab)
+                matched.add(lab)
+                break
+
+    for lab in labels_list:
+        if lab not in matched and lab not in out:
+            out.append(lab)
+    return out
+
+
+def _numeric_value(label: Optional[Any]) -> Optional[float]:
+    if label is None:
+        return None
+    s = str(label)
+    m = re.search(r'[-+]?\d*\.?\d+(?:[eE][-+]?\d+)?', s)
+    if not m:
+        return None
+    try:
+        return float(m.group(0))
+    except Exception:
+        return None
 
 
 # -----------------------
@@ -662,26 +637,45 @@ def build_dataframe(base: Path, param_x: str, param_y: str, metric: str,
 def summarize_grid(df: pd.DataFrame, agg: str = "min") -> Optional[pd.DataFrame]:
     if df.empty:
         return None
-    valid = df.dropna(subset=["param_x", "param_y", "metric"])
+
+    if "param_x_raw" not in df.columns or "param_y_raw" not in df.columns:
+        tmp = df.copy()
+        tmp["param_x_raw"] = tmp.get("param_x").apply(lambda v: None if v is None else str(v))
+        tmp["param_y_raw"] = tmp.get("param_y").apply(lambda v: None if v is None else str(v))
+        df = tmp
+    else:
+        df = df.copy()
+
+    valid = df.dropna(subset=["param_x_raw", "param_y_raw", "metric"])
     if valid.empty:
         return None
+
+    x_order = list(dict.fromkeys(valid["param_x_raw"].tolist()))
+    y_order = list(dict.fromkeys(valid["param_y_raw"].tolist()))
+
+    valid["param_x_raw"] = pd.Categorical(valid["param_x_raw"], categories=x_order, ordered=True)
+    valid["param_y_raw"] = pd.Categorical(valid["param_y_raw"], categories=y_order, ordered=True)
+
     if agg == "min":
-        grouped = valid.groupby(["param_y", "param_x"])["metric"].min().reset_index()
+        grouped = valid.groupby(["param_y_raw", "param_x_raw"], sort=False)["metric"].min().reset_index()
     elif agg == "mean":
-        grouped = valid.groupby(["param_y", "param_x"])["metric"].mean().reset_index()
+        grouped = valid.groupby(["param_y_raw", "param_x_raw"], sort=False)["metric"].mean().reset_index()
     elif agg == "median":
-        grouped = valid.groupby(["param_y", "param_x"])["metric"].median().reset_index()
+        grouped = valid.groupby(["param_y_raw", "param_x_raw"], sort=False)["metric"].median().reset_index()
     else:
         raise ValueError("agg must be one of 'min', 'mean', 'median'")
-    pivot = grouped.pivot(index="param_y", columns="param_x", values="metric")
+
+    pivot = grouped.pivot(index="param_y_raw", columns="param_x_raw", values="metric")
+
+    try:
+        pivot = pivot.reindex(index=y_order, columns=x_order)
+    except Exception:
+        pass
+
     return pivot
 
+
 def area_averaged_heatmap(pivot: pd.DataFrame) -> pd.DataFrame:
-    """
-    For each cell, average with its four neighbors (up, down, left, right).
-    Missing/NaN neighbors are not included in the mean.
-    Returns new DataFrame, preserving row/column labels and NaN structure.
-    """
     arr = pivot.values
     m, n = arr.shape
     avg = np.empty_like(arr, dtype=float)
@@ -703,15 +697,52 @@ def area_averaged_heatmap(pivot: pd.DataFrame) -> pd.DataFrame:
 def plot_heatmap(pivot: pd.DataFrame, param_x: str, param_y: str, metric: str,
                  x_order: Optional[List[Any]] = None, y_order: Optional[List[Any]] = None,
                  out: Optional[Path] = None, log_color: bool = False,
-                 sci: bool = False, sci_sig: int = 4, sci_limits: Tuple[int, int] = (-3, 3)):
+                 sci: bool = False, sci_sig: int = 4, sci_limits: Tuple[int, int] = (-3, 3),
+                 x_numeric: bool = False, y_numeric: bool = False):
     if pivot is None or pivot.empty:
         print("No grid data to plot.")
         return
+
+    print(f"Debug: pivot.columns (before reindex) = {list(pivot.columns)}")
+    print(f"Debug: pivot.index (before reindex) = {list(pivot.index)}")
+
+    provided_x = None
+    provided_y = None
     if x_order is not None:
-        cols = [c for c in x_order if c in pivot.columns] + [c for c in pivot.columns if c not in (x_order or [])]
-        pivot = pivot.reindex(columns=cols)
+        provided_x = [str(v) for v in x_order]
     if y_order is not None:
-        idx = [i for i in (y_order or []) if i in pivot.index] + [i for i in pivot.index if i not in (y_order or [])]
+        provided_y = [str(v) for v in y_order]
+
+    if x_numeric:
+        cols_labels = list(pivot.columns)
+        vals = []
+        for i, lab in enumerate(cols_labels):
+            num = _numeric_value(lab)
+            vals.append((i, lab, num))
+        numeric_sorted = sorted(vals, key=lambda t: (t[2] is None, np.nan if t[2] is None else t[2], t[0]))
+        cols = [t[1] for t in numeric_sorted]
+        print(f"Debug: x_numeric=True -> numeric-sorted columns = {cols}")
+        pivot = pivot.reindex(columns=cols)
+    elif provided_x is not None:
+        cols = _align_order_with_labels(provided_x, pivot.columns)
+        print(f"Debug: requested x_order = {provided_x}")
+        print(f"Debug: aligned x columns = {cols}")
+        pivot = pivot.reindex(columns=cols)
+
+    if y_numeric:
+        rows_labels = list(pivot.index)
+        vals = []
+        for i, lab in enumerate(rows_labels):
+            num = _numeric_value(lab)
+            vals.append((i, lab, num))
+        numeric_sorted = sorted(vals, key=lambda t: (t[2] is None, np.nan if t[2] is None else t[2], t[0]))
+        idx = [t[1] for t in numeric_sorted]
+        print(f"Debug: y_numeric=True -> numeric-sorted index = {idx}")
+        pivot = pivot.reindex(index=idx)
+    elif provided_y is not None:
+        idx = _align_order_with_labels(provided_y, pivot.index)
+        print(f"Debug: requested y_order = {provided_y}")
+        print(f"Debug: aligned y index = {idx}")
         pivot = pivot.reindex(index=idx)
 
     fig, ax = plt.subplots(figsize=(10, 8))
@@ -719,7 +750,6 @@ def plot_heatmap(pivot: pd.DataFrame, param_x: str, param_y: str, metric: str,
     x_vals = [str(c) for c in pivot.columns]
     y_vals = [str(r) for r in pivot.index]
 
-    # determine normalization for log color scale if requested
     norm = None
     if log_color:
         finite_mask = np.isfinite(data)
@@ -754,7 +784,6 @@ def plot_heatmap(pivot: pd.DataFrame, param_x: str, param_y: str, metric: str,
                 print("Warning: no positive values found; cannot apply logarithmic color scale. Falling back to linear.")
                 norm = None
 
-    # Prepare annotation formatting
     if sci:
         annot_fmt = ("{:.%de}" % sci_sig)
     else:
@@ -835,28 +864,28 @@ def find_best(df: pd.DataFrame) -> Optional[pd.Series]:
 # -----------------------
 def main():
     p = argparse.ArgumentParser(description="Visualize 2D hyperparameter sweep and return best (lowest) metric.")
-    p.add_argument("--base", default="outputs/multirun", help="Base path containing multirun dirs (e.g. outputs/multirun) or a specific multirun folder (e.g. outputs/multirun/2025-10-30_13-56-06).")
-    p.add_argument("--param_x", default=None, help="Hyperparameter name to use as X (e.g. lambda_g).")
-    p.add_argument("--param_y", default=None, help="Hyperparameter name to use as Y (e.g. lambda_sigma).")
-    p.add_argument("--metric", default="drone0.[LOG-TRAC].tracking.abs_tracking_error", help="Metric to visualize / minimize (default: drone0.[LOG-TRAC].tracking.err_x).")
-    p.add_argument("--file", choices=["jsonl", "csv"], default="jsonl", help="Which summary file type to prefer (jsonl preferred). Aggregated CSV is auto-detected.")
+    p.add_argument("--base", default="outputs/multirun", help="Base path containing multirun dirs or specific multirun folder.")
+    p.add_argument("--param_x", default=None, help="Hyperparameter name to use as X (e.g. train_data).")
+    p.add_argument("--param_y", default=None, help="Hyperparameter name to use as Y (e.g. num_traj).")
+    p.add_argument("--metric", default="drone0.[LOG-TRAC].tracking.abs_tracking_error", help="Metric to visualize / minimize.")
+    p.add_argument("--file", choices=["jsonl", "csv"], default="jsonl", help="Which summary file type to prefer.")
     p.add_argument("--agg", choices=["min", "mean", "median"], default="min", help="Agg function if multiple runs per cell")
     p.add_argument("--out", default=None, help="Output image file path for heatmap (PNG). If omitted, opens plot window.")
-    p.add_argument("--log_color", action="store_true", help="Use a logarithmic color scale for the heatmap (handles positives/negatives).")
-    p.add_argument("--agg_col", type=int, default=2, help="When reading stats-summary-aggregated.csv, pick this CSV column (1-based). Default=2 (second column). Used as fallback if --agg_field not found.")
-    p.add_argument("--agg_field", type=str, default="mean", help="When reading stats-summary-aggregated.csv, pick this column name (e.g. 'mean','min','max','spread'). Case-insensitive. Default='mean'.")
+    p.add_argument("--log_color", action="store_true", help="Use a logarithmic color scale for the heatmap.")
+    p.add_argument("--agg_col", type=int, default=2, help="When reading stats-summary-aggregated.csv, pick this CSV column (1-based).")
+    p.add_argument("--agg_field", type=str, default="mean", help="When reading stats-summary-aggregated.csv, pick this column name (case-insensitive).")
     p.add_argument("--sci", action="store_true", help="Format axis tick labels and cell annotations using scientific notation.")
-    p.add_argument("--sci_sig", type=int, default=4, help="Number of significant digits when formatting annotations in scientific notation (only used when --sci).")
+    p.add_argument("--sci_sig", type=int, default=4, help="Number of significant digits when formatting annotations in scientific notation.")
     p.add_argument("--sci_limits", nargs=2, type=int, default=[-3, 3], help="Two ints (min max) for scilimits used by matplotlib ticklabel_format (default: -3 3).")
-    p.add_argument("--scale", type=float, default=1.0,
-                   help="Multiply all metric values by this factor before plotting and finding best run. Use 1 for no scaling, 1e6 for micro-units, etc.")
-    p.add_argument("--list", action="store_true", help="List candidate multirun dirs, detected sweep parameters and available metric keys (for debugging parameter/metric detection).")
-    p.add_argument("--area_avg", action="store_true",
-                   help="Visualize map and report minimum for area (cell+neighbors) averaged metric.")
+    p.add_argument("--scale", type=float, default=1.0, help="Multiply all metric values by this factor before plotting and finding best run.")
+    p.add_argument("--list", action="store_true", help="List candidate multirun dirs, detected sweep parameters and available metric keys.")
+    p.add_argument("--area_avg", action="store_true", help="Visualize map and report minimum for area (cell+neighbors) averaged metric.")
+    p.add_argument("--x_numeric_sort", action="store_true", help="Strip letters from X axis labels and sort X axis numerically (useful for '10s','100s').")
+    p.add_argument("--y_numeric_sort", action="store_true", help="Strip letters from Y axis labels and sort Y axis numerically.")
 
     sel = p.add_mutually_exclusive_group()
-    sel.add_argument("--n-before", type=int, default=0, help="Select the N-th run before the latest (0 = latest, 1 = previous, ...). Default=0.")
-    sel.add_argument("--run-name", type=str, default=None, help="Select run by name substring. Matches directory name, hydra.sweep.subdir, or hydra.overrides.task entries in multirun.yaml. Exact folder name or full path may be provided to force selection.")
+    sel.add_argument("--n-before", type=int, default=0, help="Select the N-th run before the latest (0 = latest).")
+    sel.add_argument("--run-name", type=str, default=None, help="Select run by name substring.")
 
     args = p.parse_args()
 
@@ -865,7 +894,6 @@ def main():
         print("Base path does not exist:", base)
         return
 
-    # select multirun dir according to user's choice
     selected = select_multirun_dir(base, n_before=args.n_before, run_name=args.run_name)
     if selected is None:
         if args.run_name:
@@ -885,7 +913,6 @@ def main():
         except Exception as e:
             print(f"Failed to parse multirun.yaml: {e}")
     else:
-        # fallback: try to find any multirun.yaml up the tree
         multirun_found = find_multirun_yaml(selected)
         if multirun_found:
             try:
@@ -894,7 +921,6 @@ def main():
             except Exception as e:
                 print(f"Failed to parse multirun.yaml: {e}")
 
-    # If user only wants to inspect available params/metrics, print helpful diagnostics and exit.
     if args.list:
         print("\nCandidate multirun directories (newest-first):")
         cand_dirs = list_multirun_dirs(base)
@@ -913,7 +939,6 @@ def main():
         else:
             print("  (none detected in multirun.yaml)")
 
-        # Aggregate param keys found from run folder names under the selected multirun dir
         print("\nParameter keys discovered from run folder names (sample):")
         files = find_summary_files(selected, file_type=args.file)
         folder_keys = {}
@@ -928,7 +953,6 @@ def main():
         else:
             print("  (no key=value pairs found in run folder names)")
 
-        # Show metric keys from the first non-empty summary file
         print("\nAvailable metric/summary keys from a sample summary file:")
         sample_rec = None
         files = find_summary_files(selected, file_type=args.file)
@@ -956,11 +980,6 @@ def main():
                 print(f"    - {k}")
         else:
             print("  No usable summary records found under selected multirun dir.")
-
-        print("\nHints:")
-        print(" - If your param values appear in run folder names like 'name=gaussian_sigma=0.1', you can reference")
-        print("   them as --param_x name and --param_y sigma (or use full dotted names if present in summary records).")
-        print(" - If your metric is not the default, use --metric with one of the keys listed above.")
         return
 
     param_x = args.param_x
@@ -989,7 +1008,6 @@ def main():
     else:
         print(f"Using param_x={param_x}, param_y={param_y}")
 
-    # convert user-facing 1-based agg_col to 0-based internal index
     agg_col_idx = max(0, args.agg_col - 1)
     agg_field = args.agg_field
 
@@ -998,22 +1016,23 @@ def main():
         print("No summary files found under selected multirun path.")
         return
 
+    # Ensure metric numeric and create raw string columns for ordering
     df["metric"] = pd.to_numeric(df["metric"], errors="coerce")
-    df["param_x"] = df["param_x"].apply(try_numeric)
-    df["param_y"] = df["param_y"].apply(try_numeric)
+    df["param_x_raw"] = df.get("param_x_raw", df.get("param_x")).apply(lambda v: None if v is None else str(v))
+    df["param_y_raw"] = df.get("param_y_raw", df.get("param_y")).apply(lambda v: None if v is None else str(v))
+    df["param_x_num"] = df.get("param_x").apply(try_numeric)
+    df["param_y_num"] = df.get("param_y").apply(try_numeric)
 
     orig_count = len(df)
-    df_valid = df.dropna(subset=["param_x", "param_y", "metric"])
+    df_valid = df.dropna(subset=["param_x_raw", "param_y_raw", "metric"])
     dropped = orig_count - len(df_valid)
     if dropped > 0:
         print(f"Warning: {dropped} runs missing param_x/param_y/metric were ignored for grid aggregation; they remain in the full table.")
 
-    # ==== SCALE METRIC VALUES ====
     metric_scale = args.scale
     metric_scale_suffix = ""
     if metric_scale != 1.0:
         power = int(np.log10(metric_scale)) if metric_scale != 0 else 0
-        # Check exact power of ten for nice label
         if np.isclose(metric_scale, 10 ** power):
             metric_scale_suffix = f" (×10^{power})"
         else:
@@ -1040,9 +1059,9 @@ def main():
     x_order = None
     y_order = None
     if param_values_map and param_x in param_values_map:
-        x_order = [try_numeric(v) for v in param_values_map[param_x]]
+        x_order = [str(v) for v in param_values_map[param_x]]
     if param_values_map and param_y in param_values_map:
-        y_order = [try_numeric(v) for v in param_values_map[param_y]]
+        y_order = [str(v) for v in param_values_map[param_y]]
 
     out_path = Path(args.out) if args.out else None
     sci_limits_tuple = (args.sci_limits[0], args.sci_limits[1])
@@ -1050,7 +1069,8 @@ def main():
     metric_for_label = args.metric + metric_scale_suffix
     plot_heatmap(pivot, param_x or "param_x", param_y or "param_y", metric_for_label,
                  x_order=x_order, y_order=y_order, out=out_path, log_color=args.log_color,
-                 sci=args.sci, sci_sig=args.sci_sig, sci_limits=sci_limits_tuple)
+                 sci=args.sci, sci_sig=args.sci_sig, sci_limits=sci_limits_tuple,
+                 x_numeric=args.x_numeric_sort, y_numeric=args.y_numeric_sort)
 
     best = find_best(df)
     if best is None:

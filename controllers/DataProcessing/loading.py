@@ -162,7 +162,7 @@ def find_compatible_processed_data(cfg, data_run=None, debug=False):
 
         processed, preprocessing_log = preprocess_data(data, cfg, out_dir, now_str, verbose=True, save_paths={"npy": str(npy_path), "yaml": str(yaml_path)})
 
-        return processed, {"preprocessing": wanted_preprocess, "preprocess_options": preprocess_options}
+        return processed, {"preprocessing": wanted_preprocess}
 
     # Gather summary for the error
     if not run_folder_checked:

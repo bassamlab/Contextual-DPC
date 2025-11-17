@@ -13,7 +13,7 @@ random_sine_superposition:
   z_harmonics: 2
   z_slowdown: 0.6
   target_speed: 0.7
-  seed: 1234
+  seed: 55
 
 random_spherical:
   center: [0.0, -0.3, 0.6]
@@ -23,7 +23,7 @@ random_spherical:
   sigma: 0.2
   z_min: 0.1
   z_max: null
-  seed: 1234
+  seed: 55
 
 circular:
   radius: 0.8

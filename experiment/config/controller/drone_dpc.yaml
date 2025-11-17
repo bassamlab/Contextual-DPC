@@ -7,7 +7,7 @@ num_traj: 50 # number of trajectories to sample from the data matrix
 
 #regulazation weighst
 lambda_g: 1  # Regularization weight for g
-lambda_sigma: 1e2 #1e5  # Regularization weight for slack sigma
+lambda_sigma: 1e5 # Regularization weight for slack sigma
 
 #system definition
 num_outputs: 3  # length of kinematic state vector: z = [x, y, v, yaw]
@@ -39,7 +39,7 @@ q_fk:  # final state error matrix, penalty for the final state constraints: [x, 
 
 # --- sampling settings ---
 online_sampling: true
-sampling: path # Sampling method
+sampling: random # Sampling method
 # Settings
 path_sampling:
   distribution:
