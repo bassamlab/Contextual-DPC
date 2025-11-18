@@ -1,4 +1,3 @@
-# Updated preprocess.py - ensure exported YAML contains plain primitives (no omegaconf tags)
 import datetime
 from pathlib import Path
 import numpy as np
@@ -14,7 +13,7 @@ from .matrix_ops import (
     align_drone_data,
 )
 from .hash_filtering import filter_similar_paths
-from .plotting import plot_preprocess_results
+from .plotting import plot_advanced_visualizations
 
 # OmegaConf is optional; if present use it to convert DictConfig -> plain containers.
 try:
@@ -133,6 +132,9 @@ def preprocess_data(
         "debug_buckets",
         "debug_hashing",
         "debug_rehash",
+        # allow the advanced visuals toggle to be exported too
+        "save_advanced_visualizations",
+        "use_tsne_for_embedding",
     ]
     preprocess_options_export = {k: preprocess_options[k] for k in exportable_preprocess_options if k in preprocess_options}
 
@@ -270,6 +272,27 @@ def preprocess_data(
         except Exception as e:
             if verbose:
                 print(f"[preprocess_data] Warning: plotting failed: {e}")
+
+    # NEW: advanced visualizations driven by Hydra/config
+    try:
+        if preprocess_options.get("save_advanced_visualizations", True):
+            try:
+                plot_advanced_visualizations(
+                    in_mat=in_mat,
+                    out_mat=out_mat,
+                    config=config,
+                    preprocess_options=preprocess_options,
+                    output_dir=preprocess_dir,
+                    now_str=now_str,
+                    output_dim=output_dim,
+                    verbose=verbose,
+                )
+            except Exception as e:
+                if verbose:
+                    print(f"[preprocess_data] Warning: advanced visualizations failed: {e}")
+    except Exception:
+        # defensive: preprocess_options may not be dict-like
+        pass
 
     # Processed data to be returned / saved (we keep numeric matrices as-is)
     processed_data = {
