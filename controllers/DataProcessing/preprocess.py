@@ -13,7 +13,7 @@ from .matrix_ops import (
     normalize_affine_data,
     align_drone_data,
 )
-from .filtering import filter_similar_paths
+from .hash_filtering import filter_similar_paths
 from .plotting import plot_preprocess_results
 
 # OmegaConf is optional; if present use it to convert DictConfig -> plain containers.

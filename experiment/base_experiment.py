@@ -185,7 +185,7 @@ class BaseDroneExperiment:
             output_folder=str(self.output_folder),
             colab=self.cfg.experiment.colab,
         )
-        self.data_logger.add_tracked_stats(['[EXP] control_time', '[EXP] env_timestep'])
+        self.data_logger.add_tracked_stats(['[EXP] control_time', '[EXP] env_timestep','[EXP] crash_time', '[EXP] crash_step', '[EXP] crash_total_error'])
 
     def setup_environment(self) -> None:
         """
