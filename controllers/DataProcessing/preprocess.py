@@ -13,7 +13,7 @@ from .matrix_ops import (
     align_drone_data,
 )
 from .hash_filtering import filter_similar_paths
-from .plotting import plot_advanced_visualizations
+from .plotting import plot_advanced_visualizations, export_diagnostics, plot_preprocess_results, _safe_cfg_name
 
 # OmegaConf is optional; if present use it to convert DictConfig -> plain containers.
 try:
@@ -255,8 +255,15 @@ def preprocess_data(
         preprocess_dir = "preprocessed"
     Path(preprocess_dir).mkdir(exist_ok=True)
 
+    # Build a single visualization root and pass it to both the lightweight preprocess plots
+    # and the advanced visualizations so everything is saved in the same folder.
+    folder_tag = preprocess_options.get("visualization_subfolder_name", None) or _safe_cfg_name(config)
+    viz_root = Path(preprocess_dir) / f"visualizations_{folder_tag}_{now_str}"
+    viz_root.mkdir(parents=True, exist_ok=True)
+
     if preprocess_options.get("save_preprocess_plots", True):
         try:
+            # pass viz_root so preprocess compare plots are saved in same directory
             plot_preprocess_results(
                 in_mat_before=in_mat_before,
                 out_mat_before=out_mat_before,
@@ -268,6 +275,8 @@ def preprocess_data(
                 now_str=now_str,
                 output_dim=output_dim,
                 verbose=verbose,
+                viz_root=str(viz_root),
+                alignment_index=init_horizon,
             )
         except Exception as e:
             if verbose:
@@ -277,7 +286,8 @@ def preprocess_data(
     try:
         if preprocess_options.get("save_advanced_visualizations", True):
             try:
-                plot_advanced_visualizations(
+                # call the unified diagnostics exporter which delegates to plot_advanced_visualizations
+                diag_res = export_diagnostics(
                     in_mat=in_mat,
                     out_mat=out_mat,
                     config=config,
@@ -285,8 +295,14 @@ def preprocess_data(
                     output_dir=preprocess_dir,
                     now_str=now_str,
                     output_dim=output_dim,
+                    formats=("png",),
+                    include_curvature=True,
+                    overwrite=False,
                     verbose=verbose,
+                    alignment_index=init_horizon,
                 )
+                if verbose:
+                    print("[preprocess_data] export_diagnostics result keys:", list(diag_res.get("saved", {}).keys()))
             except Exception as e:
                 if verbose:
                     print(f"[preprocess_data] Warning: advanced visualizations failed: {e}")
