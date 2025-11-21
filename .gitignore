@@ -21,6 +21,9 @@ venv/
 # PyCharm
 .idea/
 
+# Github
+.github/
+
 # Jupyter
 .ipynb_checkpoints/
 
@@ -29,6 +32,11 @@ venv/
 #*.csv
 *.npy
 *.npz
+*.jsonl
+*.mp4
+*.pdf
+*.png
+*.jpg
 data/
 !data/.gitkeep  # keep data folder structure, optional
 
