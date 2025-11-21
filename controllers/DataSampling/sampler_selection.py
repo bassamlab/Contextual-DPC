@@ -36,7 +36,6 @@ def select_trajectories(
     sampling_method_override: Optional[str] = None,
     initial_outputs: Optional[NDArray[np.float64]] = None,
     reference_future: Optional[NDArray[np.float64]] = None,
-    debug: Optional[bool] = None,
     outdir: Optional[str] = None,
 ) -> Tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64], NDArray[np.float64], Dict]:
     """
@@ -52,6 +51,7 @@ def select_trajectories(
       4) False
     """
     ctrl = cfg.controller
+    debug = ctrl.path_sampling.sampling_debug #setting debug setting
     _validate_shapes(
         reduced_input_matrix_past,
         reduced_output_matrix_past,
@@ -73,16 +73,7 @@ def select_trajectories(
         else:
             viz_once = bool(getattr(pconf, "visualize_once", False))
 
-    # determine debug: explicit arg overrides cfg; else check ctrl and pconf
-    if debug is None:
-        debug_from_ctrl = bool(getattr(ctrl, "debug", False))
-        debug_from_pconf = False
-        if pconf is not None:
-            if isinstance(pconf, dict):
-                debug_from_pconf = bool(pconf.get("debug", False))
-            else:
-                debug_from_pconf = bool(getattr(pconf, "debug", False))
-        debug = debug_from_ctrl or debug_from_pconf
+
 
     # extract other path sampling params (distribution, percentile_scale, clip_percentiles, seed)
     spread_func = None
