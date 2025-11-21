@@ -17,12 +17,12 @@ from simulation.vehicle.roboracer_config import RoboRacerConfig
 # 1) Define your evaluation grid
 # -----------------------------
 #NUM_TRAJ_LIST = [30, 40, 50, 60, 70, 80, 90, 100]     # <- adjust as you like
-#NUM_TRAJ_LIST = [30, 60, 90]
-NUM_TRAJ_LIST = [30]
+NUM_TRAJ_LIST = [30, 60, 90]
+#NUM_TRAJ_LIST = [30]
 #SAMPLING_LIST = ["contextual", "select_dpc", "random", None]  # <- add/remove methods
-SAMPLING_LIST = ["contextual"]
-#N_RUNS = 5                                   # repeats per combo
-N_RUNS = 1
+SAMPLING_LIST = ["contextual", "select_dpc","random", None]
+N_RUNS = 5                                   # repeats per combo
+#N_RUNS = 1
 
 # Optional: a seed per run to help reproducibility if your code supports it
 SEEDS = list(range(0, 0 + N_RUNS))

@@ -123,8 +123,8 @@ class KineamticMPCPlanner:
         self.oa = None
         self.odelta = None
         self.ref_path = None
-        self.ox = None
-        self.oy = None
+        self.predicted_x = None
+        self.predicted_y = None
         self.init_flag = 0
         self.debug = debug
         self.mpc_prob_init_kinematic()
@@ -150,9 +150,9 @@ class KineamticMPCPlanner:
         """
         Callback to render the lookahead point.
         """
-        if self.ox is not None and self.oy is not None:
+        if self.predicted_x is not None and self.predicted_y is not None:
             e.render_lines(
-                np.array([self.ox, self.oy]).T, color=(0, 0, 128), size=2
+                np.array([self.predicted_x, self.predicted_y]).T, color=(0, 0, 128), size=2
             )
 
     def plan(self, states, waypoints=None):
@@ -212,9 +212,17 @@ class KineamticMPCPlanner:
                 mpc_ref_path_yaw,
                 mpc_pred_x,
                 mpc_pred_y,
-                mpc_ox,
-                mpc_oy,
+                mpc_predicted_x,
+                mpc_predicted_y,
             ) = self.MPC_Control_kinematic(vehicle_state, self.waypoints)
+
+        diagnostics = {
+            "trajectory_weights": None,
+            "output_matrix_past": None,
+            "output_matrix_future": None,
+            "condition_number": None,
+            "min_singular_value": None,
+        }
 
         return (
             svel,
@@ -223,6 +231,11 @@ class KineamticMPCPlanner:
             mpc_ref_path_y,
             mpc_ref_path_v,
             mpc_ref_path_yaw,
+            mpc_pred_x,
+            mpc_pred_y,
+            None,
+            None,
+            diagnostics,
         )  # , mpc_pred_x, mpc_pred_y
 
     def calc_ref_trajectory_kinematic(self, state, cx, cy, cyaw, sp):
@@ -556,26 +569,26 @@ class KineamticMPCPlanner:
             self.MPC_prob.status == cvxpy.OPTIMAL
             or self.MPC_prob.status == cvxpy.OPTIMAL_INACCURATE
         ):
-            # ox = self.get_nparray_from_matrix(self.xk.value[0, :])
-            # oy = self.get_nparray_from_matrix(self.xk.value[1, :])
+            # predicted_x = self.get_nparray_from_matrix(self.xk.value[0, :])
+            # predicted_y = self.get_nparray_from_matrix(self.xk.value[1, :])
             # ov = self.get_nparray_from_matrix(self.xk.value[2, :])
-            # oyaw = self.get_nparray_from_matrix(self.xk.value[3, :])
+            # predicted_yaw = self.get_nparray_from_matrix(self.xk.value[3, :])
             # oa = self.get_nparray_from_matrix(self.uk.value[0, :])
             # odelta = self.get_nparray_from_matrix(self.uk.value[1, :])
 
-            ox_normalized = self.get_nparray_from_matrix(self.xk.value[0, :])
-            oy_normalized = self.get_nparray_from_matrix(self.xk.value[1, :])
+            predicted_x_normalized = self.get_nparray_from_matrix(self.xk.value[0, :])
+            predicted_y_normalized = self.get_nparray_from_matrix(self.xk.value[1, :])
             ov_normalized = self.get_nparray_from_matrix(self.xk.value[2, :])
-            oyaw_normalized = self.get_nparray_from_matrix(self.xk.value[3, :])
+            predicted_yaw_normalized = self.get_nparray_from_matrix(self.xk.value[3, :])
             oa = self.get_nparray_from_matrix(self.uk.value[0, :])
             odelta = self.get_nparray_from_matrix(self.uk.value[1, :])
-            predicted_outputs = np.concatenate((ox_normalized, oy_normalized))
+            predicted_outputs = np.concatenate((predicted_x_normalized, predicted_y_normalized))
             predicted_outputs = predicted_outputs.reshape(
                 self.config.TK + 1, 2, order="F"
             )
 
-            [ox, oy, ov, oyaw] = self.denormalize_trajectory(
-                [ox_normalized, oy_normalized, ov_normalized, oyaw_normalized],
+            [predicted_x, predicted_y, ov, predicted_yaw] = self.denormalize_trajectory(
+                [predicted_x_normalized, predicted_y_normalized, ov_normalized, predicted_yaw_normalized],
                 x0,
             )
 
@@ -599,7 +612,7 @@ class KineamticMPCPlanner:
                 # Plot 1: Original trajectories with arrows
                 plt.subplot(2, 1, 1)
                 plt.plot(initial_outputs[0], initial_outputs[1], label="Initial Outputs")
-                plt.plot(ox, oy, label="Optimized Trajectory")
+                plt.plot(predicted_x, predicted_y, label="Optimized Trajectory")
                 plt.plot(ref_traj[0], ref_traj[1], label="Reference Trajectory")
                 plt.title("Original Trajectories")
                 plt.xlabel("X Position")
@@ -615,9 +628,9 @@ class KineamticMPCPlanner:
                               color='blue', head_width=arrow_scale_original / 5, length_includes_head=True)
 
                 for i in range(self.config.TK):
-                    plt.arrow(ox[i], oy[i],
-                              np.cos(oyaw[i]) * arrow_scale_original,
-                              np.sin(oyaw[i]) * arrow_scale_original,
+                    plt.arrow(predicted_x[i], predicted_y[i],
+                              np.cos(predicted_yaw[i]) * arrow_scale_original,
+                              np.sin(predicted_yaw[i]) * arrow_scale_original,
                               color=(
                                   'red', head_width=(
                                       arrow_scale_original / 5, length_includes_head=(
@@ -629,7 +642,7 @@ class KineamticMPCPlanner:
                 # Plot 2: Normalized trajectories with arrows
                 plt.subplot(2, 1, 2)
                 plt.plot(initial_outputs_normalized[0], initial_outputs_normalized[1], label="Normalized Initial Outputs")
-                plt.plot(ox_normalized, oy_normalized, label=(
+                plt.plot(predicted_x_normalized, predicted_y_normalized, label=(
                     "Normalized Optimized Trajectory")
                 )
                 plt.plot(ref_traj_normalized[0], ref_traj_normalized[1], label=(
@@ -649,9 +662,9 @@ class KineamticMPCPlanner:
                               color='blue', head_width=arrow_scale_normalized / 5, length_includes_head=True)
 
                 for i in range(self.config.TK):
-                    plt.arrow(ox_normalized[i], oy_normalized[i],
-                              np.cos(oyaw_normalized[i]) * arrow_scale_normalized,
-                              np.sin(oyaw_normalized[i]) * arrow_scale_normalized,
+                    plt.arrow(predicted_x_normalized[i], predicted_y_normalized[i],
+                              np.cos(predicted_yaw_normalized[i]) * arrow_scale_normalized,
+                              np.sin(predicted_yaw_normalized[i]) * arrow_scale_normalized,
                               color='red', head_width=arrow_scale_normalized / 5, length_includes_head=True)
 
                 # Adjust layout and display the plots
@@ -661,9 +674,9 @@ class KineamticMPCPlanner:
 
         else:
             print("Error: Cannot solve mpc..")
-            oa, odelta, ox, oy, oyaw, ov = None, None, None, None, None, None
+            oa, odelta, predicted_x, predicted_y, predicted_yaw, ov = None, None, None, None, None, None
 
-        return oa, odelta, ox, oy, oyaw, ov
+        return oa, odelta, predicted_x, predicted_y, predicted_yaw, ov
 
     # normalize trajectory
     def normalize_trajectory(self, trajectory, pose):
@@ -768,9 +781,9 @@ class KineamticMPCPlanner:
         (
             self.oa,
             self.odelta_v,
-            self.ox,
-            self.oy,
-            oyaw,
+            self.predicted_x,
+            self.predicted_y,
+            predicted_yaw,
             ov,
             state_predict,
         ) = self.linear_mpc_control_kinematic(
@@ -819,8 +832,8 @@ class KineamticMPCPlanner:
                 label="MPC Input: Ref. Trajectory for T steps",
             )
             plt.scatter(
-                self.ox,
-                self.oy,
+                self.predicted_x,
+                self.predicted_y,
                 maR_Ker="o",
                 linewidth=4,
                 color="green",
@@ -839,8 +852,8 @@ class KineamticMPCPlanner:
             self.ref_path[3],
             state_predict[0],
             state_predict[1],
-            self.ox,
-            self.oy,
+            self.predicted_x,
+            self.predicted_y,
         )
 
     def read_data(self, filename):

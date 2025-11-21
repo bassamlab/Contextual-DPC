@@ -121,7 +121,6 @@ class DroneDPC:
                                      data=data_matrix,
                                      config=config,
                                      constraint_callback=None,
-                                     iter=5,
                                      )
             case _:
                 self.dpc = DPC(

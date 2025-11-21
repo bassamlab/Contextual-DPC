@@ -16,14 +16,16 @@ from simulation.vehicle.roboracer_config import RoboRacerConfig
 # -----------------------------
 # 1) Define your evaluation grid
 # -----------------------------
-NUM_TRAJ_LIST = [30, 60, 90]     # <- adjust as you like
-#NUM_TRAJ_LIST = [90]
-SAMPLING_LIST = ["contextual", "random"]  # <- add/remove methods
-#N_RUNS = 3                                   # repeats per combo
+NUM_TRAJ_LIST = [30, 60, 90]
+SAMPLING_LIST = ["contextual", "select_dpc", "random"]
 N_RUNS = 1
+SEEDS = [1, 4, 0, 4, 2, 3, 4, 0, 0]
 
-# Optional: a seed per run to help reproducibility if your code supports it
-SEEDS = [4, 6, 5, 2, 8, 3]
+# --- NEW: build unique video filenames (minimal) ---
+def _video_filename(num_traj, sampling, seed, out_dir="result/videos_vehicle"):
+    os.makedirs(out_dir, exist_ok=True)
+    seed_str = "noseed" if seed is None else f"seed{seed}"
+    return os.path.join(out_dir, f"veh_{sampling}_traj{num_traj}_{seed_str}.mp4")
 
 # -----------------------------
 # 2) One evaluation of a combo
@@ -33,44 +35,75 @@ def evaluate_one(num_traj, sampling, cfg=vehicle_dpc_config, sim_cfg=RoboRacerCo
     cfg.SAMPLING = str(sampling)
     cfg.SEED = seed
 
+    # ---- minimal additions ----
     sim_cfg.seed = seed
-    sim_cfg.render_mode = "human"
+    sim_cfg.render_mode = "human_fast"     # ask env to give frames (no screen needed)
+    sim_cfg.video_path = _video_filename(num_traj, sampling, seed)
+    sim_cfg.video_fps = 60                # tweak for speed/size
+    # sim_cfg.headless = True             # uncomment if your run() supports SDL headless
+    # -----------------------------------
+
     sim_cfg.plot = False
     sim_cfg.plot_ref = True
     sim_cfg.logging = False
 
-    err, weighted_error, comp_time, laptime, condition_values, smin = run(sim_config=sim_cfg, planner_config=cfg)
+    if cfg.SAMPLING == "select_dpc":
+        cfg.CONTROL_AFFINE = False
+        match cfg.NUM_TRAJ:
+            case 30:
+                cfg.LAMBDA_G = 0.001
+                cfg.LAMBDA_SIGMA = 0.01
+            case 60:
+                cfg.LAMBDA_G = 0.01
+                cfg.LAMBDA_SIGMA = 0.01
+            case 90:
+                cfg.LAMBDA_G = 0.01
+                cfg.LAMBDA_SIGMA = 0.01
+    if cfg.SAMPLING == "contextual":
+        cfg.CONTROL_AFFINE = True
+        match cfg.NUM_TRAJ:
+            case 30:
+                cfg.LAMBDA_G = 0.001
+                cfg.LAMBDA_SIGMA = 0.001
+            case 60:
+                cfg.LAMBDA_G = 0.1
+                cfg.LAMBDA_SIGMA = 0.01
+            case 90:
+                cfg.LAMBDA_G = 0.1
+                cfg.LAMBDA_SIGMA = 0.1
+    if cfg.SAMPLING == "random":
+        cfg.CONTROL_AFFINE = True
+        match cfg.NUM_TRAJ:
+            case 30:
+                cfg.LAMBDA_G = 0.001
+                cfg.LAMBDA_SIGMA = 0.01
+            case 60:
+                cfg.LAMBDA_G = 0.1
+                cfg.LAMBDA_SIGMA = 0.01
+            case 90:
+                cfg.LAMBDA_G = 0.1
+                cfg.LAMBDA_SIGMA = 0.01
+    if cfg.SAMPLING is None:
+        cfg.LAMBDA_G = 0.1
+        cfg.LAMBDA_SIGMA = 0.01
 
-    return {
-        "num_traj": int(num_traj),
-        "sampling": str(sampling),
-        "errors": [float(x) for x in err],
-        "weighted_errors": [float(x) for x in weighted_error],
-        "comp_times": [float(x) for x in comp_time],
-        "laptime": laptime,
-        "condition_values": [x for x in condition_values],
-        "minimum_singular_values": [x for x in smin],
-        "seed": int(seed) if seed is not None else None,
-    }
+    results = run(sim_config=sim_cfg, planner_config=cfg)
+
+    return results
 
 # -----------------------------
 # 3) Parallel driver with repeats
 # -----------------------------
 def run_eval(num_traj_list, sampling_list, cfg, sim_cfg, n_runs=3, seeds=None, max_workers=None):
-    # Create full job list
     jobs = [(num_traj, sampling, cfg, sim_cfg, None)
             for num_traj, sampling in product(num_traj_list, sampling_list)
             for _ in range(n_runs)]
 
-    # Assign seeds one-to-one if provided
     if seeds is not None:
         if len(seeds) != len(jobs):
-            raise ValueError(
-                f"Expected {len(jobs)} seeds (one per run), got {len(seeds)}."
-            )
+            raise ValueError(f"Expected {len(jobs)} seeds (one per run), got {len(seeds)}.")
         jobs = [(num_traj, sampling, cfg, sim_cfg, seeds[i]) for i, (num_traj, sampling, cfg, sim_cfg, _) in enumerate(jobs)]
     else:
-        # Optionally generate random seeds if not provided
         rng = np.random.default_rng(0)
         jobs = [(num_traj, sampling, cfg, sim_cfg, int(rng.integers(0, 1e6))) for num_traj, sampling, cfg, sim_cfg, _ in jobs]
 
@@ -102,23 +135,19 @@ def run_eval(num_traj_list, sampling_list, cfg, sim_cfg, n_runs=3, seeds=None, m
 # -----------------------------
 def aggregate(results):
     from collections import defaultdict
-
-    # dict[(sampling, num_traj)] -> {"errors": [...], "comp_times": [...]}
     bucket = defaultdict(lambda: {"errors": [], "comp_times": []})
-
     for r in results:
         key = (r["sampling"], r["num_traj"])
         bucket[key]["errors"].extend(r["errors"])
         bucket[key]["comp_times"].extend(r["comp_times"])
 
-    # turn into a clean list of dicts
     summary = []
     for (sampling, num_traj), vals in sorted(bucket.items(), key=lambda kv: (kv[0][0], kv[0][1])):
         summary.append({
             "sampling": sampling,
             "num_traj": num_traj,
-            "errors": vals["errors"],  # concatenated across runs
-            "comp_times": vals["comp_times"]  # concatenated across runs
+            "errors": vals["errors"],
+            "comp_times": vals["comp_times"]
         })
     return summary
 
@@ -126,11 +155,9 @@ def aggregate(results):
 # 5) Save CSV (raw + summary)
 # -----------------------------
 def save_results(runs, cfg, sim_cfg, out_dir="result", prefix="raw", ext=".jsonl"):
-    # figure out next index
     os.makedirs(out_dir, exist_ok=True)
     existing = [f for f in os.listdir(out_dir) if f.startswith(prefix) and f.endswith(ext)]
     if existing:
-        # extract the numbers from filenames like raw12.jsonl
         nums = []
         for f in existing:
             try:
@@ -145,7 +172,6 @@ def save_results(runs, cfg, sim_cfg, out_dir="result", prefix="raw", ext=".jsonl
     filename = f"{prefix}{next_idx}{ext}"
     path = os.path.join(out_dir, filename)
 
-    # pick only relevant config fields
     meta = {
         "config": {
             "PREDICTION_HORIZON": int(getattr(cfg, "PREDICTION_HORIZON", cfg.PREDICTION_HORIZON)),
@@ -173,7 +199,6 @@ def save_npz(runs, out_dir="result", prefix="raw", ext=".npz"):
     os.makedirs(out_dir, exist_ok=True)
     existing = [f for f in os.listdir(out_dir) if f.startswith(prefix) and f.endswith(ext)]
     if existing:
-        # extract the numbers from filenames like raw12.npz
         nums = []
         for f in existing:
             try:
@@ -188,14 +213,12 @@ def save_npz(runs, out_dir="result", prefix="raw", ext=".npz"):
     filename = f"{prefix}{next_idx}{ext}"
     path = os.path.join(out_dir, filename)
 
-    # Build a dict of arrays
     arrays = {}
     for r in runs:
         key_base = f"{r['sampling']}_{r['num_traj']}_seed{r['seed']}"
         arrays[f"errors_{key_base}"] = np.asarray(r["errors"], dtype=float)
         arrays[f"comp_times_{key_base}"] = np.asarray(r["comp_times"], dtype=float)
 
-    # Save compressed npz
     np.savez_compressed(path, **arrays)
     print(f"Saved arrays to {path}")
     return path
@@ -207,7 +230,5 @@ if __name__ == "__main__":
     sim_cfg = RoboRacerConfig()
     cfg = vehicle_dpc_config()
     results = run_eval(NUM_TRAJ_LIST, SAMPLING_LIST, cfg, sim_cfg, n_runs=N_RUNS, seeds=SEEDS, max_workers=1)
-
-    # Save raw runs (each line is one run with full vectors)
     save_results(results, cfg, sim_cfg, f"result/vehicle/")
-    #save_npz(results, f"result/vehicle/")
+    # save_npz(results, f"result/vehicle/")

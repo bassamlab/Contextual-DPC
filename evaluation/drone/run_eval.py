@@ -18,6 +18,7 @@ from evaluation.drone.closed_loop_control import run
 # -----------------------------
 #NUM_TRAJ_LIST = [80, 90, 100, 110, 120, 130, 140, 150]     # <- adjust as you like
 NUM_TRAJ_LIST = [40, 70, 100]
+#NUM_TRAJ_LIST = [40]
 SAMPLING_LIST = ["contextual", "select_dpc", "random", None]  # <- add/remove methods
 #N_RUNS = 10                                   # repeats per combo
 N_RUNS = 5
@@ -29,8 +30,8 @@ SEEDS = list(range(0, 0 + N_RUNS))
 # -----------------------------
 def evaluate_one(num_traj, sampling, seed=None):
     cfg = DroneDPCConfig()
-    cfg.NUM_TRAJ = int(num_traj)
-    cfg.SAMPLING = str(sampling)
+    cfg.NUM_TRAJ = num_traj
+    cfg.SAMPLING = sampling
     cfg.SEED = seed
 
     sim_cfg = PybulletDroneConfig()
@@ -50,8 +51,8 @@ def evaluate_one(num_traj, sampling, seed=None):
                 cfg.LAMBDA_G = 1
                 cfg.LAMBDA_SIGMA = 100
             case 100:
-                cfg.LAMBDA_G = 1
-                cfg.LAMBDA_SIGMA = 100
+                cfg.LAMBDA_G = 0.1
+                cfg.LAMBDA_SIGMA = 1000
     if cfg.SAMPLING == "contextual":
         cfg.CONTROL_AFFINE = True
         match cfg.NUM_TRAJ:
@@ -76,12 +77,16 @@ def evaluate_one(num_traj, sampling, seed=None):
             case 100:
                 cfg.LAMBDA_G = 1
                 cfg.LAMBDA_SIGMA = 100
+    if cfg.SAMPLING == None:
+        cfg.CONTROL_AFFINE = True
+        cfg.LAMBDA_G = 1
+        cfg.LAMBDA_SIGMA = 100
 
-    err, comp_time, condition_values, smin = run(sim_config=sim_cfg, planner_config=cfg)
+    err, comp_time, condition_values, smin, num_traj = run(sim_config=sim_cfg, planner_config=cfg)
 
     return {
-        "num_traj": int(num_traj),
-        "sampling": str(sampling),
+        "num_traj": num_traj,
+        "sampling": sampling,
         "errors": [float(x) for x in err],
         "comp_times": [float(x) for x in comp_time],
         "condition_values": [x for x in condition_values],

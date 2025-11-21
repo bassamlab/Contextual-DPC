@@ -14,8 +14,8 @@ PARAM_GRID = {
     "PREDICTION_HORIZON": [15],
     "INITIALIZATION_HORIZON": [5],
     "NUM_TRAJ": [70],
-    "LAMBDA_G": [1],
-    "LAMBDA_SIGMA": [100, 1000],
+    "LAMBDA_G": [0.01, 0.1 , 1, 10, 100],
+    "LAMBDA_SIGMA": [1, 10, 100, 1000, 10000],
     "SAMPLING": ["select_dpc"],
 }
 
@@ -53,7 +53,8 @@ def evaluate_one(params):
         # cfg.DTK = 0.1; cfg.DLK = 0.1
 
         # Call your run() with non-GUI, short duration for speed while searching
-        err, comp_time, condition_values, smin = run(sim_config=sim_cfg, planner_config=cfg)
+        err, comp_time, condition_values, smin, num_traj = run(sim_config=sim_cfg, planner_config=cfg)
+        params["NUM_TRAJ"] = num_traj  # log actual num_traj used
 
         # compute RMSE for this run
         rmse = float(np.sqrt(np.mean(err ** 2))) if (hasattr(err, "size") and err.size) else float("nan")

@@ -60,95 +60,169 @@ def pooled_errors_by_config(runs, sampling_order=None):
     return num_traj_values, sampling_order, pooled
 
 def plot_grouped_boxplots(runs, meta,
-                          out_png="result/drone_boxplot_errors_by_numtraj.png",
+                          out_png="result/drone/drone_errors_by_numtraj.png",
                           sampling_order=None,
                           showfliers=False):
-    with open(json_path, "r") as f:
-        data = json.load(f)
-    runs = data["runs"]
-    meta = data.get("meta", {})
+    """
+    Color + B/W-safe grouped boxplots:
+    - Color fills (screen-friendly) + hatch patterns (print-friendly).
+    - 'select_dpc' is centered on the tick if present; otherwise the group is centered.
+    - Single-method groups (e.g., No Sampling at 7480) are centered automatically.
+    """
+    # Normalize missing sampling entries
+    for r in runs:
+        if r.get("sampling") is None or r.get("sampling") == "None":
+            r["sampling"] = "no_sampling"
 
+    # Preferred legend order
     if sampling_order is None:
-        sampling_order = meta.get("grid", {}).get("SAMPLING_LIST", None)
-    if sampling_order is None:
-        sampling_order = sorted({r["sampling"] for r in runs})
+        sampling_order = ["contextual", "select_dpc", "random", "no_sampling"]
+
+    # Pool errors per (num_traj, sampling)
+    from collections import defaultdict
+    import numpy as np
+    buckets = defaultdict(list)
+    for r in runs:
+        key = (int(r["num_traj"]), str(r["sampling"]))
+        buckets[key].append(np.asarray(r["errors"], dtype=float))
+    pooled = {k: np.concatenate(v) for k, v in buckets.items() if v}
 
     num_traj_values = sorted({int(r["num_traj"]) for r in runs})
 
-    # Pool errors
-    buckets = defaultdict(list)
-    for r in runs:
-        buckets[(int(r["num_traj"]), str(r["sampling"]))].append(np.asarray(r["errors"], dtype=float))
-    pooled = {k: np.concatenate(v) for k, v in buckets.items() if v}
+    # --- Styling: colors + hatches (both visible) ---
+    color_map = {
+        "contextual":  "#1E88E5",  # blue
+        "select_dpc":  "#D81B60",  # red/magenta
+        "random":      "#FFC107",  # amber
+        "no_sampling": "#777777",  # mid gray (keeps hatch visible)
+    }
+    hatch_map = {
+        "contextual":  "///",
+        "select_dpc":  "\\\\\\",
+        "random":      "xxx",
+        "no_sampling": "....",
+    }
+    display_names = {
+        "contextual":  "Contextual",
+        "select_dpc":  "Select DPC",
+        "random":      "Random",
+        "no_sampling": "No Sampling",
+    }
 
-    # Parameters
-    k = len(sampling_order)
-    group_width = 0.3   # smaller -> boxes sit closer
-    offsets = np.linspace(-group_width/2, group_width/2, k)
-
-    data = []
-    positions = []
-    centers = []
-    xticklabels = []
+    # ---- Build per-group data & positions (center select_dpc) ----
+    group_width = 0.5  # total spread per group
+    data, positions = [], []
+    centers, xticklabels = [], []
+    present_samplings = set()
+    per_box_samplings = []
 
     for gi, nt in enumerate(num_traj_values, start=1):
         centers.append(gi)
         xticklabels.append(str(nt))
-        for si, s in enumerate(sampling_order):
+
+        # Which samplings exist for this num_traj, respecting global order
+        available = [s for s in sampling_order if (nt, s) in pooled]
+        if not available:
+            continue
+
+        # Put 'select_dpc' in the middle if present
+        if "select_dpc" in available:
+            mid = len(available) // 2
+            ordered = [None] * len(available)
+            ordered[mid] = "select_dpc"
+            others = [s for s in available if s != "select_dpc"]
+            left_idx = list(range(0, mid))[::-1]
+            right_idx = list(range(mid + 1, len(available)))
+            fill_slots = [i for pair in zip(left_idx, right_idx + [None]*len(left_idx))
+                          for i in pair if i is not None]
+            for s, slot in zip(others, fill_slots):
+                ordered[slot] = s
+            for s in others[len(fill_slots):]:
+                for j in range(len(ordered)):
+                    if ordered[j] is None:
+                        ordered[j] = s
+        else:
+            ordered = available  # centered as a block
+
+        # Centered offsets for this group
+        k = len(ordered)
+        offsets = [0.0] if k == 1 else np.linspace(-group_width/2, group_width/2, k)
+
+        for idx, s in enumerate(ordered):
             arr = pooled.get((nt, s), np.array([]))
             data.append(arr)
-            positions.append(gi + offsets[si])
+            positions.append(gi + float(offsets[idx]))
+            per_box_samplings.append(s)
+            present_samplings.add(s)
 
-    # Plot
+    # ---- Plot ----
+    import os
+    import matplotlib.pyplot as plt
+    from matplotlib.patches import Patch
     os.makedirs(os.path.dirname(out_png), exist_ok=True)
+
     plt.figure(figsize=(max(8, 1.2*len(num_traj_values)), 5))
     plt.rcParams.update({
-        "font.size": 16,  # default text size
-        "axes.labelsize": 18,  # x and y labels
-        "axes.titlesize": 18,  # title
-        "xtick.labelsize": 15,  # x tick labels
-        "ytick.labelsize": 15,  # y tick labels
-        "legend.fontsize": 15,  # legend text
-        "legend.title_fontsize": 16
+        "font.size": 16,
+        "axes.labelsize": 18,
+        "axes.titlesize": 18,
+        "xtick.labelsize": 15,
+        "ytick.labelsize": 15,
+        "legend.fontsize": 15,
+        "legend.title_fontsize": 16,
     })
+
+    # Keep boxes narrow to avoid overlap for variable group sizes
+    box_width = 0.12
+
     bp = plt.boxplot(
         data,
         positions=positions,
-        widths=group_width/(k+1.5),
+        widths=box_width,
         patch_artist=True,
         showfliers=showfliers,
         manage_ticks=False,
+        boxprops=dict(color="black", linewidth=1.2),
+        whiskerprops=dict(color="black", linewidth=1.0),
+        capprops=dict(color="black", linewidth=1.0),
+        medianprops=dict(color="black", linewidth=1.5),
+        flierprops=dict(marker="o", markersize=2, markerfacecolor="white", markeredgecolor="black")
     )
 
-    # Custom colors
-    color_map = {
-        "contextual": "#1E88E5",  # blue
-        "select_dpc":   "#D81B60",  # red (instead of green/orange)
-        "random":     "#FFC107",  # yellow
-    }
-    for si, s in enumerate(sampling_order):
-        col = color_map.get(s, "#aaaaaa")
-        for bi in range(si, len(bp["boxes"]), k):
-            bp["boxes"][bi].set_facecolor(col)
-            bp["boxes"][bi].set_edgecolor("black")
-            bp["medians"][bi].set_color("black")
+    # Apply color fill + hatch pattern; keep edges black so hatches pop in B/W
+    for bi, s in enumerate(per_box_samplings):
+        box = bp["boxes"][bi]
+        box.set_facecolor(color_map.get(s, "#aaaaaa"))
+        box.set_edgecolor("black")
+        box.set_linewidth(1.2)
+        # Hatch overlay (visible even when printed B/W)
+        box.set_hatch(hatch_map.get(s, "///"))
+        # Ensure hatch is drawn; fill must be True
+        box.set_fill(True)
 
-    # X ticks
-    #plt.ylim(0, 0.5)
-    plt.xticks(centers, xticklabels)
+    # Axes labels / ticks
+    plt.xticks(range(1, len(num_traj_values) + 1), [str(x) for x in num_traj_values])
     plt.xlabel("Number of trajectories")
     plt.ylabel("Weighted tracking error")
-    #plt.title("Error distributions by NUM_TRAJ and sampling")
+    plt.grid(True, axis="y", alpha=0.35, color="0.85")
 
-    # Legend
-    legend_handles = [Patch(facecolor=color_map[s], edgecolor="black", label=s.capitalize()) for s in sampling_order]
-    plt.legend(handles=legend_handles, title="Sampling")
+    # Legend shows both color and hatch
+    legend_handles = [
+        Patch(facecolor=color_map.get(s, "#aaaaaa"),
+              edgecolor="black",
+              hatch=hatch_map.get(s, "///"),
+              label=display_names.get(s, s))
+        for s in sampling_order if s in present_samplings
+    ]
+    plt.legend(handles=legend_handles, title="Sampling", loc="upper right")
 
-    plt.grid(True, axis="y", alpha=0.3)
     plt.tight_layout()
-    plt.savefig(out_png, dpi=180)
+    # Save both color PNG and vector PDF (both are B/W-safe because of hatches)
+    plt.savefig(out_png, dpi=300)
+    base, ext = os.path.splitext(out_png)
+    plt.savefig(base + ".pdf")  # for crisp hatches in print
     plt.close()
-    print(f"Saved improved grouped boxplots to: {out_png}")
+    print(f"Saved centered, color + B/W-safe grouped boxplots to: {out_png} and {base+'.pdf'}")
 
 def find_representative_runs(runs):
     """
@@ -245,6 +319,7 @@ def latex_table_side_by_side(
         "contextual": "Contextual",
         "random": "Random",
         "select_dpc": "Select DPC",
+        "no_sampling": "No Sampling",
     }
 
     caption = caption or "Per-step solve-time percentiles and deadline miss rate (vehicle)."
@@ -310,10 +385,10 @@ if __name__ == "__main__":
     # Example usage:
     # python plot_boxplots.py
     # (edit the path below or make it a CLI arg if you prefer)
-    json_path = "result/drone/raw25.jsonl"   # <- your saved file from save_results(...)
+    json_path = "result/drone/raw15.jsonl"   # <- your saved file from save_results(...)
     meta, runs = load_results(json_path)
 
-    plot_grouped_boxplots(runs, meta, out_png="result/drone/drone_errors_by_numtraj.png")
+    plot_grouped_boxplots(runs, meta, out_png="result/drone/drone_errors_by_numtraj.png", sampling_order=["contextual", "select_dpc", "random", "no_sampling"], showfliers=False)
     latex_table_side_by_side(
         runs,
         sampling_time_s=0.1,
