@@ -3,7 +3,7 @@ import numpy as np
 
 
 @dataclass
-class vehicle_dpc_config:
+class VehicleDPCConfig:
     NUM_OUTPUTS: int = (
         4  # length of kinematic state vector: z = [x, y, v, yaw]
     )

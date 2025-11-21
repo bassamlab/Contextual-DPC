@@ -45,7 +45,7 @@ from controller.data_processing import (
     probabilistic_contextual_sampling
 )
 from controller.select_dpc.select_deepc.deepc_controller import *
-from controller.vehicle.configs import vehicle_dpc_config
+from controller.vehicle.configs import VehicleDPCConfig
 
 
 @dataclass
@@ -74,7 +74,7 @@ class SelectDPC: #
     def __init__(
         self,
         data,
-        config=vehicle_dpc_config(),
+        config=VehicleDPCConfig(),
         constraint_callback=None,
         iter=1,
         debug=False,

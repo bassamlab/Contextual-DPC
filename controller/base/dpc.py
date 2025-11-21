@@ -44,7 +44,7 @@ from controller.data_processing import (
     probabilistic_leverage_score_sampling,
     probabilistic_contextual_sampling
 )
-from controller.vehicle.configs import vehicle_dpc_config
+from controller.vehicle.configs import VehicleDPCConfig
 
 
 @dataclass
@@ -74,7 +74,7 @@ class DPC:
     def __init__(
         self,
         data,
-        config=vehicle_dpc_config(),
+        config=VehicleDPCConfig(),
         constraint_callback=None,
         debug=False,
     ):

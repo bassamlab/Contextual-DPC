@@ -7,7 +7,7 @@ from matplotlib import pyplot as plt
 
 from controller.base.dpc import dpc_data
 from controller.base. dpc_predictor import DPCPredictor
-from controller.vehicle.configs import vehicle_dpc_config
+from controller.vehicle.configs import VehicleDPCConfig
 from controller.vehicle.vehicle_data_processing import align_vehicle_data, normalize_heading_angle, \
     unalign_vehicle_outputs, align_vehicle_outputs
 from controller.data_processing import make_input_output_matrices, read_data
@@ -18,7 +18,7 @@ def main():
                      if f.startswith('inputs_outputs') and f.endswith('.csv')]
     data_matrix = read_data(f'data/vehicle/inputs_outputs{max(numbers_filenames)}.csv')
 
-    config = vehicle_dpc_config()
+    config = VehicleDPCConfig()
 
     training_size = floor(0.5 * len(data_matrix))
     # training_size = len(data_matrix)

@@ -2,7 +2,7 @@ import numpy as np
 from itertools import product
 from concurrent.futures import ProcessPoolExecutor, as_completed
 
-from controller.vehicle.configs import vehicle_dpc_config
+from controller.vehicle.configs import VehicleDPCConfig
 from evaluation.vehicle.closed_loop_control import run
 import copy
 
@@ -39,7 +39,7 @@ def evaluate_one(params):
         sim_cfg.logging = False
         sim_cfg.seed = _
 
-        cfg = vehicle_dpc_config()
+        cfg = VehicleDPCConfig()
         cfg.PREDICTION_HORIZON     = params["PREDICTION_HORIZON"]
         cfg.INITIALIZATION_HORIZON = params["INITIALIZATION_HORIZON"]
         cfg.NUM_TRAJ               = params["NUM_TRAJ"]

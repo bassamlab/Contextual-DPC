@@ -9,7 +9,7 @@ import csv
 import numpy as np
 import matplotlib.pyplot as plt
 
-from controller.vehicle.configs import vehicle_dpc_config
+from controller.vehicle.configs import VehicleDPCConfig
 from evaluation.vehicle.closed_loop_control import run
 from simulation.vehicle.roboracer_config import RoboRacerConfig
 
@@ -30,7 +30,7 @@ def _video_filename(num_traj, sampling, seed, out_dir="result/videos_vehicle"):
 # -----------------------------
 # 2) One evaluation of a combo
 # -----------------------------
-def evaluate_one(num_traj, sampling, cfg=vehicle_dpc_config, sim_cfg=RoboRacerConfig, seed=None):
+def evaluate_one(num_traj, sampling, cfg=VehicleDPCConfig, sim_cfg=RoboRacerConfig, seed=None):
     cfg.NUM_TRAJ = int(num_traj)
     cfg.SAMPLING = str(sampling)
     cfg.SEED = seed
@@ -228,7 +228,7 @@ def save_npz(runs, out_dir="result", prefix="raw", ext=".npz"):
 # -----------------------------
 if __name__ == "__main__":
     sim_cfg = RoboRacerConfig()
-    cfg = vehicle_dpc_config()
+    cfg = VehicleDPCConfig()
     results = run_eval(NUM_TRAJ_LIST, SAMPLING_LIST, cfg, sim_cfg, n_runs=N_RUNS, seeds=SEEDS, max_workers=1)
     save_results(results, cfg, sim_cfg, f"result/vehicle/")
     # save_npz(results, f"result/vehicle/")

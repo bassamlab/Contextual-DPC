@@ -8,7 +8,7 @@ from copy import deepcopy
 from f1tenth_gym.envs import F110Env
 
 from controller.base.dpc import dpc_data
-from controller.vehicle.configs import vehicle_dpc_config
+from controller.vehicle.configs import VehicleDPCConfig
 from controller.vehicle.vehicle_dpc import VehicleDPC
 from controller.vehicle.kinematic_mpc import KineamticMPCPlanner
 from controller.data_processing import read_data, make_input_output_matrices
@@ -77,7 +77,7 @@ def main():
         plt.show()
 
         #config = deepc_config_speed()
-        config = vehicle_dpc_config()
+        config = VehicleDPCConfig()
 
         # filename = 'inputs_outputs31.csv'
         # data_matrix = dp.read_data('data/' + filename)

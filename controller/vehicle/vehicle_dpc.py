@@ -41,7 +41,7 @@ from copy import deepcopy
 # Internal
 from controller.base.dpc import DPC, dpc_data
 from controller.base.select_dpc import SelectDPC
-from controller.vehicle.configs import vehicle_dpc_config
+from controller.vehicle.configs import VehicleDPCConfig
 from controller.vehicle.vehicle_data_processing import (
     align_vehicle_data,
     unalign_vehicle_outputs,
@@ -140,7 +140,7 @@ class VehicleDPC:
         self,
         track,
         data,
-        config=vehicle_dpc_config(),
+        config=VehicleDPCConfig(),
         debug=False,
     ):
         """

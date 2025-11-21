@@ -11,7 +11,7 @@ import imageio  # NEW: for writing MP4
 import pygame   # NEW: to grab frames from the Pygame surface (human/human_fast)
 
 from controller.base.dpc import dpc_data
-from controller.vehicle.configs import vehicle_dpc_config
+from controller.vehicle.configs import VehicleDPCConfig
 from controller.vehicle.vehicle_dpc import VehicleDPC
 from controller.vehicle.kinematic_mpc import KineamticMPCPlanner
 from controller.data_processing import read_data, make_input_output_matrices
@@ -20,7 +20,7 @@ from simulation.vehicle.roboracer_config import RoboRacerConfig
 from util.visualize import render_waypoints, render_local_plan, render_mpc_sol
 
 
-def run(sim_config=RoboRacerConfig, planner_config=vehicle_dpc_config()):
+def run(sim_config=RoboRacerConfig, planner_config=VehicleDPCConfig()):
     # Configuration
     duration_sec = sim_config.duration_sec
     sensor_noise = sim_config.sensor_noise
