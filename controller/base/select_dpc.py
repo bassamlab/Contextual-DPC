@@ -44,7 +44,7 @@ from controller.data_processing import (
     probabilistic_leverage_score_sampling,
     probabilistic_contextual_sampling
 )
-from controller.select_dpc.select_deepc.deepc_controller import *
+from external.select_deepc.select_deepc.deepc_controller import *
 from controller.vehicle.configs import vehicle_dpc_config
 
 

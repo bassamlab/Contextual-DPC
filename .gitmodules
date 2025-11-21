@@ -1,0 +1,4 @@
+[submodule "external/select_deepc"]
+	path = external/select_deepc
+	url = https://github.com/BeerwerthJulius2/choose-wisely-paper
+	branch = main
