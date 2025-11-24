@@ -1,5 +1,3 @@
-# Updated plotting.py - comprehensive, robust visualizations (save all informative plots)
-# Added: automatic generation of cropped distribution plots (±5 bounds) for all histogram-like visuals.
 import os
 import numpy as np
 import matplotlib.pyplot as plt
@@ -7,7 +5,6 @@ from pathlib import Path
 import yaml
 from typing import Optional, Dict, Any, Tuple, List
 
-# Optional dependencies for richer views (if absent we fall back)
 try:
     from sklearn.decomposition import PCA
     from sklearn.manifold import TSNE
@@ -25,6 +22,13 @@ try:
 except Exception:
     sch = None
     _HAS_SCIPY = False
+
+try:
+    import scipy.signal as _spsig
+    _HAS_SCIPY_SIGNAL = True
+except Exception:
+    _spsig = None
+    _HAS_SCIPY_SIGNAL = False
 
 # ---------------------------
 # Helper: save histogram + cropped version
@@ -231,6 +235,188 @@ def plot_distance_histogram(metadata: Dict[str, Any], output_dir: str, fname="di
         plt.tight_layout(); plt.savefig(save_path, dpi=150); plt.close()
         return [str(save_path)]
 
+# ---------------------------
+# New PSD helpers
+# ---------------------------
+def _compute_psd_welch(signal: np.ndarray, fs: float = 1.0, nperseg: Optional[int] = None):
+    """
+    Compute PSD using scipy.signal.welch (if available). Returns freqs, psd.
+    """
+    if not _HAS_SCIPY_SIGNAL:
+        raise RuntimeError("scipy.signal not available")
+    # scipy.signal.welch handles NaNs poorly: mask or interpolate
+    s = np.asarray(signal).astype(np.float64)
+    # remove NaNs by simple linear interpolation or fill with zeros if too many NaNs
+    if np.isnan(s).any():
+        idx = np.where(~np.isnan(s))[0]
+        if idx.size < 2:
+            s = np.nan_to_num(s)
+        else:
+            # linear interp over NaNs
+            s = np.interp(np.arange(s.size), idx, s[idx])
+    # detrend
+    try:
+        freqs, psd = _spsig.welch(s, fs=fs, nperseg=nperseg or min(256, s.size))
+    except Exception:
+        freqs, psd = _spsig.welch(s, fs=fs)
+    return freqs, psd
+
+def _compute_psd_fft(signal: np.ndarray, fs: float = 1.0):
+    """
+    Fallback PSD via FFT. Returns freqs (0..Nyquist) and one-sided PSD.
+    """
+    s = np.asarray(signal).astype(np.float64)
+    s = np.nan_to_num(s - np.nanmean(s))
+    N = s.size
+    if N < 2:
+        return np.array([]), np.array([])
+    fft = np.fft.rfft(s)
+    psd = (np.abs(fft) ** 2) / float(N)
+    freqs = np.fft.rfftfreq(N, d=1.0 / fs)
+    return freqs, psd
+
+def plot_power_spectral_density(
+    raw_data: np.ndarray,
+    out_dir: str,
+    now_str: str,
+    sampling_freq: Optional[float] = None,
+    dims: Optional[List[int]] = None,
+    max_dims: int = 6,
+    nperseg: Optional[int] = None,
+    show_log_freq: bool = True,
+    cmap: str = "magma",
+) -> Dict[str, Any]:
+    """
+    Compute and save PSD figures for columns in raw_data.
+
+    raw_data: 2D array shape (T, C) (e.g., original CSV columns after timestamp/index)
+    out_dir: directory to save results
+    now_str: timestamp suffix used in filenames
+    sampling_freq: sampling frequency in Hz (if None, will default to 1.0)
+    dims: explicit list of column indices to analyze; otherwise analyze first `max_dims`
+    max_dims: number of columns to plot individually
+    nperseg: passed to scipy.signal.welch (if available)
+    show_log_freq: whether to use log-x scale for PSD plots (recommended)
+    Returns a dict with saved file paths and a small summary.
+    """
+    results = {"saved": [], "errors": []}
+    try:
+        outp = Path(out_dir)
+        outp.mkdir(parents=True, exist_ok=True)
+        data = np.asarray(raw_data)
+        if data.ndim != 2 or data.size == 0:
+            results["errors"].append("raw_data must be 2D and non-empty")
+            return results
+        T, C = data.shape
+        fs = float(sampling_freq or 1.0)
+
+        # choose dims
+        if dims is None:
+            chosen = list(range(min(max_dims, C)))
+        else:
+            chosen = [d for d in dims if 0 <= d < C]
+            if not chosen:
+                chosen = list(range(min(max_dims, C)))
+
+        # compute PSDs for chosen dims
+        psd_list = []
+        freqs = None
+        for d in chosen:
+            series = data[:, d]
+            try:
+                if _HAS_SCIPY_SIGNAL:
+                    f, p = _compute_psd_welch(series, fs=fs, nperseg=nperseg)
+                else:
+                    f, p = _compute_psd_fft(series, fs=fs)
+                if f.size == 0:
+                    continue
+                if freqs is None:
+                    freqs = f
+                else:
+                    # ensure consistent freqs: if shapes mismatch, resample/interpolate
+                    if not np.allclose(freqs, f):
+                        p = np.interp(freqs, f, p)
+                psd_list.append(p)
+            except Exception as e:
+                results["errors"].append(f"PSD compute failed for dim {d}: {e}")
+
+        if freqs is None or len(psd_list) == 0:
+            results["errors"].append("No valid PSDs computed")
+            return results
+
+        psd_mat = np.vstack(psd_list).T  # shape (F, D)
+        # Save individual PSD plots
+        for i, d in enumerate(chosen):
+            p = psd_mat[:, i]
+            fig, ax = plt.subplots(figsize=(6, 3.5))
+            ax.plot(freqs, p, color="tab:blue", alpha=0.9)
+            ax.set_xlabel("Frequency (Hz)")
+            ax.set_ylabel("Power")
+            ax.set_title(f"PSD - column {d}")
+            if show_log_freq:
+                ax.set_xscale("log")
+                ax.set_xlim(max(freqs[1] if freqs.size > 1 else freqs[0], 1e-3), freqs.max())
+            plt.tight_layout()
+            fp = outp / f"psd_col{d}_{now_str}.png"
+            fig.savefig(fp, dpi=150)
+            plt.close(fig)
+            results["saved"].append(str(fp))
+
+        # Combined PSD heatmap (frequency x column)
+        fig2, ax2 = plt.subplots(figsize=(8, 4))
+        # use log of power to better visualize dynamic range
+        with np.errstate(divide="ignore"):
+            logpsd = np.log10(psd_mat + 1e-20)
+        im = ax2.imshow(logpsd.T, aspect="auto", origin="lower", cmap=cmap,
+                        extent=[freqs[0], freqs[-1], 0, len(chosen)])
+        ax2.set_ylabel("column (index)")
+        ax2.set_xlabel("Frequency (Hz)")
+        ax2.set_title(f"PSD heatmap (log10 power) columns {chosen}")
+        if show_log_freq:
+            ax2.set_xscale("log")
+        cbar = fig2.colorbar(im, ax=ax2)
+        cbar.set_label("log10(power)")
+        plt.tight_layout()
+        fp2 = outp / f"psd_heatmap_{now_str}.png"
+        fig2.savefig(fp2, dpi=150)
+        plt.close(fig2)
+        results["saved"].append(str(fp2))
+
+        # Median / mean PSD summary across chosen columns
+        median_psd = np.median(psd_mat, axis=1)
+        mean_psd = np.mean(psd_mat, axis=1)
+        fig3, ax3 = plt.subplots(figsize=(7, 4))
+        ax3.plot(freqs, mean_psd, label="mean", color="tab:orange")
+        ax3.plot(freqs, median_psd, label="median", color="tab:blue", alpha=0.8)
+        ax3.set_xlabel("Frequency (Hz)")
+        ax3.set_ylabel("Power")
+        ax3.set_title("PSD summary (mean & median across selected columns)")
+        if show_log_freq:
+            ax3.set_xscale("log")
+            ax3.set_xlim(max(freqs[1] if freqs.size > 1 else freqs[0], 1e-3), freqs.max())
+        ax3.legend()
+        plt.tight_layout()
+        fp3 = outp / f"psd_summary_{now_str}.png"
+        fig3.savefig(fp3, dpi=150)
+        plt.close(fig3)
+        results["saved"].append(str(fp3))
+
+        # Optionally, save a tiny text summary (peak freq)
+        try:
+            peak_idx = np.argmax(mean_psd)
+            peak_freq = float(freqs[peak_idx])
+            with open(outp / f"psd_summary_{now_str}.txt", "w") as tf:
+                tf.write(f"PSD summary for columns {chosen}\n")
+                tf.write(f"sampling_freq: {fs}\n")
+                tf.write(f"peak_freq_mean_psd: {peak_freq}\n")
+            results["saved"].append(str(outp / f"psd_summary_{now_str}.txt"))
+        except Exception:
+            pass
+
+    except Exception as e:
+        results["errors"].append(str(e))
+    return results
+
 # --- Utilities ---
 def _safe_cfg_name(cfg) -> str:
     try:
@@ -435,9 +621,9 @@ def plot_advanced_visualizations(
                     plt.xlim(-5,5); plt.ylim(-5,5)
                     plt.xlabel("X (m)"); plt.ylabel("Y (m)"); plt.title("Endpoint distribution cropped ±5 m")
                     plt.colorbar(h2[3], label="count (log scale)")
-                    fig2.tight_layout(); fig2.savefig(p_crop, dpi=150); plt.close(fig2)
+                    fig2.tight_layout(); fig2.savefig(p_crop, dpi=150); fig2.close()
                 except Exception:
-                    plt.close(fig2)
+                    fig2.close()
             except Exception:
                 ax4.text(0.1, 0.5, "Endpoint 2D histogram failed")
         else:

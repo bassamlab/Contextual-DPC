@@ -1,6 +1,6 @@
 from experiment.base_experiment import BaseDroneExperiment
 
-class pre_process(BaseDroneExperiment):
+class PreProcess(BaseDroneExperiment):
     name = "pre_process"
 
 

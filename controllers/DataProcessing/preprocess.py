@@ -1,4 +1,4 @@
-# Updated preprocess.py — integration point for directional diagnostics
+
 import datetime
 from pathlib import Path
 import numpy as np
@@ -14,10 +14,14 @@ from .matrix_ops import (
     align_drone_data,
 )
 from .hash_filtering import filter_similar_paths
-from .plotting import plot_advanced_visualizations, export_diagnostics, plot_preprocess_results, _safe_cfg_name
+from .plotting import (
+    plot_advanced_visualizations,
+    export_diagnostics,
+    plot_preprocess_results,
+    _safe_cfg_name,
+    plot_power_spectral_density,  # NEW import for PSD analysis
+)
 
-# New import: directional diagnostics runner
-# Make sure DataProcessing/directional_diagnostics.py exists and is importable
 try:
     from .directional_diagnostics import run_directional_diagnostics
     _HAS_DIRECTIONAL = True
@@ -25,7 +29,6 @@ except Exception:
     run_directional_diagnostics = None  # type: ignore
     _HAS_DIRECTIONAL = False
 
-# OmegaConf is optional; if present use it to convert DictConfig -> plain containers.
 try:
     from omegaconf import OmegaConf
     _HAS_OMEGACONF = True
@@ -115,6 +118,7 @@ def preprocess_data(
     save_paths: dict = None,
     verbose: bool = False,
 ) -> tuple:
+    # Setting parameters
     controller = config["controller"]
     num_inputs = int(controller["num_inputs"])
     num_outputs = int(controller["num_outputs"])
@@ -125,7 +129,9 @@ def preprocess_data(
     control_affine = bool(controller.get("control_affine", False))
     preprocess_conf = controller.get("preprocess", {}) or {}
     preprocess_options = controller.get("preprocess_options", {}) or {}
+    verbose = preprocess_options.get("preprocess_verbose", False) or verbose
 
+    # todo fix this that this is defined by preprocess and preprocess_options
     exportable_preprocess_options = [
         "show_progress",
         "seed",
@@ -147,6 +153,8 @@ def preprocess_data(
         "use_tsne_for_embedding",
         # optional directional diagnostics settings
         "directional_diagnostics",
+        # optional PSD settings
+        "psd_analysis",
     ]
     preprocess_options_export = {k: preprocess_options[k] for k in exportable_preprocess_options if k in preprocess_options}
 
@@ -165,8 +173,11 @@ def preprocess_data(
         "step_results": [],
     }
 
-    data = np.copy(raw_data[:, 2:])
+    data = np.copy(raw_data[:, 2:]) #Dropping first two coloms of the dataset (dataset specific)
 
+    # ------------------------------------------------------------------------------
+    # hankel matrix initialization and control affine setting
+    # ------------------------------------------------------------------------------
     if control_affine:
         output_dim = num_outputs + num_inputs
         if verbose:
@@ -192,12 +203,18 @@ def preprocess_data(
             "output_matrix_shape": out_mat.shape
         })
 
+    # ------------------------------------------------------------------------------
+    # Alignment
+    # ------------------------------------------------------------------------------
     if alignment:
         in_mat, out_mat = align_drone_data(
             in_mat, out_mat, init_horizon, output_dim
         )
         log["pipeline"].append("alignment")
 
+    # ------------------------------------------------------------------------------
+    # Normalization
+    # ------------------------------------------------------------------------------
     normalization_stats = None
     if normalization:
         if verbose:
@@ -219,6 +236,9 @@ def preprocess_data(
         log["pipeline"].append("normalization")
         log["step_results"].append({"normalization_stats": normalization_stats})
 
+    # ------------------------------------------------------------------------------
+    # Filtering
+    # ------------------------------------------------------------------------------
     filter_metadata = None
     in_mat_before = None
     out_mat_before = None
@@ -258,6 +278,9 @@ def preprocess_data(
                 if verbose:
                     print("[preprocess_data] Warning: could not write distance_metadata_compact yaml")
 
+    # ------------------------------------------------------------------------------
+    # Creating save directory
+    # ------------------------------------------------------------------------------
     preprocess_dir = None
     if save_paths and "npy" in save_paths:
         preprocess_dir = str(Path(save_paths["npy"]).parent)
@@ -267,13 +290,17 @@ def preprocess_data(
         preprocess_dir = "preprocessed"
     Path(preprocess_dir).mkdir(exist_ok=True)
 
+    # ------------------------------------------------------------------------------
+    # Visualizations
+    # ------------------------------------------------------------------------------
     # Build a single visualization root and pass it to both the lightweight preprocess plots
     # and the advanced visualizations so everything is saved in the same folder.
     folder_tag = preprocess_options.get("visualization_subfolder_name", None) or _safe_cfg_name(config)
     viz_root = Path(preprocess_dir) / f"visualizations_{folder_tag}_{now_str}"
     viz_root.mkdir(parents=True, exist_ok=True)
 
-    if preprocess_options.get("save_preprocess_plots", True):
+    # General visualizations
+    if preprocess_options.get("save_preprocess_plots", False):
         try:
             # pass viz_root so preprocess compare plots are saved in same directory
             plot_preprocess_results(
@@ -294,77 +321,108 @@ def preprocess_data(
             if verbose:
                 print(f"[preprocess_data] Warning: plotting failed: {e}")
 
-    # NEW: directional diagnostics integration (focuses on directional unevenness)
-    # Run after viz_root exists so all outputs go into the same visualizations folder.
-    if preprocess_options.get("save_directional_diagnostics", True) and _HAS_DIRECTIONAL:
+    # Power Spectral Density
+    if preprocess_options.get("save_psd_analysis", False) or preprocess_options.get("psd_analysis", {}).get("enabled", False):
         try:
-            # reshape out_mat into trajectories (N, T, D)
-            try:
-                T = out_mat.shape[0] // output_dim
-                N = out_mat.shape[1] if out_mat.ndim == 2 else 1
-                trajectories = np.stack([out_mat[:, i].reshape(T, output_dim) for i in range(N)], axis=0)
-            except Exception:
-                # fallback if out_mat already in (N, T, D) form or transposed
-                try:
-                    trajectories = out_mat.T.reshape(N, T, output_dim)
-                except Exception:
-                    # as a final fallback, try to call plotting reshaping helper if present
-                    trajectories = None
+            # sampling frequency: prefer simulation_freq_hz then control_freq_hz, else fall back to 1.0
+            exp = config.get("experiment", {}) if isinstance(config, dict) else getattr(config, "experiment", {}) or {}
+            ctrl_freq = exp.get("control_freq_hz") or exp.get("control_freq") or None
+            fs = ctrl_freq
 
-            if trajectories is not None:
-                # allow passing options via preprocess_options["directional_diagnostics"]
-                dir_opts = preprocess_options.get("directional_diagnostics", {}) or {}
-                crop_bound = float(dir_opts.get("crop_bound", 5.0))
-                max_points = int(dir_opts.get("max_points_plot", 2000))
-                # run and save plots in viz_root/<prefix>_<now_str>/
-                try:
-                    run_directional_diagnostics(
-                        trajectories=trajectories,
-                        out_dir=str(viz_root),
-                        now_str=now_str,
-                        prefix="directional",
-                        crop_bound=crop_bound,
-                        max_points_plot=max_points,
-                        verbose=verbose,
-                    )
-                except Exception as e:
-                    if verbose:
-                        print(f"[preprocess_data] Warning: directional diagnostics failed: {e}")
-            else:
-                if verbose:
-                    print("[preprocess_data] Could not reshape trajectories for directional diagnostics; skipping.")
-        except Exception as e:
-            if verbose:
-                print(f"[preprocess_data] Warning: directional diagnostics integration failed: {e}")
+            # allow user to specify which raw columns to analyze via preprocess_options.psd_analysis.columns (list)
+            psd_opts = preprocess_options.get("psd_analysis", {}) or {}
+            cols = psd_opts.get("columns", None)
+            max_cols = int(psd_opts.get("max_columns", 7))
 
-    # NEW: advanced visualizations driven by Hydra/config
-    try:
-        if preprocess_options.get("save_advanced_visualizations", True):
+            N_total = len(data)
+            # use the same viz_root so PSD output is colocated
             try:
-                # call the unified diagnostics exporter which delegates to plot_advanced_visualizations
-                diag_res = export_diagnostics(
-                    in_mat=in_mat,
-                    out_mat=out_mat,
-                    config=config,
-                    preprocess_options=preprocess_options,
-                    output_dir=preprocess_dir,
+                psd_res = plot_power_spectral_density(
+                    raw_data=data,
+                    out_dir=str(viz_root),
                     now_str=now_str,
-                    output_dim=output_dim,
-                    formats=("png",),
-                    include_curvature=True,
-                    overwrite=False,
-                    verbose=verbose,
-                    alignment_index=init_horizon,
+                    sampling_freq=fs,
+                    dims=cols,
+                    max_dims=max_cols,
+                    nperseg=0.8*N_total,
+                    show_log_freq=psd_opts.get("log_freq", True),
                 )
                 if verbose:
-                    print("[preprocess_data] export_diagnostics result keys:", list(diag_res.get("saved", {}).keys()))
+                    print(f"[preprocess_data] PSD analysis saved: {psd_res.get('saved', [])}")
+                log["step_results"].append({"psd_analysis": psd_res})
             except Exception as e:
                 if verbose:
-                    print(f"[preprocess_data] Warning: advanced visualizations failed: {e}")
-    except Exception:
-        # defensive: preprocess_options may not be dict-like
-        pass
+                    print(f"[preprocess_data] Warning: PSD analysis failed: {e}")
+                log["step_results"].append({"psd_analysis_error": str(e)})
+        except Exception as e:
+            if verbose:
+                print(f"[preprocess_data] Warning: PSD integration failed: {e}")
 
+    # Directional informatoin
+    if preprocess_options.get("save_directional_diagnostics", False) and _HAS_DIRECTIONAL:
+        # reshape out_mat into trajectories (N, T, D)
+        try:
+            T = out_mat.shape[0] // output_dim
+            N = out_mat.shape[1] if out_mat.ndim == 2 else 1
+            trajectories = np.stack([out_mat[:, i].reshape(T, output_dim) for i in range(N)], axis=0)
+        except Exception:
+            # fallback if out_mat already in (N, T, D) form or transposed
+            try:
+                trajectories = out_mat.T.reshape(N, T, output_dim)
+            except Exception:
+                # as a final fallback, try to call plotting reshaping helper if present
+                trajectories = None
+
+        if trajectories is not None:
+            # allow passing options via preprocess_options["directional_diagnostics"]
+            dir_opts = preprocess_options.get("directional_diagnostics", {}) or {}
+            crop_bound = float(dir_opts.get("crop_bound", 5.0))
+            max_points = int(dir_opts.get("max_points_plot", 2000))
+            # run and save plots in viz_root/<prefix>_<now_str>/
+            try:
+                run_directional_diagnostics(
+                    trajectories=trajectories,
+                    out_dir=str(viz_root),
+                    now_str=now_str,
+                    prefix="directional",
+                    crop_bound=crop_bound,
+                    max_points_plot=max_points,
+                    verbose=verbose,
+                )
+            except Exception as e:
+                if verbose:
+                    print(f"[preprocess_data] Warning: directional diagnostics failed: {e}")
+        else:
+            if verbose:
+                print("[preprocess_data] Could not reshape trajectories for directional diagnostics; skipping.")
+
+    # advanced plots
+    if preprocess_options.get("save_advanced_visualizations", True):
+        try:
+            # call the unified diagnostics exporter which delegates to plot_advanced_visualizations
+            diag_res = export_diagnostics(
+                in_mat=in_mat,
+                out_mat=out_mat,
+                config=config,
+                preprocess_options=preprocess_options,
+                output_dir=preprocess_dir,
+                now_str=now_str,
+                output_dim=output_dim,
+                formats=("png",),
+                include_curvature=True,
+                overwrite=False,
+                verbose=verbose,
+                alignment_index=init_horizon,
+            )
+            if verbose:
+                print("[preprocess_data] export_diagnostics result keys:", list(diag_res.get("saved", {}).keys()))
+        except Exception as e:
+            if verbose:
+                print(f"[preprocess_data] Warning: advanced visualizations failed: {e}")
+
+    # ------------------------------------------------------------------------------
+    # Saving
+    # ------------------------------------------------------------------------------
     # Processed data to be returned / saved (we keep numeric matrices as-is)
     processed_data = {
         "input_matrix": in_mat,
