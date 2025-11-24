@@ -26,5 +26,5 @@ verbose: true
 # mode: "config" -> use name below
 # mode: "interactive" -> show console menu at runtime
 experiment:
-  name: "ClosedLoopPrediction"  # name of the experiment class to run (e.g. DeePCprediction, ClosedLoopPrediction, BaseDroneExperiment)
+  name: "PreProcess"  # name of the experiment class to run (e.g. DeePCprediction, ClosedLoopPrediction, BaseDroneExperiment)
 

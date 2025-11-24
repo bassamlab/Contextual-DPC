@@ -1,10 +1,8 @@
-
 import datetime
 from pathlib import Path
 import numpy as np
 import yaml
 import os
-from typing import Any
 
 from .matrix_ops import (
     make_input_output_matrices,
@@ -21,22 +19,11 @@ from .plotting import (
     _safe_cfg_name,
     plot_power_spectral_density,  # NEW import for PSD analysis
 )
+from .directional_diagnostics import run_directional_diagnostics
 
-try:
-    from .directional_diagnostics import run_directional_diagnostics
-    _HAS_DIRECTIONAL = True
-except Exception:
-    run_directional_diagnostics = None  # type: ignore
-    _HAS_DIRECTIONAL = False
+from omegaconf import OmegaConf
 
-try:
-    from omegaconf import OmegaConf
-    _HAS_OMEGACONF = True
-except Exception:
-    OmegaConf = None
-    _HAS_OMEGACONF = False
-
-
+# todo remove this feature, as the metadata returned from filtering should be compact
 def _compact_filter_summary(filter_metadata: dict, keep_preview: int = 20, include_kept_indices: bool = False):
     if not filter_metadata:
         return None
@@ -55,60 +42,6 @@ def _compact_filter_summary(filter_metadata: dict, keep_preview: int = 20, inclu
         summary["removed_indices_preview"] = removed[:keep_preview]
     return summary
 
-
-def _to_plain_python(obj: Any) -> Any:
-    """
-    Recursively convert common non-serializable objects into plain Python primitives
-    suitable for yaml.safe_dump:
-      - OmegaConf containers -> dict/list (resolved)
-      - numpy arrays -> lists
-      - numpy scalars -> native scalars
-      - pathlib.Path -> str
-      - datetime -> isoformat string
-      - dict/list/tuple -> recursively convert
-    """
-    # If OmegaConf is available and this is an OmegaConf config, convert via to_container.
-    try:
-        if _HAS_OMEGACONF and OmegaConf.is_config(obj):
-            # to_container returns nested python dicts/lists; resolve interpolations
-            obj = OmegaConf.to_container(obj, resolve=True)
-    except Exception:
-        # if OmegaConf fails for any reason fall back to recursive conversion below
-        pass
-
-    # numpy array -> list
-    if isinstance(obj, np.ndarray):
-        return _to_plain_python(obj.tolist())
-
-    # numpy scalar -> native Python value
-    if isinstance(obj, (np.integer, np.floating, np.bool_)):
-        return obj.item()
-
-    # pathlib.Path -> str
-    if isinstance(obj, Path):
-        return str(obj)
-
-    # dict-like
-    if isinstance(obj, dict):
-        out = {}
-        for k, v in obj.items():
-            # ensure keys are strings
-            out_key = k if isinstance(k, str) else str(k)
-            out[out_key] = _to_plain_python(v)
-        return out
-
-    # lists/tuples -> list
-    if isinstance(obj, (list, tuple)):
-        return [_to_plain_python(x) for x in obj]
-
-    # datetimes -> ISO string
-    if isinstance(obj, (datetime.date, datetime.datetime)):
-        return obj.isoformat()
-
-    # fallback: basic Python types (int/float/str/bool/None) are fine
-    return obj
-
-
 def preprocess_data(
     raw_data: np.ndarray,
     config: dict,
@@ -120,6 +53,10 @@ def preprocess_data(
 ) -> tuple:
     # Setting parameters
     controller = config["controller"]
+    preprocess_conf = controller.get("preprocess", {}) or {}
+    preprocess_options = dict(controller.get("preprocess_options", {}) or {})
+
+    # General preprocess settings
     num_inputs = int(controller["num_inputs"])
     num_outputs = int(controller["num_outputs"])
     pred_horizon = int(controller["prediction_horizon"])
@@ -127,36 +64,9 @@ def preprocess_data(
     normalization = bool(controller.get("normalization", False))
     alignment = bool(controller.get("alignment", False))
     control_affine = bool(controller.get("control_affine", False))
-    preprocess_conf = controller.get("preprocess", {}) or {}
-    preprocess_options = controller.get("preprocess_options", {}) or {}
-    verbose = preprocess_options.get("preprocess_verbose", False) or verbose
 
-    # todo fix this that this is defined by preprocess and preprocess_options
-    exportable_preprocess_options = [
-        "show_progress",
-        "seed",
-        "num_workers",
-        "target_avg_bucket_size",
-        "save_preprocess_plots",
-        "plot_distribution",
-        "enable_rehash",
-        "rehash_threshold",
-        "rehash_threshold_second",
-        "rehash_bins",
-        "rehash_skip_shrink_abs",
-        "rehash_skip_shrink_ratio",
-        "debug_buckets",
-        "debug_hashing",
-        "debug_rehash",
-        # allow the advanced visuals toggle to be exported too
-        "save_advanced_visualizations",
-        "use_tsne_for_embedding",
-        # optional directional diagnostics settings
-        "directional_diagnostics",
-        # optional PSD settings
-        "psd_analysis",
-    ]
-    preprocess_options_export = {k: preprocess_options[k] for k in exportable_preprocess_options if k in preprocess_options}
+    # Setting verbose
+    verbose = preprocess_options.get("preprocess_verbose", False) or verbose
 
     log = {
         "timestamp": str(datetime.datetime.utcnow().isoformat()),
@@ -173,10 +83,10 @@ def preprocess_data(
         "step_results": [],
     }
 
-    data = np.copy(raw_data[:, 2:]) #Dropping first two coloms of the dataset (dataset specific)
+    data = np.copy(raw_data[:, 2:])  # Dropping first two columns of the dataset (dataset specific)
 
     # ------------------------------------------------------------------------------
-    # hankel matrix initialization and control affine setting
+    # Hankel matrix initialization and control affine setting
     # ------------------------------------------------------------------------------
     if control_affine:
         output_dim = num_outputs + num_inputs
@@ -227,11 +137,12 @@ def preprocess_data(
             in_mat, out_mat, in_mean, in_std, out_mean, out_std = normalize_data(
                 in_mat, out_mat, init_horizon, num_inputs, output_dim
             )
+        # convert numpy arrays to lists explicitly (no generic conversion helper)
         normalization_stats = {
-            "input_mean": _to_plain_python(in_mean.tolist()),
-            "input_std": _to_plain_python(in_std.tolist()),
-            "output_mean": _to_plain_python(out_mean.tolist()),
-            "output_std": _to_plain_python(out_std.tolist()),
+            "input_mean": in_mean.tolist(),
+            "input_std": in_std.tolist(),
+            "output_mean": out_mean.tolist(),
+            "output_std": out_std.tolist(),
         }
         log["pipeline"].append("normalization")
         log["step_results"].append({"normalization_stats": normalization_stats})
@@ -269,14 +180,10 @@ def preprocess_data(
         })
 
         if preprocess_options.get("save_preprocess_plots", True) and filter_metadata is not None:
-            try:
-                compact = _compact_filter_summary(filter_metadata, keep_preview=20, include_kept_indices=False)
-                dm_path = os.path.join(out_dir, f"distance_metadata_compact_{now_str}.yaml")
-                with open(dm_path, "w") as f:
-                    yaml.safe_dump(_to_plain_python(compact), f, sort_keys=False)
-            except Exception:
-                if verbose:
-                    print("[preprocess_data] Warning: could not write distance_metadata_compact yaml")
+            compact = _compact_filter_summary(filter_metadata, keep_preview=20, include_kept_indices=False)
+            dm_path = os.path.join(out_dir, f"distance_metadata_compact_{now_str}.yaml")
+            with open(dm_path, "w") as f:
+                yaml.safe_dump(compact, f, sort_keys=False)
 
     # ------------------------------------------------------------------------------
     # Creating save directory
@@ -318,8 +225,7 @@ def preprocess_data(
                 alignment_index=init_horizon,
             )
         except Exception as e:
-            if verbose:
-                print(f"[preprocess_data] Warning: plotting failed: {e}")
+            if verbose: print(f"[preprocess_data] Warning: plotting failed: {e}")
 
     # Power Spectral Density
     if preprocess_options.get("save_psd_analysis", False) or preprocess_options.get("psd_analysis", {}).get("enabled", False):
@@ -358,8 +264,8 @@ def preprocess_data(
             if verbose:
                 print(f"[preprocess_data] Warning: PSD integration failed: {e}")
 
-    # Directional informatoin
-    if preprocess_options.get("save_directional_diagnostics", False) and _HAS_DIRECTIONAL:
+    # Directional information
+    if preprocess_options.get("save_directional_diagnostics", False):
         # reshape out_mat into trajectories (N, T, D)
         try:
             T = out_mat.shape[0] // output_dim
@@ -428,9 +334,9 @@ def preprocess_data(
         "input_matrix": in_mat,
         "output_matrix": out_mat,
         "normalization_stats": normalization_stats,
-        "preprocess_config": _to_plain_python(preprocess_conf),
+        "preprocess_config": preprocess_conf,
         "preprocess_params": log["params"],
-        "preprocess_options": _to_plain_python(preprocess_options),
+        "preprocess_options": preprocess_options,
         "history": log,
     }
 
@@ -444,28 +350,24 @@ def preprocess_data(
                 if verbose:
                     print("[preprocess_data] Warning: saving npy failed")
         if "yaml" in save_paths:
-            # Build a clean, plain-Python manifest for YAML
+            # Build a clean manifest for YAML (we export the preprocess_options as provided in the YAML config;
             export_manifest = {
-                "preprocessing": _to_plain_python(preprocess_conf),
-                "preprocess_options": _to_plain_python(preprocess_options_export),
-                "preprocess_summary": _to_plain_python({
+                "preprocessing": OmegaConf.to_container(preprocess_conf, resolve=True, enum_to_str=True),
+                "preprocess_options": preprocess_options,
+                "preprocess_summary": {
                     "normalization_stats": normalization_stats,
-                    "filter_summary": _to_plain_python(_compact_filter_summary(filter_metadata)),
+                    "filter_summary": _compact_filter_summary(filter_metadata),
                     "params": log["params"],
                     "created": now_str,
-                }),
+                },
             }
             if preprocess_options.get("save_full_preprocess_log", False):
-                export_manifest["preprocess_debug"] = _to_plain_python({
+                export_manifest["preprocess_debug"] = {
                     "full_history": log,
                     "full_filter_metadata": filter_metadata,
-                })
+                }
 
-            try:
-                with open(save_paths["yaml"], "w") as f:
-                    yaml.safe_dump(export_manifest, f, sort_keys=False)
-            except Exception:
-                if verbose:
-                    print("[preprocess_data] Warning: saving yaml failed")
+            with open(save_paths["yaml"], "w") as f:
+                yaml.safe_dump(export_manifest, f, sort_keys=False)
 
     return processed_data, log

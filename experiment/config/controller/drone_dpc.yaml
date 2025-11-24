@@ -66,11 +66,9 @@ alignment_conf:
 control_affine: false
 persistently_exciting: false #wierd setting
 
-# General pipeline settings
+# Mandatory preprocessing settings
 preprocess:
   remove_duplicates: false
-  save_preprocess_plots: true
-  plot_distribution: true
   filter_similar_paths:
     enabled: false
     method: "orthogonal"
@@ -83,40 +81,41 @@ preprocess:
     max_sample_buckets: 500
 
   # rehash settings
-  rehash_threshold: 50
-  rehash_threshold_second: 50
-  rehash_bins: 100
-
-  # hashing overrides (optional)
+  hashing:
+    rehash_threshold: 50
+    rehash_threshold_second: 50
+    rehash_bins: 100
+    target_avg_bucket_size: 20
+    ratio_bins_per: 64
+    merge_small_buckets_below: 10
+    enable_rehash: true
+    rehash_skip_shrink_abs: 2
+    rehash_skip_shrink_ratio: 0.05
+    rehash_skip_unchanged: true
+    show_progress: true
+    seed: 42
+  # hashing overrides
   ratio_bins_per: 64            # explicit control over hash discretization (higher -> finer)
   target_avg_bucket_size: 20
 
 # Non-mandatory runtime options (do not need to match saved preprocessed data)
 preprocess_options:
-  save_preprocess_plots: true
+  # visualizations and debug
+  preprocess_verbose: true
+  save_preprocess_plots: false
+  save_psd_analysis: false
+  save_directional_diagnostics: false
+  save_advanced_visualizations: false
   plot_distribution: true
+
+  # Processing
   num_workers: 24
-  target_avg_bucket_size: 20
-  ratio_bins_per: 64
-  merge_small_buckets_below: 10
-  enable_rehash: true
-  rehash_threshold: 50
-  rehash_threshold_second: 50
-  rehash_bins: 100
-  rehash_skip_shrink_abs: 2
-  rehash_skip_shrink_ratio: 0.05
-  rehash_skip_unchanged: true
-  show_progress: true
-  seed: 42
 
   # Debug
   debug_buckets: false
   debug_hashing: false
   debug_rehash: false
   save_full_preprocess_log: false
-
-# Which parts must match between saved preprocessed data and current config?
-preprocess_match_scope: "mandatory"
 
 # debug flags #todo update these to be more specific
 debug: false

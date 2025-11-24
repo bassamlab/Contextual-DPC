@@ -41,7 +41,7 @@ import numpy as np
 import matplotlib.pyplot as plt
 import seaborn as sns
 
-import plotting
+from .plotting import save_hist_with_crops
 
 sns.set(style="whitegrid", context="notebook")
 
@@ -351,13 +351,13 @@ def run_directional_diagnostics(
             res["metrics"]["elevation_stats"] = stats_el
             try:
                 # treat elevation like a linear quantity in degrees for histogram helper
-                plotting.save_hist_with_crops(np.degrees(el.ravel()), out_root, f"{prefix}_elevation_deg_hist", bins=40, percentage=True, bound=5.0, xlabel="elevation (deg)", title="Elevation distribution (deg)")
+                save_hist_with_crops(np.degrees(el.ravel()), out_root, f"{prefix}_elevation_deg_hist", bins=40, percentage=True, bound=5.0, xlabel="elevation (deg)", title="Elevation distribution (deg)")
                 res["saved"].setdefault("elevation_hist", []).append(str(out_root / f"{prefix}_elevation_deg_hist.png"))
             except Exception:
                 pass
 
         # Save speed histogram (percentage + cropped)
-        plotting.save_hist_with_crops(speed.ravel(), out_root, f"{prefix}_step_speed_hist", bins=50, percentage=True, bound=crop_bound, xlabel="step speed (m per step)", title="Per-step speed distribution (percentage)")
+        save_hist_with_crops(speed.ravel(), out_root, f"{prefix}_step_speed_hist", bins=50, percentage=True, bound=crop_bound, xlabel="step speed (m per step)", title="Per-step speed distribution (percentage)")
         res["saved"].setdefault("speed_hist", []).append(str(out_root / f"{prefix}_step_speed_hist.png"))
 
         # Save circular-variance summary as text file
