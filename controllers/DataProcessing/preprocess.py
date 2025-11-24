@@ -1,3 +1,4 @@
+# Updated preprocess.py — integration point for directional diagnostics
 import datetime
 from pathlib import Path
 import numpy as np
@@ -14,6 +15,15 @@ from .matrix_ops import (
 )
 from .hash_filtering import filter_similar_paths
 from .plotting import plot_advanced_visualizations, export_diagnostics, plot_preprocess_results, _safe_cfg_name
+
+# New import: directional diagnostics runner
+# Make sure DataProcessing/directional_diagnostics.py exists and is importable
+try:
+    from .directional_diagnostics import run_directional_diagnostics
+    _HAS_DIRECTIONAL = True
+except Exception:
+    run_directional_diagnostics = None  # type: ignore
+    _HAS_DIRECTIONAL = False
 
 # OmegaConf is optional; if present use it to convert DictConfig -> plain containers.
 try:
@@ -135,6 +145,8 @@ def preprocess_data(
         # allow the advanced visuals toggle to be exported too
         "save_advanced_visualizations",
         "use_tsne_for_embedding",
+        # optional directional diagnostics settings
+        "directional_diagnostics",
     ]
     preprocess_options_export = {k: preprocess_options[k] for k in exportable_preprocess_options if k in preprocess_options}
 
@@ -281,6 +293,49 @@ def preprocess_data(
         except Exception as e:
             if verbose:
                 print(f"[preprocess_data] Warning: plotting failed: {e}")
+
+    # NEW: directional diagnostics integration (focuses on directional unevenness)
+    # Run after viz_root exists so all outputs go into the same visualizations folder.
+    if preprocess_options.get("save_directional_diagnostics", True) and _HAS_DIRECTIONAL:
+        try:
+            # reshape out_mat into trajectories (N, T, D)
+            try:
+                T = out_mat.shape[0] // output_dim
+                N = out_mat.shape[1] if out_mat.ndim == 2 else 1
+                trajectories = np.stack([out_mat[:, i].reshape(T, output_dim) for i in range(N)], axis=0)
+            except Exception:
+                # fallback if out_mat already in (N, T, D) form or transposed
+                try:
+                    trajectories = out_mat.T.reshape(N, T, output_dim)
+                except Exception:
+                    # as a final fallback, try to call plotting reshaping helper if present
+                    trajectories = None
+
+            if trajectories is not None:
+                # allow passing options via preprocess_options["directional_diagnostics"]
+                dir_opts = preprocess_options.get("directional_diagnostics", {}) or {}
+                crop_bound = float(dir_opts.get("crop_bound", 5.0))
+                max_points = int(dir_opts.get("max_points_plot", 2000))
+                # run and save plots in viz_root/<prefix>_<now_str>/
+                try:
+                    run_directional_diagnostics(
+                        trajectories=trajectories,
+                        out_dir=str(viz_root),
+                        now_str=now_str,
+                        prefix="directional",
+                        crop_bound=crop_bound,
+                        max_points_plot=max_points,
+                        verbose=verbose,
+                    )
+                except Exception as e:
+                    if verbose:
+                        print(f"[preprocess_data] Warning: directional diagnostics failed: {e}")
+            else:
+                if verbose:
+                    print("[preprocess_data] Could not reshape trajectories for directional diagnostics; skipping.")
+        except Exception as e:
+            if verbose:
+                print(f"[preprocess_data] Warning: directional diagnostics integration failed: {e}")
 
     # NEW: advanced visualizations driven by Hydra/config
     try:

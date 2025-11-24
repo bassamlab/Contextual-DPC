@@ -1,4 +1,5 @@
 # Updated plotting.py - comprehensive, robust visualizations (save all informative plots)
+# Added: automatic generation of cropped distribution plots (±5 bounds) for all histogram-like visuals.
 import os
 import numpy as np
 import matplotlib.pyplot as plt
@@ -25,6 +26,114 @@ except Exception:
     sch = None
     _HAS_SCIPY = False
 
+# ---------------------------
+# Helper: save histogram + cropped version
+# ---------------------------
+def save_hist_with_crops(
+    data: np.ndarray,
+    out_path: Path,
+    base_name: str,
+    bins: int = 40,
+    percentage: bool = True,
+    bound: float = 5.0,
+    logscale: bool = False,
+    xlabel: str = "",
+    ylabel: str = "percentage (%)",
+    title: Optional[str] = None,
+):
+    """
+    Save a histogram for `data` and additionally a cropped histogram restricted to +/-bound.
+    Both histograms use percentage weighting (if percentage=True) so they are comparable across datasets.
+    - If data is all non-negative (e.g., distances) the cropped lower bound will be 0 instead of -bound.
+    - The cropped histogram includes only the values within the crop bounds for visualization,
+      but percentage weights are computed relative to the entire dataset (so bars show % of total).
+    """
+    data = np.asarray(data).ravel()
+    if data.size == 0:
+        return []
+
+    saved = []
+    # full histogram
+    weights_full = None
+    if percentage:
+        weights_full = np.ones_like(data) / float(data.size) * 100.0
+        ylabel_full = ylabel
+    else:
+        ylabel_full = "count"
+
+    fig, ax = plt.subplots(figsize=(6, 4))
+    if logscale:
+        # avoid zeros
+        positive = data[data > 0]
+        if positive.size > 0:
+            bins_log = np.logspace(np.log10(max(positive.min(), 1e-12)), np.log10(positive.max() + 1e-12), bins)
+            ax.hist(data + 1e-12, bins=bins_log, weights=weights_full, color="tab:green", alpha=0.9)
+            ax.set_xscale("log")
+        else:
+            ax.hist(data, bins=bins, weights=weights_full, color="tab:green", alpha=0.9)
+    else:
+        ax.hist(data, bins=bins, weights=weights_full, color="tab:green", alpha=0.9)
+
+    ax.set_xlabel(xlabel or "value")
+    ax.set_ylabel(ylabel_full)
+    if title:
+        ax.set_title(title)
+    plt.tight_layout()
+    p_full = out_path / f"{base_name}.png"
+    fig.savefig(p_full, dpi=150)
+    plt.close(fig)
+    saved.append(str(p_full))
+
+    # determine crop bounds depending on sign of data
+    if np.any(data < 0):
+        low = -abs(bound)
+        high = abs(bound)
+    else:
+        low = 0.0
+        high = abs(bound)
+
+    # create cropped histogram (values inside [low, high])
+    crop_mask = (data >= low) & (data <= high)
+    data_cropped = data[crop_mask]
+    if data_cropped.size == 0:
+        # nothing in range, still save an empty indicator plot
+        fig2, ax2 = plt.subplots(figsize=(6, 4))
+        ax2.text(0.5, 0.5, f"No data in [{low}, {high}]", ha="center", va="center")
+        ax2.set_title(f"Cropped {base_name} [{low}, {high}]")
+        plt.tight_layout()
+        p_crop = out_path / f"{base_name}_crop_{low}_{high}.png"
+        fig2.savefig(p_crop, dpi=150)
+        plt.close(fig2)
+        saved.append(str(p_crop))
+        return saved
+
+    # Use same percentage weighting relative to whole dataset (so cropped bars show % of total)
+    weights_cropped = np.ones_like(data_cropped) / float(data.size) * 100.0
+
+    fig3, ax3 = plt.subplots(figsize=(6, 4))
+    if logscale:
+        positive = data_cropped[data_cropped > 0]
+        if positive.size > 0:
+            bins_log = np.logspace(np.log10(max(positive.min(), 1e-12)), np.log10(positive.max() + 1e-12), bins)
+            ax3.hist(data_cropped + 1e-12, bins=bins_log, weights=weights_cropped, color="tab:green", alpha=0.9)
+            ax3.set_xscale("log")
+        else:
+            ax3.hist(data_cropped, bins=bins, weights=weights_cropped, color="tab:green", alpha=0.9)
+    else:
+        ax3.hist(data_cropped, bins=bins, weights=weights_cropped, color="tab:green", alpha=0.9)
+
+    ax3.set_xlim(low, high)
+    ax3.set_xlabel(xlabel or "value")
+    ax3.set_ylabel(ylabel)
+    title_crop = title + f" (cropped [{low}, {high}])" if title else f"Cropped histogram [{low}, {high}]"
+    ax3.set_title(title_crop)
+    plt.tight_layout()
+    p_crop = out_path / f"{base_name}_crop_{low}_{high}.png"
+    fig3.savefig(p_crop, dpi=150)
+    plt.close(fig3)
+    saved.append(str(p_crop))
+    return saved
+
 # --- Helper plotting functions (kept compatible with previous names) ---
 def plot_trajectories(matrix, num_outputs, output_dir, fname="trajectories_aligned.png", alignment_index: Optional[int] = None):
     if matrix is None or matrix.size == 0:
@@ -50,7 +159,7 @@ def plot_trajectories(matrix, num_outputs, output_dir, fname="trajectories_align
     plt.savefig(save_path, dpi=150)
     plt.close(fig)
 
-def plot_preprocessing_distribution(matrix, num_outputs, output_dir, fname="endpoint_distribution.png", log_color: bool = True):
+def plot_preprocessing_distribution(matrix, num_outputs, output_dir, fname="endpoint_distribution.png", log_color: bool = True, crop_bound: float = 5.0):
     if matrix is None or matrix.size == 0:
         return
     T = matrix.shape[0] // num_outputs
@@ -69,33 +178,46 @@ def plot_preprocessing_distribution(matrix, num_outputs, output_dir, fname="endp
         plt.xlabel("Endpoint X (m)"); plt.ylabel("Endpoint Y (m)"); plt.title("Endpoint Distribution (XY)")
         cbar = plt.colorbar(label="count (log scale)" if log_color else "count")
         os.makedirs(output_dir, exist_ok=True)
-        plt.savefig(os.path.join(output_dir, fname), dpi=150)
+        p_full = Path(output_dir) / fname
+        plt.savefig(p_full, dpi=150)
+        plt.close()
+
+        # save cropped 2D histogram centered at 0 with bounds +/- crop_bound (use meters)
+        plt.figure(figsize=(6,5))
+        try:
+            if log_color:
+                from matplotlib.colors import LogNorm
+                h = plt.hist2d(endpoints[:,0], endpoints[:,1], bins=40, range=[[-crop_bound, crop_bound], [-crop_bound, crop_bound]], cmap="Blues", norm=LogNorm())
+            else:
+                h = plt.hist2d(endpoints[:,0], endpoints[:,1], bins=40, range=[[-crop_bound, crop_bound], [-crop_bound, crop_bound]], cmap="Blues")
+            plt.xlim(-crop_bound, crop_bound); plt.ylim(-crop_bound, crop_bound)
+            plt.xlabel("Endpoint X (m)"); plt.ylabel("Endpoint Y (m)")
+            plt.title(f"Endpoint Distribution (XY) cropped ±{crop_bound} m")
+            cbar = plt.colorbar(h[3], label="count (log scale)" if log_color else "count")
+            p_crop = Path(output_dir) / f"{fname.rstrip('.png')}_crop_{-crop_bound}_{crop_bound}.png"
+            plt.tight_layout(); plt.savefig(p_crop, dpi=150); plt.close()
+        except Exception:
+            # fallback: nothing
+            pass
     else:
         plt.text(0.5, 0.5, "Not enough endpoint dims for XY distribution", ha="center")
         os.makedirs(output_dir, exist_ok=True)
         plt.savefig(os.path.join(output_dir, fname), dpi=150)
-    plt.close()
+        plt.close()
 
-def plot_distance_histogram(metadata: Dict[str, Any], output_dir: str, fname="distance_histogram.png", show_percentage: bool = True):
+def plot_distance_histogram(metadata: Dict[str, Any], output_dir: str, fname="distance_histogram.png", show_percentage: bool = True, crop_bound: float = 5.0):
     os.makedirs(output_dir, exist_ok=True)
-    save_path = os.path.join(output_dir, fname)
+    save_path = Path(output_dir) / fname
     if metadata is None:
         return
+    saved_paths = []
     if "dvals" in metadata and metadata["dvals"] is not None:
         dvals = np.asarray(metadata["dvals"])
         if dvals.size == 0:
             return
-        plt.figure(figsize=(6,4))
-        if show_percentage:
-            weights = np.ones_like(dvals) / float(dvals.size) * 100.0
-            plt.hist(dvals, bins=40, color="tab:blue", alpha=0.7, weights=weights)
-            plt.ylabel("percentage (%)")
-        else:
-            plt.hist(dvals, bins=40, color="tab:blue", alpha=0.7)
-            plt.ylabel("count")
-        plt.xlabel("Pairwise Distance (m)"); plt.title("Pairwise Distance Histogram")
-        plt.tight_layout(); plt.savefig(save_path, dpi=150); plt.close()
-        return
+        # use helper that saves both full and cropped versions
+        saved_paths = save_hist_with_crops(dvals, Path(output_dir), "distance_hist", bins=40, percentage=show_percentage, bound=crop_bound, xlabel="pairwise distance (m)", title="Pairwise Distance Histogram")
+        return saved_paths
     ds = metadata.get("dvals_summary", None)
     if ds:
         mean = ds.get("mean", None); std = ds.get("std", None); count = ds.get("count", None)
@@ -107,7 +229,7 @@ def plot_distance_histogram(metadata: Dict[str, Any], output_dir: str, fname="di
             txt = f"count={count}"
         plt.annotate(txt, xy=(0.5, 0.6), xycoords="axes fraction", ha="center")
         plt.tight_layout(); plt.savefig(save_path, dpi=150); plt.close()
-        return
+        return [str(save_path)]
 
 # --- Utilities ---
 def _safe_cfg_name(cfg) -> str:
@@ -232,12 +354,8 @@ def plot_advanced_visualizations(
             # histogram normalized to percentage (so it scales across datasets)
             dvals = pw[np.triu_indices_from(pw, k=1)]
             if dvals.size > 0:
-                plt.figure(figsize=(6,4))
-                weights = np.ones_like(dvals) / float(dvals.size) * 100.0
-                plt.hist(dvals, bins=40, color="tab:blue", alpha=0.7, weights=weights)
-                plt.xlabel("Pairwise distance (m)"); plt.ylabel("percentage (%)"); plt.title("Pairwise endpoint distance distribution (percentage)")
-                plt.tight_layout()
-                plt.savefig(viz_root / f"pairwise_endpoint_hist_{now_str}.png", dpi=150); plt.close()
+                # Use helper to save both full + cropped histograms
+                save_hist_with_crops(dvals, viz_root, f"pairwise_endpoint_hist_pct_{now_str}", bins=40, percentage=True, bound=5.0, xlabel="pairwise distance (m)", title="Pairwise endpoint distance distribution (percentage)")
     except Exception as e:
         if verbose: print(f"[plotting] pairwise endpoint plotting failed: {e}")
 
@@ -303,11 +421,25 @@ def plot_advanced_visualizations(
 
         ax4 = fig.add_subplot(2,2,4)
         if endpoints.shape[1] >= 2:
-            h = ax4.hist2d(endpoints[:,0], endpoints[:,1], bins=50, cmap="Blues", norm=plt.matplotlib.colors.LogNorm())
-            cbar = plt.colorbar(h[3], ax=ax4)
-            cbar.set_label("count (log scale)")
-            ax4.set_title("Endpoint distribution (XY)")
-            ax4.set_xlabel("X (m)"); ax4.set_ylabel("Y (m)")
+            try:
+                h = ax4.hist2d(endpoints[:,0], endpoints[:,1], bins=50, cmap="Blues", norm=plt.matplotlib.colors.LogNorm())
+                cbar = plt.colorbar(h[3], ax=ax4)
+                cbar.set_label("count (log scale)")
+                ax4.set_title("Endpoint distribution (XY)")
+                ax4.set_xlabel("X (m)"); ax4.set_ylabel("Y (m)")
+                # cropped endpoint 2D saved separately
+                p_crop = viz_root / f"endpoint_distribution_crop_{-5}_{5}_{now_str}.png"
+                fig2 = plt.figure(figsize=(5,4))
+                try:
+                    h2 = plt.hist2d(endpoints[:,0], endpoints[:,1], bins=50, range=[[-5,5],[-5,5]], cmap="Blues", norm=plt.matplotlib.colors.LogNorm())
+                    plt.xlim(-5,5); plt.ylim(-5,5)
+                    plt.xlabel("X (m)"); plt.ylabel("Y (m)"); plt.title("Endpoint distribution cropped ±5 m")
+                    plt.colorbar(h2[3], label="count (log scale)")
+                    fig2.tight_layout(); fig2.savefig(p_crop, dpi=150); plt.close(fig2)
+                except Exception:
+                    plt.close(fig2)
+            except Exception:
+                ax4.text(0.1, 0.5, "Endpoint 2D histogram failed")
         else:
             ax4.text(0.1, 0.5, "Not enough dims for XY endpoint plot")
         plt.tight_layout()
@@ -407,49 +539,49 @@ def plot_advanced_visualizations(
             except Exception:
                 pass
 
-        # Velocity histogram as percentage
+        # Velocity histogram as percentage (and cropped)
         if len(vel_list) > 0:
             all_vel = np.concatenate([v for v in vel_list if v.size > 0])
             if all_vel.size > 0:
-                weights = np.ones_like(all_vel) / float(all_vel.size) * 100.0
-                plt.figure(figsize=(6,4)); plt.hist(all_vel, bins=40, color="tab:orange", weights=weights); plt.title("Velocity magnitude distribution")
-                plt.xlabel("velocity (m per control step)"); plt.ylabel("percentage (%)"); plt.tight_layout()
-                plt.savefig(viz_root / f"velocity_hist_{now_str}.png", dpi=150); plt.close()
+                save_hist_with_crops(all_vel, viz_root, f"velocity_hist_pct_{now_str}", bins=40, percentage=True, bound=5.0, xlabel="velocity (m per control step)", title="Velocity magnitude distribution (percentage)")
 
-        # Curvature histogram: show linear and log-binned views with percentage
+        # Curvature histogram: show linear and log-binned views with percentage + cropped
         if len(curv_list) > 0:
             all_curv = np.concatenate([c for c in curv_list if c.size > 0])
             if all_curv.size > 0:
-                # linear percentage histogram
-                weights = np.ones_like(all_curv) / float(all_curv.size) * 100.0
-                plt.figure(figsize=(6,4)); plt.hist(all_curv, bins=40, color="tab:green", weights=weights); plt.xlabel("curvature (1/m)"); plt.ylabel("percentage (%)"); plt.title("Curvature distribution (percentage)"); plt.tight_layout()
-                plt.savefig(viz_root / f"curvature_hist_pct_{now_str}.png", dpi=150); plt.close()
-                # log-binned histogram to show tail structure
+                # linear percentage histogram + crop
+                save_hist_with_crops(all_curv, viz_root, f"curvature_hist_pct_{now_str}", bins=40, percentage=True, bound=5.0, xlabel="curvature (1/m)", title="Curvature distribution (percentage)")
+                # log-binned histogram to show tail structure (cropped by same bound where applicable)
                 positive = all_curv[all_curv > 0]
                 if positive.size > 10:
-                    bins = np.logspace(np.log10(max(positive.min(), 1e-12)), np.log10(positive.max() + 1e-12), 40)
-                    weights = np.ones_like(positive) / float(positive.size) * 100.0
-                    plt.figure(figsize=(6,4)); plt.hist(positive, bins=bins, color="tab:green", alpha=0.9, weights=weights); plt.xscale("log"); plt.xlabel("curvature (1/m) [log scale]"); plt.ylabel("percentage (%)"); plt.title("Curvature distribution (log-binned, percentage)"); plt.tight_layout()
-                    plt.savefig(viz_root / f"curvature_hist_log_pct_{now_str}.png", dpi=150); plt.close()
+                    save_hist_with_crops(positive, viz_root, f"curvature_hist_log_pct_{now_str}", bins=40, percentage=True, bound=5.0, logscale=True, xlabel="curvature (1/m) [log scale]", title="Curvature distribution (log-binned, percentage)")
 
-        # Sample velocity + curvature: show percentiles across trajectories rather than a single sample
+        # Velocity + curvature percentiles across trajectories (plot cropped bounding line for visualization clarity)
         try:
-            # velocity percentiles over time (pad speeds to length T for plotting)
             if len(vel_list) > 0:
-                # build speed matrix padded to T (first value 0)
                 speed_mat = np.vstack([np.concatenate(([0.0], v)) if v.size == (T - 1) else np.zeros(T) for v in vel_list])
                 p25 = np.percentile(speed_mat, 25, axis=0); p50 = np.percentile(speed_mat, 50, axis=0); p75 = np.percentile(speed_mat, 75, axis=0)
                 plt.figure(figsize=(6,3)); plt.plot(p50, color="k", label="median"); plt.fill_between(np.arange(T), p25, p75, color="tab:orange", alpha=0.18, label="IQR"); plt.xlabel("control step (n)"); plt.ylabel("velocity (m per step)"); plt.title("Velocity percentiles across trajectories"); plt.legend(); plt.tight_layout()
-                plt.savefig(viz_root / f"velocity_percentiles_{now_str}.png", dpi=150); plt.close()
+                # save full and cropped versions
+                p_full_v = viz_root / f"velocity_percentiles_{now_str}.png"
+                plt.savefig(p_full_v, dpi=150); plt.close()
+                # cropped y-axis to ±5 (or 0..5 if all non-negative)
+                plt.figure(figsize=(6,3)); plt.plot(p50, color="k", label="median"); plt.fill_between(np.arange(T), p25, p75, color="tab:orange", alpha=0.18, label="IQR"); plt.xlabel("control step (n)"); plt.ylabel("velocity (m per step)"); plt.title("Velocity percentiles across trajectories (cropped ±5)"); plt.ylim(0, 5); plt.legend(); plt.tight_layout()
+                p_crop_v = viz_root / f"velocity_percentiles_crop_{-5}_{5}_{now_str}.png"
+                plt.savefig(p_crop_v, dpi=150); plt.close()
             if len(curv_list) > 0:
-                # pad curvature arrays to T
                 curv_mat = np.vstack([np.pad(c, (0, max(0, T - c.size)), mode='constant') for c in curv_list])
                 p25 = np.percentile(curv_mat, 25, axis=0); p50 = np.percentile(curv_mat, 50, axis=0); p75 = np.percentile(curv_mat, 75, axis=0)
-                plt.figure(figsize=(6,3)); plt.plot(p50, color="k", label="median"); plt.fill_between(np.arange(T), p25, p75, color="tab:green", alpha=0.18, label="IQR"); plt.xlabel("control step (n)"); plt.ylabel("curvature (1/m)"); plt.title("Curvature percentiles across trajectories"); 
+                plt.figure(figsize=(6,3)); plt.plot(p50, color="k", label="median"); plt.fill_between(np.arange(T), p25, p75, color="tab:green", alpha=0.18, label="IQR"); plt.xlabel("control step (n)"); plt.ylabel("curvature (1/m)"); plt.title("Curvature percentiles across trajectories");
                 if alignment_index is not None:
                     plt.axvline(alignment_index, color='red', linestyle='--', label="alignment index")
                 plt.legend(); plt.tight_layout()
-                plt.savefig(viz_root / f"curvature_percentiles_{now_str}.png", dpi=150); plt.close()
+                p_full_c = viz_root / f"curvature_percentiles_{now_str}.png"
+                plt.savefig(p_full_c, dpi=150); plt.close()
+                # cropped Y axis to 0..5 (or symmetric if negatives present)
+                plt.figure(figsize=(6,3)); plt.plot(p50, color="k", label="median"); plt.fill_between(np.arange(T), p25, p75, color="tab:green", alpha=0.18, label="IQR"); plt.xlabel("control step (n)"); plt.ylabel("curvature (1/m)"); plt.title("Curvature percentiles across trajectories (cropped)"); plt.ylim(0, 5); plt.legend(); plt.tight_layout()
+                p_crop_c = viz_root / f"curvature_percentiles_crop_{0}_{5}_{now_str}.png"
+                plt.savefig(p_crop_c, dpi=150); plt.close()
         except Exception:
             pass
 
@@ -462,13 +594,8 @@ def plot_advanced_visualizations(
             vals = trajectories[:, :, d].reshape(-1)
             if vals.size == 0:
                 continue
-            # show percentage histogram
-            weights = np.ones_like(vals) / float(vals.size) * 100.0
-            plt.figure(figsize=(6,4)); plt.hist(vals, bins=50, color="tab:blue", alpha=0.8, weights=weights); 
-            mn = vals.min(); mx = vals.max(); avg = vals.mean()
-            plt.title(f"Output dim {d} histogram (pct) mean={avg:.3g} min={mn:.3g} max={mx:.3g}")
-            plt.xlabel("value (m)"); plt.ylabel("percentage (%)"); plt.tight_layout()
-            plt.savefig(viz_root / f"output_dim{d}_hist_pct_{now_str}.png", dpi=150); plt.close()
+            # save percentage histogram and cropped version using helper
+            save_hist_with_crops(vals, viz_root, f"output_dim{d}_hist_pct_{now_str}", bins=50, percentage=True, bound=5.0, xlabel="value (m)", title=f"Output dim {d} histogram (pct)")
 
         # variance over time per dimension (first 3) with min/max/mean annotation
         plt.figure(figsize=(6,4))
@@ -482,6 +609,15 @@ def plot_advanced_visualizations(
         txt = "\n".join([f"dim{d}: min={s[0]:.3g} mean={s[1]:.3g} max={s[2]:.3g}" for d, s in enumerate(stats)])
         plt.gcf().text(0.98, 0.02, txt, fontsize=7, ha="right", va="bottom", bbox=dict(facecolor="white", alpha=0.6))
         plt.tight_layout(); plt.savefig(viz_root / f"variance_over_time_{now_str}.png", dpi=150); plt.close()
+
+        # also save cropped variant for variance y-axis (0..5)
+        plt.figure(figsize=(6,4))
+        for d in range(min(output_dim, 3)):
+            var_ts = np.var(trajectories[:, :, d], axis=0)
+            plt.plot(var_ts, label=f"dim{d}")
+        plt.title("Per-dim variance over time (cropped y 0..5)"); plt.legend(); plt.xlabel("control step (n)"); plt.ylabel("variance (m^2)")
+        plt.ylim(0, 5)
+        plt.tight_layout(); plt.savefig(viz_root / f"variance_over_time_crop_0_5_{now_str}.png", dpi=150); plt.close()
     except Exception as e:
         if verbose: print(f"[plotting] per-dim hist/variance failed: {e}")
 
@@ -621,6 +757,18 @@ def plot_preprocess_results(
         plt.tight_layout()
         plt.savefig(out_dir_plots / f"endpoints_before_after_{now_str}.png", dpi=150)
         plt.close()
+
+        # also save a cropped version centered ±5 m if endpoints exist
+        if endpoints_after is not None and endpoints_after.shape[1] >= 2:
+            plt.figure(figsize=(7,6))
+            plt.hist2d(endpoints_after[:,0], endpoints_after[:,1], bins=40, range=[[-5,5],[-5,5]], cmap="Blues", norm=plt.matplotlib.colors.LogNorm())
+            plt.xlim(-5,5); plt.ylim(-5,5)
+            plt.xlabel("X (m)"); plt.ylabel("Y (m)")
+            plt.title("Endpoints after (cropped ±5 m)")
+            plt.colorbar(label="count (log scale)")
+            plt.tight_layout()
+            plt.savefig(out_dir_plots / f"endpoints_after_crop_{-5}_{5}_{now_str}.png", dpi=150)
+            plt.close()
     except Exception as e:
         if verbose:
             print(f"[plot_preprocess_results] endpoints plot failed: {e}")
@@ -656,6 +804,28 @@ def plot_preprocess_results(
         plt.tight_layout()
         plt.savefig(out_dir_plots / f"trajectories_before_after_{now_str}.png", dpi=150)
         plt.close()
+
+        # cropped trajectories overlay limited to ±5 m around origin if requested
+        try:
+            plt.figure(figsize=(8,6))
+            ax2 = plt.gca()
+            if traj_after is not None:
+                idxs = _sample_indices(traj_after.shape[0], max_samples)
+                for i in idxs:
+                    t = traj_after[i]
+                    if output_dim >= 2:
+                        mask = (t[:,0] >= -5) & (t[:,0] <= 5) & (t[:,1] >= -5) & (t[:,1] <= 5)
+                        # plot only masked segments as faded lines
+                        ax2.plot(t[mask,0], t[mask,1], color="tab:blue", alpha=0.25)
+            ax2.set_xlim(-5,5); ax2.set_ylim(-5,5)
+            ax2.set_title("Trajectories (cropped ±5 m)")
+            ax2.set_xlabel("X (m)"); ax2.set_ylabel("Y (m)")
+            plt.tight_layout()
+            plt.savefig(out_dir_plots / f"trajectories_before_after_crop_{-5}_{5}_{now_str}.png", dpi=150)
+            plt.close()
+        except Exception:
+            pass
+
     except Exception as e:
         if verbose:
             print(f"[plot_preprocess_results] trajectories overlay failed: {e}")
@@ -691,15 +861,9 @@ def plot_preprocess_results(
                 plt.savefig(out_dir_plots / f"filter_summary_counts_{now_str}.png", dpi=150)
                 plt.close()
 
-            # histogram of dvals if present
+            # histogram of dvals if present (percentage + cropped)
             if dvals is not None and dvals.size > 0:
-                weights = np.ones_like(dvals) / float(dvals.size) * 100.0
-                plt.figure(figsize=(6,4))
-                plt.hist(dvals, bins=40, color="tab:purple", alpha=0.8, weights=weights)
-                plt.xlabel("distance (m)"); plt.ylabel("percentage (%)"); plt.title("Pairwise distances used for filtering (percentage)")
-                plt.tight_layout()
-                plt.savefig(out_dir_plots / f"filter_dvals_hist_{now_str}.png", dpi=150)
-                plt.close()
+                save_hist_with_crops(dvals, out_dir_plots, f"filter_dvals_hist_{now_str}", bins=40, percentage=True, bound=5.0, xlabel="distance (m)", title="Pairwise distances used for filtering (percentage)")
     except Exception as e:
         if verbose:
             print(f"[plot_preprocess_results] filter metadata summary failed: {e}")
@@ -720,17 +884,10 @@ def plot_preprocess_results(
 
                 vals_b = _pairwise_flat_endpoints(eb)
                 vals_a = _pairwise_flat_endpoints(ea)
-                plt.figure(figsize=(8,4))
                 if vals_b is not None:
-                    weights_b = np.ones_like(vals_b) / float(vals_b.size) * 100.0
-                    plt.hist(vals_b, bins=40, alpha=0.4, label="before", color="gray", weights=weights_b)
+                    save_hist_with_crops(vals_b, out_dir_plots, f"distance_hist_before_{now_str}", bins=40, percentage=True, bound=5.0, xlabel="distance (m)", title="Pairwise endpoint distances before (percentage)")
                 if vals_a is not None:
-                    weights_a = np.ones_like(vals_a) / float(vals_a.size) * 100.0
-                    plt.hist(vals_a, bins=40, alpha=0.6, label="after", color="tab:blue", weights=weights_a)
-                plt.legend(); plt.title("Pairwise endpoint distance histogram (before vs after, percentage)"); plt.xlabel("distance (m)"); plt.ylabel("percentage (%)")
-                plt.tight_layout()
-                plt.savefig(out_dir_plots / f"distance_hist_before_after_{now_str}.png", dpi=150)
-                plt.close()
+                    save_hist_with_crops(vals_a, out_dir_plots, f"distance_hist_after_{now_str}", bins=40, percentage=True, bound=5.0, xlabel="distance (m)", title="Pairwise endpoint distances after (percentage)")
     except Exception as e:
         if verbose:
             print(f"[plot_preprocess_results] distance hist before/after failed: {e}")

@@ -7,7 +7,7 @@ num_traj: 50 # number of trajectories to sample from the data matrix
 
 #regulazation weighst
 lambda_g: 1  # Regularization weight for g
-lambda_sigma: 1e5 # Regularization weight for slack sigma
+lambda_sigma: 1e3 # Regularization weight for slack sigma
 
 #system definition
 num_outputs: 3  # length of kinematic state vector: z = [x, y, v, yaw]
@@ -39,7 +39,7 @@ q_fk:  # final state error matrix, penalty for the final state constraints: [x, 
 
 # --- sampling settings ---
 online_sampling: true
-sampling: random # Sampling method
+sampling: contextual # Sampling method
 # Settings
 path_sampling:
   distribution:
@@ -49,10 +49,10 @@ path_sampling:
   percentile_scale: 6
   clip_lower: 1.0
   clip_upper: 90.0
-  visualize_once: true
 
   # Debug
-  sampling_debug: false
+  sampling_debug: true
+  visualize_once: false # if debug is true, will only visualize one sampling instead of everything
 
 # --- Pre-processing ---
 # Data augmentation

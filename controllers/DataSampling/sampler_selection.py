@@ -51,7 +51,7 @@ def select_trajectories(
       4) False
     """
     ctrl = cfg.controller
-    debug = ctrl.path_sampling.sampling_debug #setting debug setting
+    debug = ctrl.path_sampling.sampling_debug
     _validate_shapes(
         reduced_input_matrix_past,
         reduced_output_matrix_past,
