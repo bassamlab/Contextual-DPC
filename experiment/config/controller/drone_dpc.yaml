@@ -14,7 +14,7 @@ num_outputs: 3  # length of kinematic state vector: z = [x, y, v, yaw]
 num_inputs: 4  # length of input vector: u = = [steering speed, acceleration]
 
 #prediction definition
-prediction_horizon: 10 # finite time horizon length kinematic
+prediction_horizon: 12 # finite time horizon length kinematic
 initialization_horizon: 5  # number of past inputs and outputs used for implicit state estimation
 
 # Penalty matrices
@@ -68,6 +68,8 @@ persistently_exciting: false #wierd setting
 
 # Mandatory preprocessing settings
 preprocess:
+  controller_configs: ['num_inputs','num_outputs','prediction_horizon','initialization_horizon',
+                       'normalization','alignment','control_affine'] # Mandatory controller configurations
   remove_duplicates: false
   filter_similar_paths:
     enabled: false
@@ -100,22 +102,24 @@ preprocess:
 
 # Non-mandatory runtime options (do not need to match saved preprocessed data)
 preprocess_options:
-  # visualizations and debug
-  preprocess_verbose: true
-  save_preprocess_plots: false
-  save_psd_analysis: false
-  save_directional_diagnostics: false
-  save_advanced_visualizations: false
+  # visualizations
+  save_preprocess_plots: true
+  save_psd_analysis: true
+  save_directional_diagnostics: true
+  save_advanced_visualizations: true
+  save_full_preprocess_log: false
   plot_distribution: true
 
   # Processing
   num_workers: 24
 
   # Debug
+  loading_verbose: true
+  preprocess_verbose: true
   debug_buckets: false
   debug_hashing: false
   debug_rehash: false
-  save_full_preprocess_log: false
+
 
 # debug flags #todo update these to be more specific
 debug: false
