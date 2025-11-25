@@ -13,7 +13,7 @@ random_sine_superposition:
   z_harmonics: 2
   z_slowdown: 0.6
   target_speed: 0.7
-  seed: 55
+  seed: 1234
 
 random_spherical:
   center: [0.0, 0, 0.6]
@@ -23,7 +23,7 @@ random_spherical:
   sigma: 0.2
   z_min: 0.1
   z_max: null
-  seed: 55
+  seed: 1234
 
 circular:
   radius: 0.8
@@ -35,5 +35,11 @@ DroneSuperposedPath:
 
 DronePerlinSphericalPath:
   center: [0, 0, 0.6]
-  max_radius: 0.4
-  seed: 66
+  max_radius: 1
+  seed: 105
+  omega_speed_noise_freq: 10
+  omega_r_range: [3, 6.0]
+  omega_theta_range: [3, 6.0]
+  omega_phi_range: [3, 6.0]
+  noise_mode: 'cartesian'
+  ##use_vector_noise: true # sets perlin noo
