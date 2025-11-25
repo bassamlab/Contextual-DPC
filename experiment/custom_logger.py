@@ -11,6 +11,7 @@ from typing import Optional, List
 from gym_pybullet_drones.utils.Logger import Logger
 from cycler import cycler
 import gc
+from mpl_toolkits.mplot3d import Axes3D  # noqa: F401 (needed for 3D plotting in some mpl versions)
 
 @dataclass
 class PoseEntry:
@@ -64,11 +65,6 @@ class CustomLogger(Logger):
         # tracking error entries (TrackingEntry) - kept for backward compatibility
         self.tracking_entries: List[TrackingEntry] = []
 
-    def log(self, drone: int, timestamp, state, control=np.zeros(12), extra_data=None):
-        super().log(drone, timestamp, state, control)
-        if extra_data:
-            self.stats_log(extra_data)
-
     @staticmethod
     def _to_python(val):
         # Recursively convert numpy scalars and arrays to Python types
@@ -85,6 +81,9 @@ class CustomLogger(Logger):
                 return val
         return val
 
+    # -------------------------------------------------------------------
+    #  Setup
+    # -------------------------------------------------------------------
     def add_tracked_stat(self, name):
         if name is None:
             raise ValueError("name cannot be None")
@@ -109,43 +108,16 @@ class CustomLogger(Logger):
         for n in names:
             self.add_tracked_stat(n)
 
-    def stats_log(self, data_dict=None):
-        if data_dict is None:
-            data_dict = {}
 
-        unknown_keys = []
-        event = {"timestamp": datetime.now().isoformat()}
-        for key, value in data_dict.items():
-            if key in self.tracked_stats:
-                self.stats[key].append(value)
-                event[key] = value
-            else:
-                unknown_keys.append(key)
-                event[key] = value
 
-        event = {k: self._to_python(v) for k, v in event.items()}
-        self.stats_events.append(event)
-        try:
-            self._stats_log_file.write(json.dumps(event) + "\n")
-        except Exception:
-            # file write may fail but don't let it interrupt the experiment
-            self.logger.exception("[CustomLogger] Failed to write to stats.log")
 
-        if unknown_keys:
-            warning_msg = f"[CustomLogger] Warning: Untracked stat keys provided: {unknown_keys}"
-            self.logger.warning(warning_msg)
-            print(warning_msg)
-
-    @staticmethod
-    def _flatten_dict(d, parent_key="", sep="."):
-        items = {}
-        for k, v in d.items():
-            new_key = f"{parent_key}{sep}{k}" if parent_key else k
-            if isinstance(v, dict):
-                items.update(CustomLogger._flatten_dict(v, new_key, sep=sep))
-            else:
-                items[new_key] = v
-        return items
+    # -------------------------------------------------------------------
+    #  Logging
+    # -------------------------------------------------------------------
+    def log(self, drone: int, timestamp, state, control=np.zeros(12), extra_data=None):
+        super().log(drone, timestamp, state, control)
+        if extra_data:
+            self.stats_log(extra_data)
 
     def log_summary(self, summary_dict, write_now=True):
         """
@@ -170,23 +142,16 @@ class CustomLogger(Logger):
         self._summary_written = True  # indicate that the user provided a summary (so we don't create duplicates)
         self.logger.info("[CustomLogger] Summary deferred (will be merged and written on save()).")
 
-
-    def plot_state_window(self, ax, t, states, label, idx, drones,
-                          ref_idx=None, max_timesteps=None,
-                          linewidth=2.5, color_actual='#d62728', color_ref='black', style_ref='--',
-                          fontdict=None):
-        # (unchanged plotting method...)
-        max_timesteps = max_timesteps or states.shape[2]
-        for j in range(drones):
-            ax.plot(t, states[j, idx, :max_timesteps], color=color_actual, linewidth=linewidth, label=f"drone_{j} actual")
-            if ref_idx is not None:
-                ref_vals = self.controls[j, ref_idx, :max_timesteps]
-                ax.plot(t, ref_vals, color=color_ref, linestyle=style_ref, linewidth=linewidth,
-                        label=f"drone_{j} ref")
-        ax.set_ylabel(label, **(fontdict or {}))
-        ax.tick_params(axis='both', labelsize=fontdict.get('fontsize', 14) if fontdict else 14)
-        ax.grid(True, linestyle=':', alpha=0.7)
-        ax.legend(fontsize=fontdict.get('fontsize', 14) if fontdict else 14, loc='upper right', frameon=True)
+    @staticmethod
+    def _flatten_dict(d, parent_key="", sep="."):
+        items = {}
+        for k, v in d.items():
+            new_key = f"{parent_key}{sep}{k}" if parent_key else k
+            if isinstance(v, dict):
+                items.update(CustomLogger._flatten_dict(v, new_key, sep=sep))
+            else:
+                items[new_key] = v
+        return items
 
     def log_prediction(self, predicted, measured, reference=None, step=None, drone=0):
         """
@@ -226,7 +191,38 @@ class CustomLogger(Logger):
             except Exception:
                 self.logger.warning("[CustomLogger] reference provided but failed to parse for tracking error calculation")
 
-    # ---------------- Private helpers (converted from inner helpers) ----------------
+    def stats_log(self, data_dict=None):
+        if data_dict is None:
+            data_dict = {}
+
+        unknown_keys = []
+        event = {"timestamp": datetime.now().isoformat()}
+        for key, value in data_dict.items():
+            if key in self.tracked_stats:
+                self.stats[key].append(value)
+                event[key] = value
+            else:
+                unknown_keys.append(key)
+                event[key] = value
+
+        event = {k: self._to_python(v) for k, v in event.items()}
+        self.stats_events.append(event)
+        try:
+            self._stats_log_file.write(json.dumps(event) + "\n")
+        except Exception:
+            # file write may fail but don't let it interrupt the experiment
+            self.logger.exception("[CustomLogger] Failed to write to stats.log")
+
+        if unknown_keys:
+            warning_msg = f"[CustomLogger] Warning: Untracked stat keys provided: {unknown_keys}"
+            self.logger.warning(warning_msg)
+            print(warning_msg)
+
+
+    # -------------------------------------------------------------------
+    #  Saving
+    # -------------------------------------------------------------------
+
     def _df_to_csv(self, df: pd.DataFrame, path: str):
         try:
             df.to_csv(path, index=False)
@@ -240,50 +236,6 @@ class CustomLogger(Logger):
         err_z = pz - mz
         abs_err = np.sqrt(err_x ** 2 + err_y ** 2 + err_z ** 2)
         return err_x, err_y, err_z, abs_err
-
-    def _plot_prediction_drone(self, px, py, pz, mx, my, mz, position_error, drone_idx):
-        fig = plt.figure(figsize=(14, 8))
-        ax1 = fig.add_subplot(2, 3, 1, projection='3d')
-        ax1.plot(px, py, pz, 'b--', linewidth=2, label='Predicted', marker='o', markersize=3)
-        ax1.plot(mx, my, mz, 'r-', linewidth=2, label='Measured', marker='s', markersize=3)
-        ax1.set_xlabel('X Position'); ax1.set_ylabel('Y Position'); ax1.set_zlabel('Z Position')
-        ax1.set_title(f'Drone {drone_idx} 3D Trajectory Comparison (prediction vs realized)'); ax1.legend(); ax1.grid(True)
-
-        ax2 = fig.add_subplot(2, 3, 2)
-        ax2.plot(px, py, 'b--', linewidth=2, label='Predicted', marker='o', markersize=4)
-        ax2.plot(mx, my, 'r-', linewidth=2, label='Measured', marker='s', markersize=4)
-        ax2.set_xlabel('X Position'); ax2.set_ylabel('Y Position'); ax2.set_title('XY Trajectory Comparison'); ax2.legend(); ax2.grid(True); ax2.axis('equal')
-
-        ax3 = fig.add_subplot(2, 3, 3)
-        time_steps = np.arange(px.size)
-        ax3.plot(time_steps, position_error, 'g-', linewidth=2, marker='d', markersize=4)
-        ax3.set_xlabel('Time Step'); ax3.set_ylabel('Position Error (prediction vs realized)'); ax3.set_title('Prediction Error Over Time'); ax3.grid(True)
-
-        ax4 = fig.add_subplot(2, 3, 4)
-        ax4.plot(time_steps, px, 'b--', linewidth=2, label='Predicted X'); ax4.plot(time_steps, mx, 'r-', linewidth=2, label='Measured X')
-        ax4.set_xlabel('Time Step'); ax4.set_ylabel('X Position'); ax4.set_title('X Position Comparison'); ax4.legend(); ax4.grid(True)
-
-        ax5 = fig.add_subplot(2, 3, 5)
-        ax5.plot(time_steps, py, 'b--', linewidth=2, label='Predicted Y'); ax5.plot(time_steps, my, 'r-', linewidth=2, label='Measured Y')
-        ax5.set_xlabel('Time Step'); ax5.set_ylabel('Y Position'); ax5.set_title('Y Position Comparison'); ax5.legend(); ax5.grid(True)
-
-        ax6 = fig.add_subplot(2, 3, 6)
-        ax6.plot(time_steps, pz, 'b--', linewidth=2, label='Predicted Z'); ax6.plot(time_steps, mz, 'r-', linewidth=2, label='Measured Z')
-        ax6.set_xlabel('Time Step'); ax6.set_ylabel('Z Position'); ax6.set_title('Z Position Comparison'); ax6.legend(); ax6.grid(True)
-
-        plt.tight_layout()
-        plot_path = os.path.join(self.OUTPUT_FOLDER, f"pred_vs_meas_drone{drone_idx}.png")
-        try:
-            fig.savefig(plot_path)
-            self.logger.info(f"[CustomLogger] Saved prediction vs measured plot for drone {drone_idx} to {plot_path}")
-        except Exception:
-            self.logger.exception(f"[CustomLogger] Failed to save plot for drone {drone_idx}")
-        finally:
-            # Always close the figure to free memory
-            try:
-                plt.close(fig)
-            except Exception:
-                pass
 
     def _save_tracking_csv(self, d: int):
         refs = [e for e in self.reference_positions if e.drone == d]
@@ -520,7 +472,30 @@ class CustomLogger(Logger):
                 self.logger.info(f"{k}: {v}")
         self.logger.info("=======================================")
 
+    # -------------------------------------------------------------------
+    # Visualization
+    # -------------------------------------------------------------------
     def plot(self, pwm=False, figsize=(22, 14), dpi=150, label_fontsize=18, tick_fontsize=15, title_fontsize=26):
+        self.plot_tracking(pwm=pwm, figsize=figsize, dpi=dpi, label_fontsize=label_fontsize, tick_fontsize=tick_fontsize, title_fontsize=title_fontsize)
+        self.plot_trace_vs_reference_3d()
+
+    def plot_state_window(self, ax, t, states, label, idx, drones,
+                          ref_idx=None, max_timesteps=None,
+                          linewidth=2.5, color_actual='#d62728', color_ref='black', style_ref='--',
+                          fontdict=None):
+        max_timesteps = max_timesteps or states.shape[2]
+        for j in range(drones):
+            ax.plot(t, states[j, idx, :max_timesteps], color=color_actual, linewidth=linewidth, label=f"drone_{j} actual")
+            if ref_idx is not None:
+                ref_vals = self.controls[j, ref_idx, :max_timesteps]
+                ax.plot(t, ref_vals, color=color_ref, linestyle=style_ref, linewidth=linewidth,
+                        label=f"drone_{j} ref")
+        ax.set_ylabel(label, **(fontdict or {}))
+        ax.tick_params(axis='both', labelsize=fontdict.get('fontsize', 14) if fontdict else 14)
+        ax.grid(True, linestyle=':', alpha=0.7)
+        ax.legend(fontsize=fontdict.get('fontsize', 14) if fontdict else 14, loc='upper right', frameon=True)
+
+    def plot_tracking(self, pwm=False, figsize=(22, 14), dpi=150, label_fontsize=18, tick_fontsize=15, title_fontsize=26):
         plt.rc('axes', prop_cycle=(cycler('color', ['#d62728', '#1f77b4', '#2ca02c', '#ff7f0e']) +
                                    cycler('linestyle', ['-', '--', ':', '-.'])))
         fig, axs = plt.subplots(10, 2, figsize=figsize, dpi=dpi)
@@ -609,6 +584,184 @@ class CustomLogger(Logger):
         except Exception:
             self.logger.exception("[CustomLogger] Failed to save main plot")
         finally:
+            try:
+                plt.close(fig)
+            except Exception:
+                pass
+
+    def plot_trace_vs_reference_3d(self):
+        """
+        Plot 3D traced (measured) trajectory vs 3D reference trajectory for each drone.
+
+        IMPORTANT: read data the same way as plot() does:
+         - measured (traced) positions come from self.states indices 0,1,2
+         - reference positions (if present) come from self.controls indices 0,1,2
+        Fallbacks:
+         - if self.controls is not present or empty, attempt to use self.reference_positions list (logged via log_prediction)
+         - if self.states is not present, try to use self.measured_positions list
+
+        Saves one PNG per drone to the OUTPUT_FOLDER following the same save logic used elsewhere.
+        """
+        # Determine max_timesteps from timestamps (same logic used in plot())
+        if not hasattr(self, "timestamps") or self.timestamps is None:
+            self.logger.info("[CustomLogger] No timestamps available for 3D trace/reference plotting.")
+            return
+
+        try:
+            max_timesteps = self.timestamps.shape[1]
+        except Exception:
+            self.logger.info("[CustomLogger] timestamps shape unavailable; skipping 3D trace/reference plotting.")
+            return
+
+        # helper to extract reference arrays from self.reference_positions fallback
+        def _extract_from_reference_list(drone_idx):
+            refs = [r for r in self.reference_positions if r.drone == drone_idx]
+            if not refs:
+                return np.array([]), np.array([]), np.array([])
+            refs_sorted = sorted(refs, key=lambda e: (e.step if e.step is not None else -1))
+            rx = np.array([r.x for r in refs_sorted], dtype=float)
+            ry = np.array([r.y for r in refs_sorted], dtype=float)
+            rz = np.array([r.z for r in refs_sorted], dtype=float)
+            return rx, ry, rz
+
+        # helper to check if an array is effectively empty or all-nan
+        def _is_valid_array(a):
+            return (a is not None) and (hasattr(a, "size") and a.size > 0) and (not np.all(np.isnan(a)))
+
+        for d in range(self.NUM_DRONES):
+            # Attempt to get measured (traced) series from self.states
+            mx = my = mz = np.array([])
+            try:
+                if hasattr(self, "states") and self.states is not None:
+                    mx = np.array(self.states[d, 0, :max_timesteps], dtype=float)
+                    my = np.array(self.states[d, 1, :max_timesteps], dtype=float)
+                    mz = np.array(self.states[d, 2, :max_timesteps], dtype=float)
+            except Exception:
+                mx = my = mz = np.array([])
+
+            # Attempt to get reference series from self.controls (preferred)
+            rx = ry = rz = np.array([])
+            try:
+                if hasattr(self, "controls") and self.controls is not None:
+                    # ensure controls has at least 3 channels
+                    if self.controls.shape[1] >= 3:
+                        rx = np.array(self.controls[d, 0, :max_timesteps], dtype=float)
+                        ry = np.array(self.controls[d, 1, :max_timesteps], dtype=float)
+                        rz = np.array(self.controls[d, 2, :max_timesteps], dtype=float)
+            except Exception:
+                rx = ry = rz = np.array([])
+
+            # fallback: try the logged reference_positions list if controls were not usable
+            if not _is_valid_array(rx) or not _is_valid_array(ry) or not _is_valid_array(rz):
+                rx_f, ry_f, rz_f = _extract_from_reference_list(d)
+                if _is_valid_array(rx_f):
+                    rx, ry, rz = rx_f, ry_f, rz_f
+
+            # if measured not available from states, try measured_positions list
+            if not _is_valid_array(mx) or not _is_valid_array(my) or not _is_valid_array(mz):
+                meas = [m for m in self.measured_positions if m.drone == d]
+                if meas:
+                    meas_sorted = sorted(meas, key=lambda e: (e.step if e.step is not None else -1))
+                    mx = np.array([m.x for m in meas_sorted], dtype=float)
+                    my = np.array([m.y for m in meas_sorted], dtype=float)
+                    mz = np.array([m.z for m in meas_sorted], dtype=float)
+
+            # If still nothing to plot, skip this drone
+            if (not _is_valid_array(mx) and not _is_valid_array(rx)):
+                self.logger.info(
+                    f"[CustomLogger] No measured or reference trajectory available for drone {d}; skipping.")
+                continue
+
+            # If lengths differ, try to align plotting length by taking the min along time dimension when both present
+            # If only one present, plot it entirely.
+            if _is_valid_array(mx) and _is_valid_array(rx):
+                min_len = min(mx.size, rx.size)
+                mx_plot, my_plot, mz_plot = mx[:min_len], my[:min_len], mz[:min_len]
+                rx_plot, ry_plot, rz_plot = rx[:min_len], ry[:min_len], rz[:min_len]
+            elif _is_valid_array(mx):
+                mx_plot, my_plot, mz_plot = mx, my, mz
+                rx_plot, ry_plot, rz_plot = np.array([]), np.array([]), np.array([])
+            else:
+                rx_plot, ry_plot, rz_plot = rx, ry, rz
+                mx_plot, my_plot, mz_plot = np.array([]), np.array([]), np.array([])
+
+            # Create figure and plot
+            fig = plt.figure(figsize=(10, 8))
+            ax = fig.add_subplot(111, projection='3d')
+
+            if _is_valid_array(mx_plot):
+                ax.plot(mx_plot, my_plot, mz_plot, color='#d62728', linestyle='-', linewidth=2.0, marker='o',
+                        markersize=3, label='Traced (measured)')
+                # start/end markers
+                ax.scatter(mx_plot[0], my_plot[0], mz_plot[0], color='green', marker='o', s=40, label='meas start')
+                ax.scatter(mx_plot[-1], my_plot[-1], mz_plot[-1], color='red', marker='o', s=40, label='meas end')
+
+            if _is_valid_array(rx_plot):
+                ax.plot(rx_plot, ry_plot, rz_plot, color='black', linestyle='--', linewidth=2.0, marker='x',
+                        markersize=4, label='Reference')
+                ax.scatter(rx_plot[0], ry_plot[0], rz_plot[0], color='blue', marker='x', s=40, label='ref start')
+                ax.scatter(rx_plot[-1], ry_plot[-1], rz_plot[-1], color='cyan', marker='x', s=40, label='ref end')
+
+            ax.set_xlabel('X Position (m)', fontsize=12)
+            ax.set_ylabel('Y Position (m)', fontsize=12)
+            ax.set_zlabel('Z Position (m)', fontsize=12)
+            ax.set_title(f'Drone {d}: Traced vs Reference 3D Trajectory', fontsize=14)
+            ax.legend(loc='best', fontsize=10)
+            ax.grid(True)
+
+            plot_path = os.path.join(self.OUTPUT_FOLDER, f"trace_vs_ref_drone{d}.png")
+            try:
+                fig.savefig(plot_path)
+                self.logger.info(f"[CustomLogger] Saved trace vs reference 3D plot for drone {d} to {plot_path}")
+            except Exception:
+                self.logger.exception(f"[CustomLogger] Failed to save trace vs reference 3D plot for drone {d}")
+            finally:
+                try:
+                    plt.close(fig)
+                except Exception:
+                    pass
+
+
+
+    def _plot_prediction_drone(self, px, py, pz, mx, my, mz, position_error, drone_idx):
+        fig = plt.figure(figsize=(14, 8))
+        ax1 = fig.add_subplot(2, 3, 1, projection='3d')
+        ax1.plot(px, py, pz, 'b--', linewidth=2, label='Predicted', marker='o', markersize=3)
+        ax1.plot(mx, my, mz, 'r-', linewidth=2, label='Measured', marker='s', markersize=3)
+        ax1.set_xlabel('X Position'); ax1.set_ylabel('Y Position'); ax1.set_zlabel('Z Position')
+        ax1.set_title(f'Drone {drone_idx} 3D Trajectory Comparison (prediction vs realized)'); ax1.legend(); ax1.grid(True)
+
+        ax2 = fig.add_subplot(2, 3, 2)
+        ax2.plot(px, py, 'b--', linewidth=2, label='Predicted', marker='o', markersize=4)
+        ax2.plot(mx, my, 'r-', linewidth=2, label='Measured', marker='s', markersize=4)
+        ax2.set_xlabel('X Position'); ax2.set_ylabel('Y Position'); ax2.set_title('XY Trajectory Comparison'); ax2.legend(); ax2.grid(True); ax2.axis('equal')
+
+        ax3 = fig.add_subplot(2, 3, 3)
+        time_steps = np.arange(px.size)
+        ax3.plot(time_steps, position_error, 'g-', linewidth=2, marker='d', markersize=4)
+        ax3.set_xlabel('Time Step'); ax3.set_ylabel('Position Error (prediction vs realized)'); ax3.set_title('Prediction Error Over Time'); ax3.grid(True)
+
+        ax4 = fig.add_subplot(2, 3, 4)
+        ax4.plot(time_steps, px, 'b--', linewidth=2, label='Predicted X'); ax4.plot(time_steps, mx, 'r-', linewidth=2, label='Measured X')
+        ax4.set_xlabel('Time Step'); ax4.set_ylabel('X Position'); ax4.set_title('X Position Comparison'); ax4.legend(); ax4.grid(True)
+
+        ax5 = fig.add_subplot(2, 3, 5)
+        ax5.plot(time_steps, py, 'b--', linewidth=2, label='Predicted Y'); ax5.plot(time_steps, my, 'r-', linewidth=2, label='Measured Y')
+        ax5.set_xlabel('Time Step'); ax5.set_ylabel('Y Position'); ax5.set_title('Y Position Comparison'); ax5.legend(); ax5.grid(True)
+
+        ax6 = fig.add_subplot(2, 3, 6)
+        ax6.plot(time_steps, pz, 'b--', linewidth=2, label='Predicted Z'); ax6.plot(time_steps, mz, 'r-', linewidth=2, label='Measured Z')
+        ax6.set_xlabel('Time Step'); ax6.set_ylabel('Z Position'); ax6.set_title('Z Position Comparison'); ax6.legend(); ax6.grid(True)
+
+        plt.tight_layout()
+        plot_path = os.path.join(self.OUTPUT_FOLDER, f"pred_vs_meas_drone{drone_idx}.png")
+        try:
+            fig.savefig(plot_path)
+            self.logger.info(f"[CustomLogger] Saved prediction vs measured plot for drone {drone_idx} to {plot_path}")
+        except Exception:
+            self.logger.exception(f"[CustomLogger] Failed to save plot for drone {drone_idx}")
+        finally:
+            # Always close the figure to free memory
             try:
                 plt.close(fig)
             except Exception:
