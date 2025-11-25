@@ -17,7 +17,7 @@ from .plotting import (
     export_diagnostics,
     plot_preprocess_results,
     _safe_cfg_name,
-    plot_power_spectral_density,  # NEW import for PSD analysis
+    plot_fft_columns,  # NEW import for PSD analysis
 )
 from .directional_diagnostics import run_directional_diagnostics
 
@@ -228,41 +228,32 @@ def preprocess_data(
             if verbose: print(f"[preprocess_data] Warning: plotting failed: {e}")
 
     # Power Spectral Density
-    if preprocess_options.get("save_psd_analysis", False) or preprocess_options.get("psd_analysis", {}).get("enabled", False):
+    if preprocess_options.get("save_psd_analysis", False):
+        # sampling frequency: prefer simulation_freq_hz then control_freq_hz, else fall back to 1.0
+        exp = config.get("experiment", {}) if isinstance(config, dict) else getattr(config, "experiment", {}) or {}
+        ctrl_freq = exp.get("control_freq_hz") or exp.get("control_freq") or None
+        fs = ctrl_freq
+
+        # allow user to specify which raw columns to analyze via preprocess_options.psd_analysis.columns (list)
+        psd_opts = preprocess_options.get("psd_analysis", {}) or {}
+
+        psd_res = plot_fft_columns(
+            raw_data=data,
+            out_dir=str(viz_root),
+            now_str=now_str,
+            sampling_freq=fs,
+            show_log_freq=psd_opts.get("log_freq", True),
+        )
+        # use the same viz_root so PSD output is colocated
         try:
-            # sampling frequency: prefer simulation_freq_hz then control_freq_hz, else fall back to 1.0
-            exp = config.get("experiment", {}) if isinstance(config, dict) else getattr(config, "experiment", {}) or {}
-            ctrl_freq = exp.get("control_freq_hz") or exp.get("control_freq") or None
-            fs = ctrl_freq
 
-            # allow user to specify which raw columns to analyze via preprocess_options.psd_analysis.columns (list)
-            psd_opts = preprocess_options.get("psd_analysis", {}) or {}
-            cols = psd_opts.get("columns", None)
-            max_cols = int(psd_opts.get("max_columns", 7))
-
-            N_total = len(data)
-            # use the same viz_root so PSD output is colocated
-            try:
-                psd_res = plot_power_spectral_density(
-                    raw_data=data,
-                    out_dir=str(viz_root),
-                    now_str=now_str,
-                    sampling_freq=fs,
-                    dims=cols,
-                    max_dims=max_cols,
-                    nperseg=0.8*N_total,
-                    show_log_freq=psd_opts.get("log_freq", True),
-                )
-                if verbose:
-                    print(f"[preprocess_data] PSD analysis saved: {psd_res.get('saved', [])}")
-                log["step_results"].append({"psd_analysis": psd_res})
-            except Exception as e:
-                if verbose:
-                    print(f"[preprocess_data] Warning: PSD analysis failed: {e}")
-                log["step_results"].append({"psd_analysis_error": str(e)})
+            if verbose:
+                print(f"[preprocess_data] FFT analysis saved: {psd_res.get('saved', [])}")
+            log["step_results"].append({"psd_analysis": psd_res})
         except Exception as e:
             if verbose:
-                print(f"[preprocess_data] Warning: PSD integration failed: {e}")
+                print(f"[preprocess_data] Warning: FFT analysis failed: {e}")
+            log["step_results"].append({"psd_analysis_error": str(e)})
 
     # Directional information
     if preprocess_options.get("save_directional_diagnostics", False):
