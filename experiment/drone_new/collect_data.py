@@ -6,10 +6,9 @@ from experiment.base_experiment import BaseDroneExperiment
 from pybullet import applyExternalForce, getEulerFromQuaternion, getQuaternionFromEuler, LINK_FRAME
 from pathlib import Path
 
-class CollectPEData(BaseDroneExperiment):
+class CollectData(BaseDroneExperiment):
     """
     Experiment using DSLPIDControl for drone(s) with random spherical reference path.
-    Goal is the collect Persitingly Exciting Data.
     """
     name = "CollectPEData"
     def __init__(self, cfg):
@@ -94,4 +93,4 @@ class CollectPEData(BaseDroneExperiment):
         np.save(npy_file, array)
         print(f"Saved data to {csv_file} and {npy_file}.")
 
-        #todo add postprocessing plotting
+        self.data_logger.plot()

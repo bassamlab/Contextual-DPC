@@ -16,7 +16,7 @@ random_sine_superposition:
   seed: 55
 
 random_spherical:
-  center: [0.0, -0.3, 0.6]
+  center: [0.0, 0, 0.6]
   radius: 0.40
   surf_speed: 1
   tau: 1.0
@@ -32,3 +32,8 @@ circular:
 DroneSuperposedPath:
   sine_scale: 0.5
   spherical_scale: 1
+
+DronePerlinSphericalPath:
+  center: [0, 0, 0.6]
+  max_radius: 0.4
+  seed: 66

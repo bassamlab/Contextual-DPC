@@ -23,8 +23,6 @@ plot: true
 verbose: true
 
 # 4. Experiment selection
-# mode: "config" -> use name below
-# mode: "interactive" -> show console menu at runtime
 experiment:
-  name: "PreProcess"  # name of the experiment class to run (e.g. DeePCprediction, ClosedLoopPrediction, BaseDroneExperiment)
+  name: "CollectData"  # name of the experiment class to run (e.g. DeePCprediction, PreProcess, ClosedLoopPrediction, BaseDroneExperiment)
 

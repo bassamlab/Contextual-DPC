@@ -1,9 +1,9 @@
 from .closed_loop_prediction import ClosedLoopPrediction
 from .closed_loop_control import ClosedLoopControl
-from .collect_persistingly_exciting_data import CollectPEData
+from .collect_data import CollectData
 from .deepc_prediction_new import DeePCprediction
 from .mpc import MPC
-from .pre_process import PreProcess
+from .data_pre_process import PreProcess
 
 __al__ = ['ClosedLoopPrediction',
           'ClosedLoopControl',
@@ -19,7 +19,7 @@ __al__ = ['ClosedLoopPrediction',
 AVAILABLE_EXPERIMENTS = {
     "ClosedLoopPrediction": ClosedLoopPrediction,
     "ClosedLoopControl": ClosedLoopControl,
-    "CollectPEData": CollectPEData,
+    "CollectData": CollectData,
     "DeePCprediction": DeePCprediction,
     "MPC": MPC,
     "PreProcess": PreProcess,

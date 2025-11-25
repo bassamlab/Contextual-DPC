@@ -32,7 +32,7 @@ output_folder: "results"
 
 #data
 data_dir: "data/drone"
-train_data: "10s_1000Hz"
+train_data: "20s_1000Hz"
 
 #Trajectory and position
 trajectory_period: 1 #voor collect data origineel is het 10
@@ -42,4 +42,4 @@ initial_radius: 0.3
 minimal_height: 0.2
 
 #path setup
-path_type: "DroneSuperposedPath"
+path_type: "DronePerlinSphericalPath"
