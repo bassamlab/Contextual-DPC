@@ -17,6 +17,8 @@ from .plotting import (
     plot_visualizations,
     plot_fft_columns,
 )
+
+from .preprocess_opt_loading import load_controller_options
 from .directional_diagnostics import run_directional_diagnostics
 
 from omegaconf import OmegaConf
@@ -51,7 +53,7 @@ def preprocess_data(
 ) -> tuple:
     # Setting parameters
     controller = config["controller"]
-    preprocess_conf = controller.get("preprocess", {}) or {}
+    preprocess_conf = load_controller_options(controller)
     preprocess_options = dict(controller.get("preprocess_options", {}) or {})
 
     # General preprocess settings
@@ -266,7 +268,7 @@ def preprocess_data(
                 print("[preprocess_data] Could not reshape trajectories for directional diagnostics; skipping.")
 
     # advanced plots
-    if preprocess_options.get("save_visualizations", True):
+    if preprocess_options.get("save_visualizations", False):
         try:
             viz_root = plot_visualizations(
                 in_mat=in_mat,
@@ -287,12 +289,15 @@ def preprocess_data(
     # ------------------------------------------------------------------------------
     # Matrix diagnostics
     # ------------------------------------------------------------------------------
-    diagnostics = analyze_io_matrices(in_mat, out_mat, L=init_horizon, #todo properly control this from config
-                                      num_inputs=num_inputs, num_outputs=num_outputs,
-                                      psd_fs=fs, compact_metrics=True,
-                                      save_histograms=True, output_dir=str(viz_root),
-                                      now_str=now_str)
-    if verbose: print("[preprocess_data] IO matrix diagnostics:", diagnostics)
+    if preprocess_options.get("matrix_diagnostics", False):
+        diagnostics = analyze_io_matrices(in_mat, out_mat, L=init_horizon, #todo properly control this from config
+                                          num_inputs=num_inputs, num_outputs=num_outputs,
+                                          psd_fs=fs, compact_metrics=True,
+                                          save_histograms=True, output_dir=str(viz_root),
+                                          now_str=now_str)
+        if verbose: print("[preprocess_data] IO matrix diagnostics:", diagnostics)
+    else:
+        diagnostics = None # Empty saving variable
 
     # ------------------------------------------------------------------------------
     # Saving
@@ -320,7 +325,7 @@ def preprocess_data(
         if "yaml" in save_paths:
             # Build a clean manifest for YAML (we export the preprocess_options as provided in the YAML config;
             export_manifest = {
-                "preprocessing": OmegaConf.to_container(preprocess_conf, resolve=True, enum_to_str=True),
+                "preprocessing": preprocess_conf,
                 "preprocess_options": preprocess_options,
                 "preprocess_summary": {
                     "normalization_stats": normalization_stats,

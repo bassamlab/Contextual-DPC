@@ -39,7 +39,7 @@ q_fk:  # final state error matrix, penalty for the final state constraints: [x, 
 
 # --- sampling settings ---
 online_sampling: true
-sampling: contextual # Sampling method
+sampling: random # Sampling method
 # Settings
 path_sampling:
   distribution:
@@ -52,7 +52,7 @@ path_sampling:
 
   # Debug
   sampling_debug: true
-  visualize_once: false # if debug is true, will only visualize one sampling instead of everything
+  visualize_once: true # if debug is true, will only visualize one sampling instead of everything
 
 # --- Pre-processing ---
 # Data augmentation
@@ -105,9 +105,10 @@ preprocess_options:
   # visualizations
   save_psd_analysis: true
   save_directional_diagnostics: true
-  save_advanced_visualizations: true
-  save_full_preprocess_log: false
+  save_visualizations: true
+  save_full_preprocess_log: true
   plot_distribution: true
+  matrix_diagnostics: true
   visualization_subfolder_name: 'analysis'
 
   # Processing

@@ -24,5 +24,5 @@ verbose: true
 
 # 4. Experiment selection
 experiment:
-  name: "PreProcess"  # name of the experiment class to run (e.g. DeePCprediction, PreProcess, ClosedLoopPrediction, BaseDroneExperiment)
+  name: "ClosedLoopPrediction"  # name of the experiment class to run (e.g. DeePCprediction, PreProcess, ClosedLoopPrediction, BaseDroneExperiment)
 

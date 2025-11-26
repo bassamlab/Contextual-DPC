@@ -56,7 +56,6 @@ def _maybe_save_histogram(
     Save a simple histogram for `values` into out_dir/matrix_diagnostics_<now_str>/ using name.
     This mirrors the naming/location convention used elsewhere in the repo (visualizations_*_{now_str}).
     """
-    print(out_dir)
     if out_dir is None or now_str is None:
         return None
     plt = _maybe_import_plt()

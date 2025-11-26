@@ -2,7 +2,7 @@
 # The keys are full config keys (as you would pass on the CLI).
 sweeper:
   params:
-    experiment.train_data: 10s_1000Hz,20s_1000Hz,30s_1000Hz,40s_1000Hz,50s_1000Hz,60s_1000Hz,70s_1000Hz,80s_1000Hz,90s_1000Hz,100s_1000Hz,125s_1000Hz,150s_1000Hz,175s_1000Hz,200s_1000Hz,300s_1000Hz
+    experiment.train_data: 100s_perlin,100s_perlin_cartesian,100s_random
     controller.sampling: random,contextual,path
 
 sweep:

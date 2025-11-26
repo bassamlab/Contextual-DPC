@@ -1,28 +1,15 @@
 import os
-from copy import copy
 
 import numpy as np
 import pandas as pd
 import yaml
 from datetime import datetime
 from pathlib import Path
-from typing import Optional, List, Union, Any, Dict
-from copy import copy
+from typing import Optional, List, Union
 
 # Importing preprocessing function
 from .preprocess import preprocess_data
-
-def _load_controller_options(controller_cfg: Dict[str, Any]):
-    """"
-    Loads manditory controller configurations ands adds them to the full preprocess config
-    """
-    manditory_controller_cfgs = getattr(controller_cfg.preprocess, "controller_configs", {})
-    full_preprocess_config = dict(copy(controller_cfg.preprocess))
-    controller_config = {}
-    for config in manditory_controller_cfgs:
-        controller_config[config] = getattr(controller_cfg, config, None)
-    full_preprocess_config['controller'] = controller_config
-    return full_preprocess_config
+from .preprocess_opt_loading import load_controller_options
 
 def find_compatible_processed_data(cfg, data_run=None, verbose=False):
     """
@@ -51,7 +38,7 @@ def find_compatible_processed_data(cfg, data_run=None, verbose=False):
     debug_log = []
 
     # Mandatory preprocessing config
-    wanted_preprocess = _load_controller_options(cfg.controller)
+    wanted_preprocess = load_controller_options(cfg.controller)
 
     # Build candidate data folders
     if data_run:
@@ -140,18 +127,19 @@ def find_compatible_processed_data(cfg, data_run=None, verbose=False):
                         continue
                     try:
                         with open(yfile) as pf:
-                            actual_preprocess = yaml.safe_load(pf) or {}
+                            actual_configuration = yaml.safe_load(pf) or {}
                     except Exception as e:
                         debug_log.append(f"Failed to read preprocessed yaml {yfile}: {e!r}")
                         continue
 
+                    actual_preprocess = actual_configuration['preprocessing']
                     # Compare only the keys present in wanted_preprocess_full and actual_preprocess_full (exact equality required for those keys)
                     keys_to_check = set(wanted_preprocess.keys()).union(set(actual_preprocess.keys()))
                     mismatches = [k for k in keys_to_check if
                                   wanted_preprocess.get(k) != actual_preprocess.get(k)]
                     if not mismatches:
                         debug_log.append(f"Preprocessed file {npy_file} matches desired preprocess settings")
-                        matching_preprocessed.append((npy_file, pcfg, yfile))
+                        matching_preprocessed.append((npy_file, actual_preprocess, yfile))
                     else:
                         debug_log.append(
                             f"Preprocessed config mismatch in {yfile}: mismatched keys {mismatches} "
@@ -162,7 +150,7 @@ def find_compatible_processed_data(cfg, data_run=None, verbose=False):
             # Selecting and loading the most recent preprocessed file
             if matching_preprocessed:
                 matching_preprocessed.sort(key=lambda tup: tup[0].stat().st_mtime, reverse=True)
-                npy_file, pcfg, yfile = matching_preprocessed[0]
+                npy_file, actual_preprocess, yfile = matching_preprocessed[0]
                 debug_log.append(f"Selected preprocessed file {npy_file} (yaml {yfile}) -- loading")
                 try:
                     loaded = np.load(npy_file, allow_pickle=True)
@@ -190,7 +178,7 @@ def find_compatible_processed_data(cfg, data_run=None, verbose=False):
 
                 if verbose:
                     print("\n".join(debug_log))
-                return loaded, pcfg
+                return loaded, actual_preprocess
 
             # No correct data has been found, but data is compatible
             if best_match is None:
