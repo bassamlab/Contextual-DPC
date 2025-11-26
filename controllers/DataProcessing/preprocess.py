@@ -3,6 +3,7 @@ from pathlib import Path
 import numpy as np
 import yaml
 import os
+from .matrix_diagnostics import analyze_io_matrices
 
 from .matrix_ops import (
     make_input_output_matrices,
@@ -13,11 +14,8 @@ from .matrix_ops import (
 )
 from .hash_filtering import filter_similar_paths
 from .plotting import (
-    plot_advanced_visualizations,
-    export_diagnostics,
-    plot_preprocess_results,
-    _safe_cfg_name,
-    plot_fft_columns,  # NEW import for PSD analysis
+    plot_visualizations,
+    plot_fft_columns,
 )
 from .directional_diagnostics import run_directional_diagnostics
 
@@ -202,53 +200,27 @@ def preprocess_data(
     # ------------------------------------------------------------------------------
     # Build a single visualization root and pass it to both the lightweight preprocess plots
     # and the advanced visualizations so everything is saved in the same folder.
-    folder_tag = preprocess_options.get("visualization_subfolder_name", None) or _safe_cfg_name(config)
+    folder_tag = preprocess_options.get("visualization_subfolder_name", None)
     viz_root = Path(preprocess_dir) / f"visualizations_{folder_tag}_{now_str}"
     viz_root.mkdir(parents=True, exist_ok=True)
 
-    # General visualizations
-    if preprocess_options.get("save_preprocess_plots", False):
-        try:
-            # pass viz_root so preprocess compare plots are saved in same directory
-            plot_preprocess_results(
-                in_mat_before=in_mat_before,
-                out_mat_before=out_mat_before,
-                in_mat_after=in_mat,
-                out_mat_after=out_mat,
-                filter_metadata=filter_metadata,
-                preprocess_options=preprocess_options,
-                output_dir=preprocess_dir,
-                now_str=now_str,
-                output_dim=output_dim,
-                verbose=verbose,
-                viz_root=str(viz_root),
-                alignment_index=init_horizon,
-            )
-        except Exception as e:
-            if verbose: print(f"[preprocess_data] Warning: plotting failed: {e}")
+    # retrieving experiment settings
+    exp = config.get("experiment", {}) if isinstance(config, dict) else getattr(config, "experiment", {}) or {}
+    ctrl_freq = exp.get("control_freq_hz") or exp.get("control_freq") or None
+    fs = ctrl_freq
 
     # Power Spectral Density
     if preprocess_options.get("save_psd_analysis", False):
-        # sampling frequency: prefer simulation_freq_hz then control_freq_hz, else fall back to 1.0
-        exp = config.get("experiment", {}) if isinstance(config, dict) else getattr(config, "experiment", {}) or {}
-        ctrl_freq = exp.get("control_freq_hz") or exp.get("control_freq") or None
-        fs = ctrl_freq
-
         # allow user to specify which raw columns to analyze via preprocess_options.psd_analysis.columns (list)
         psd_opts = preprocess_options.get("psd_analysis", {}) or {}
-
-        psd_res = plot_fft_columns(
-            raw_data=data,
-            out_dir=str(viz_root),
-            now_str=now_str,
-            sampling_freq=fs,
-            show_log_freq=psd_opts.get("log_freq", True),
-        )
-        # use the same viz_root so PSD output is colocated
         try:
-
-            if verbose:
-                print(f"[preprocess_data] FFT analysis saved: {psd_res.get('saved', [])}")
+            psd_res = plot_fft_columns(
+                raw_data=data,
+                out_dir=str(viz_root),
+                now_str=now_str,
+                sampling_freq=fs,
+                show_log_freq=psd_opts.get("log_freq", True),
+            )
             log["step_results"].append({"psd_analysis": psd_res})
         except Exception as e:
             if verbose:
@@ -294,10 +266,9 @@ def preprocess_data(
                 print("[preprocess_data] Could not reshape trajectories for directional diagnostics; skipping.")
 
     # advanced plots
-    if preprocess_options.get("save_advanced_visualizations", True):
+    if preprocess_options.get("save_visualizations", True):
         try:
-            # call the unified diagnostics exporter which delegates to plot_advanced_visualizations
-            diag_res = export_diagnostics(
+            viz_root = plot_visualizations(
                 in_mat=in_mat,
                 out_mat=out_mat,
                 config=config,
@@ -305,17 +276,23 @@ def preprocess_data(
                 output_dir=preprocess_dir,
                 now_str=now_str,
                 output_dim=output_dim,
-                formats=("png",),
-                include_curvature=True,
-                overwrite=False,
                 verbose=verbose,
                 alignment_index=init_horizon,
             )
             if verbose:
-                print("[preprocess_data] export_diagnostics result keys:", list(diag_res.get("saved", {}).keys()))
+                print("[preprocess_data] export_diagnostics result keys:")
         except Exception as e:
-            if verbose:
-                print(f"[preprocess_data] Warning: advanced visualizations failed: {e}")
+            print(f"[preprocess_data] Warning: advanced visualizations failed: {e}")
+
+    # ------------------------------------------------------------------------------
+    # Matrix diagnostics
+    # ------------------------------------------------------------------------------
+    diagnostics = analyze_io_matrices(in_mat, out_mat, L=init_horizon, #todo properly control this from config
+                                      num_inputs=num_inputs, num_outputs=num_outputs,
+                                      psd_fs=fs, compact_metrics=True,
+                                      save_histograms=True, output_dir=str(viz_root),
+                                      now_str=now_str)
+    if verbose: print("[preprocess_data] IO matrix diagnostics:", diagnostics)
 
     # ------------------------------------------------------------------------------
     # Saving
@@ -350,6 +327,7 @@ def preprocess_data(
                     "filter_summary": _compact_filter_summary(filter_metadata),
                     "params": log["params"],
                     "created": now_str,
+                    "matrix_diagnostics": diagnostics,
                 },
             }
             if preprocess_options.get("save_full_preprocess_log", False):

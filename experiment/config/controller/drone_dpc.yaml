@@ -103,12 +103,12 @@ preprocess:
 # Non-mandatory runtime options (do not need to match saved preprocessed data)
 preprocess_options:
   # visualizations
-  save_preprocess_plots: true
   save_psd_analysis: true
   save_directional_diagnostics: true
   save_advanced_visualizations: true
   save_full_preprocess_log: false
   plot_distribution: true
+  visualization_subfolder_name: 'analysis'
 
   # Processing
   num_workers: 24
