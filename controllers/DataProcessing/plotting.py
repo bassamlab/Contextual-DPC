@@ -329,6 +329,24 @@ def plot_endpoints_variants(endpoints: np.ndarray, out_dir: Path, now_str: str, 
 
     return saved
 
+def plot_endpoints_distances(endpoints: np.ndarray, trajectories: np.ndarray, N: int, viz_root: Path, now_str: str, output_dim: int = 2):
+    flat_endpoints = endpoints.reshape(N, -1)
+    pw = _compute_pairwise_distances(flat_endpoints)
+
+    # Sort rows/cols by trajectory path length (makes heatmap more informative)
+    lengths = np.sum(np.linalg.norm(np.diff(trajectories[:, :, :min(3, output_dim)], axis=1), axis=2), axis=1)
+    order = np.argsort(lengths)  # ascending
+    pw_sorted = pw[order][:, order]
+
+    # histogram normalized to percentage (so it scales across datasets)
+    dvals = pw[np.triu_indices_from(pw, k=1)]
+    if dvals.size > 0:
+        # Use helper to save both full + cropped histograms
+        save_hist_with_crops(dvals, viz_root, f"pairwise_endpoint_hist_pct_{now_str}", bins=40, percentage=True,
+                             bound=5.0, xlabel="pairwise distance (m)",
+                             title="Pairwise endpoint distance distribution (percentage)")
+
+
 # ---------------------------
 # FFT visualizations
 # ---------------------------
@@ -358,7 +376,6 @@ def _compute_fft(signal: np.ndarray, fs: float = 1.0):
     if amp.size > 1:
         amp[1:-1] *= 2.0
     return freqs, amp
-
 
 def plot_fft_columns(
     raw_data: np.ndarray,
@@ -457,11 +474,14 @@ def compute_curvature(x, y):
     curvature = np.nan_to_num(curvature)
     return curvature
 
-def _compute_pairwise_distances(out_mat_flat: np.ndarray) -> np.ndarray:
-    X = out_mat_flat
-    norms = np.sum(X * X, axis=1)
-    d2 = np.maximum(norms[:, None] + norms[None, :] - 2.0 * (X @ X.T), 0.0)
-    return np.sqrt(d2)
+def compute_velocity(traj):
+    # traj: (T, D) - compute velocity magnitude over time from positions (first 3 dims)
+    if traj.shape[1] < 3:
+        pos = traj[:, :min(2, traj.shape[1])]
+    else:
+        pos = traj[:, :3]
+    vel = np.linalg.norm(np.diff(pos, axis=0), axis=1)
+    return vel
 
 # ---------------------------
 # Main visualizer
@@ -531,14 +551,23 @@ def plot_visualizations(
     except Exception as e:
         if verbose: print(f"[plotting] endpoint variants failed: {e}")
 
+    # Pairwise Distances
+    try:
+        plot_endpoints_distances(endpoints, trajectories, N, viz_root, now_str, output_dim)
+    except Exception as e:
+        if verbose: print(f"[plotting] endpoint distances failed: {e}")
+
     # ------------------------------------------------------------------------------------------------
-    # Per-trajectory diagnostics: curvature histograms and percentiles
+    # Per-trajectory diagnostics: curvature and velocity histograms and percentiles
     # ------------------------------------------------------------------------------------------------
     try:
         # Computing curvatures and velocities
+        vel_list = []
         curv_list = []
         for i in range(N):
             traj = trajectories[i]
+            vel = compute_velocity(traj)
+            vel_list.append(vel)
             if traj.shape[1] >= 2:
                 curv = compute_curvature(traj[:,0], traj[:,1])
                 curv_list.append(curv)
@@ -546,7 +575,16 @@ def plot_visualizations(
         # Checking if we have data
         if len(curv_list) == 0:
             raise ValueError('Unable to convert to curvature data')
+        if len(vel_list) == 0:
+            raise ValueError('Unable to convert to velocity data')
 
+        # Velocity histogram
+        all_vel = np.concatenate([v for v in vel_list if v.size > 0])
+        if all_vel.size > 0:
+            save_hist_with_crops(all_vel, viz_root, f"velocity_hist_pct_{now_str}", bins=40, percentage=True,
+                                 bound=5.0, xlabel="velocity (m per control step)",
+                                 title="Velocity magnitude distribution (percentage)")
+        # Curvature histogram
         all_curv = np.concatenate([c for c in curv_list if c.size > 0])
         if all_curv.size > 0:
             # log-binned histogram to show tail structure (only for positives)
