@@ -5,6 +5,3 @@ sweeper:
     controller.lambda_g: 0.01,0.1,1,10,100,1000
     controller.lambda_sigma: 1e0,1e1,1e2,1e3,1e4,1e5,1e6
 
-sweep:
-  dir: ./outputs/multirun/${now:%Y-%m-%d_%H-%M-%S} #file folder
-  subdir: lambda_g=${controller.lambda_g}_lambda_sigma=${controller.lambda_sigma} #Naming using number notation

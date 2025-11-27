@@ -4,8 +4,3 @@ sweeper:
   params:
     controller.path_sampling.distribution.params.reference_score: 1e-9,1e-8,1e-7,1e-6,1e-5,1e-4,1e-3,1e-2,1e-1
     controller.path_sampling.percentile_scale: 0.1,1,5,10
-
-#na
-sweep:
-  dir: ./outputs/multirun/${now:%Y-%m-%d_%H-%M-%S} #file folder
-  subdir: ref_score=${controller.path_sampling.distribution.params.reference_score}_percentile_scale=${controller.path_sampling.percentile_scale}

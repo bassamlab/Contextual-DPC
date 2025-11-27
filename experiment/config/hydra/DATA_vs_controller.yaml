@@ -5,6 +5,3 @@ sweeper:
     experiment.train_data: 100s_perlin,100s_perlin_cartesian,100s_random
     controller.sampling: random,contextual,path
 
-sweep:
-  dir: ./outputs/multirun/${now:%Y-%m-%d_%H-%M-%S} # file folder
-  subdir: Data=${experiment.train_data}_sampling=${controller.sampling}

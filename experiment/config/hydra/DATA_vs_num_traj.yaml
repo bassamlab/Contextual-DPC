@@ -4,8 +4,3 @@ sweeper:
   params:
     experiment.train_data: 100s_perlin,100s_perlin_cartesian,100s_random
     controller.num_traj: 50,60,70,80,90,100,125,150,200
-
-
-sweep:
-  dir: ./outputs/multirun/${now:%Y-%m-%d_%H-%M-%S} # file folder
-  subdir: Data=${experiment.train_data}_num_traj=${controller.num_traj}
