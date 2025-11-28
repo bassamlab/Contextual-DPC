@@ -239,7 +239,7 @@ def read_aggregated_csv(path: Path, agg_col_idx: int = 1, agg_field: Optional[st
 # -----------------------
 # Multirun YAML parsing
 # -----------------------
-def parse_multirun_yaml(path: Path) -> Tuple[ List[str], List[Any] ]:
+def parse_multirun_yaml(path: Path) -> Tuple[ List[str], List[Any], List[str]]:
     """"
     Retruns ordered list of param names and list of values for each param.
     - Swept parameters
@@ -1018,21 +1018,16 @@ def main():
 
     # Parsing sweep parameters
     multirun_path = selected / "multirun.yaml"
-    ordered_params: List[str] = []
-    param_values_map: Dict[str, List[Any]] = {}
-    try:
-        ordered_params, param_values_map = parse_multirun_yaml(multirun_path)
-        print(f"Found multirun.yaml at {multirun_path}; detected ordered params from YAML: {ordered_params}")
-    except Exception as e:
-        print(f"Failed to parse multirun.yaml: {e}")
+    xy_name, xy_vals, overrides = parse_multirun_yaml(multirun_path)
 
-    param_x = ordered_params[0]
-    param_y = ordered_params[1]
-    print(f"Auto-selected swept parameters from multirun.yaml: param_x={param_x}, param_y={param_y}")
+    param_x = xy_name[0]
+    param_y = xy_name[1]
+    print(f"Found swept parameters from multirun.yaml: param_x={xy_name[0]}, param_y={xy_name[1]}")
 
     agg_col_idx = max(0, args.agg_col - 1)
     agg_field = args.agg_field
 
+    # Loading data from multirun
     df = build_dataframe(selected, param_x or "", param_y or "", args.metric, file_type=args.file, agg_col_idx=agg_col_idx, agg_field=agg_field)
     if df.empty:
         print("No summary files found under selected multirun path.")
@@ -1081,10 +1076,6 @@ def main():
     # Determine axis order using param_values_map from multirun.yaml if available
     x_order = None
     y_order = None
-    if param_values_map and param_x in param_values_map:
-        x_order = [str(v) for v in param_values_map[param_x]]
-    if param_values_map and param_y in param_values_map:
-        y_order = [str(v) for v in param_values_map[param_y]]
 
     out_path = Path(args.out) if args.out else None
     sci_limits_tuple = (args.sci_limits[0], args.sci_limits[1])
