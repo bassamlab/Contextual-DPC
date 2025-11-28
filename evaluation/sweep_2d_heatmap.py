@@ -1,17 +1,6 @@
 """
-Sweep2Dheatmap.py
-
-Drop-in replacement that preserves sweep ordering and provides an option to
-numeric-sort axis labels by extracting numbers from labels like "10s", "100s".
-
-Usage example (your command adapted):
-  python evaluation\Sweep2Dheatmap.py --metric "drone0.[LOG-TRAC].tracking.abs_tracking_error" --log_color --n-before 0 --x_numeric_sort
-
-Added features:
-- Keeps raw string copies of parsed parameters (param_x_raw / param_y_raw) and groups/pivots on these.
-- groupby(..., sort=False) to avoid lexicographic reordering.
-- --x_numeric_sort / --y_numeric_sort flags to extract numeric tokens from labels and sort axes numerically.
-- Robust alignment helper for requested YAML orders (if supplied).
+Note: New helpers intended to be imported by external batch scripts that orchestrate
+saving heatmaps for many multirun runs.
 """
 from __future__ import annotations
 import argparse
@@ -20,6 +9,7 @@ import re
 from pathlib import Path
 from typing import Dict, List, Optional, Any, Tuple
 from datetime import datetime
+import math
 
 import numpy as np
 import pandas as pd
@@ -33,40 +23,11 @@ try:
 except Exception:
     _HAS_SEABORN = False
 
-
-# -----------------------
-# Helpers: file discovery
-# -----------------------
-def find_multirun_yaml(start: Path) -> Optional[Path]:
-    for p in [start, *start.parents]:
-        candidate = p / "multirun.yaml"
-        if candidate.exists():
-            return candidate
-    return None
-
-
-def _parse_timestamp_from_name(name: str) -> Optional[datetime]:
-    if not name:
-        return None
-    patterns = [
-        "%Y-%m-%d_%H-%M-%S.%f",
-        "%Y-%m-%d_%H-%M-%S",
-        "%Y-%m-%dT%H-%M-%S.%f",
-        "%Y-%m-%dT%H-%M-%S",
-    ]
-    for fmt in patterns:
-        try:
-            return datetime.strptime(name, fmt)
-        except Exception:
-            continue
-    return None
-
-
-def _is_timestamp_dir(name: str) -> bool:
-    return _parse_timestamp_from_name(name) is not None
-
-
 def list_multirun_dirs(base: Path) -> List[Path]:
+    """
+    Find multirun dirs under `base` and return them sorted alphabetically (case-insensitive).
+    If base itself contains multirun.yaml, return [base].
+    """
     if (base / "multirun.yaml").exists():
         return [base]
 
@@ -78,93 +39,24 @@ def list_multirun_dirs(base: Path) -> List[Path]:
     except Exception:
         pass
 
-    if candidates:
-        def sort_key(p: Path):
-            ts = _parse_timestamp_from_name(p.name)
-            if ts is not None:
-                return (0, -ts.timestamp())
-            try:
-                m = p.stat().st_mtime
-            except Exception:
-                m = 0.0
-            return (1, -m)
+    if not candidates:
+        found = []
+        try:
+            for f in base.rglob("multirun.yaml"):
+                parent = f.parent
+                if parent not in found:
+                    found.append(parent)
+        except Exception:
+            pass
+        candidates = found
 
-        return sorted(candidates, key=sort_key)
-
-    found = []
+    # Sort alphabetically by directory name (case-insensitive)
     try:
-        for f in base.rglob("multirun.yaml"):
-            parent = f.parent
-            if parent not in found:
-                found.append(parent)
+        candidates = sorted(candidates, key=lambda p: p.name.lower())
     except Exception:
         pass
 
-    if not found:
-        return []
-
-    def sort_key2(p: Path):
-        ts = _parse_timestamp_from_name(p.name)
-        if ts is not None:
-            return (0, -ts.timestamp())
-        try:
-            m = p.stat().st_mtime
-        except Exception:
-            m = 0.0
-        return (1, -m)
-
-    return sorted(found, key=sort_key2)
-
-
-# -----------------------
-# Run-name matching
-# -----------------------
-def matches_run_name(candidate_dir: Path, run_name: str) -> bool:
-    if not run_name:
-        return False
-    rn = run_name.lower()
-    if rn == candidate_dir.name.lower() or rn == str(candidate_dir).lower():
-        return True
-    if rn in candidate_dir.name.lower():
-        return True
-    multirun_yaml = candidate_dir / "multirun.yaml"
-    if not multirun_yaml.exists():
-        return False
-    try:
-        doc = yaml.safe_load(multirun_yaml.open("r", encoding="utf-8"))
-    except Exception:
-        return False
-    subdir = doc.get("hydra", {}).get("sweep", {}).get("subdir")
-    if isinstance(subdir, str) and rn in subdir.lower():
-        return True
-    overrides = doc.get("hydra", {}).get("overrides", {}).get("task", []) or []
-    for o in overrides:
-        if isinstance(o, str) and rn in o.lower():
-            return True
-    if isinstance(subdir, str):
-        for m in re.finditer(r'([^_=\/\s]+)=\$\{([^}]+)\}', subdir):
-            left, inside = m.group(1), m.group(2)
-            if rn in left.lower() or rn in inside.lower():
-                return True
-    return False
-
-
-def select_multirun_dir(base: Path, n_before: int = 0, run_name: Optional[str] = None) -> Optional[Path]:
-    candidates = list_multirun_dirs(base)
-    if not candidates:
-        return None
-    if run_name:
-        filtered = [c for c in candidates if matches_run_name(c, run_name)]
-        if not filtered:
-            return None
-        candidates = filtered
-    else:
-        ts_candidates = [c for c in candidates if _is_timestamp_dir(c.name)]
-        if ts_candidates:
-            candidates = ts_candidates
-    if n_before < 0 or n_before >= len(candidates):
-        return None
-    return candidates[n_before]
+    return list(reversed(candidates))
 
 
 def find_summary_files(base: Path, file_type: str = "jsonl") -> List[Path]:
@@ -195,6 +87,7 @@ def find_summary_files(base: Path, file_type: str = "jsonl") -> List[Path]:
 # Parse helpers
 # -----------------------
 def parse_params_from_path(path: Path) -> Dict[str, str]:
+    # legacy fallback: still available, but primary source now is run config YAML
     params: Dict[str, str] = {}
     for part in reversed(path.parts):
         tokens = str(part).split("_")
@@ -312,7 +205,6 @@ def read_aggregated_csv(path: Path, agg_col_idx: int = 1, agg_field: Optional[st
                 continue
             candidate = str(row[col_to_use]).strip()
             out[name] = try_numeric(candidate)
-        print(f"Info: using aggregated CSV column '{col_to_use}' from file {path}")
         return out
 
     try:
@@ -341,91 +233,77 @@ def read_aggregated_csv(path: Path, agg_col_idx: int = 1, agg_field: Optional[st
         except Exception:
             value = None
         out[name] = value
-    print(f"Info: using aggregated CSV column index {agg_col_idx} from file {path}")
     return out
 
 
 # -----------------------
 # Multirun YAML parsing
 # -----------------------
-def parse_multirun_yaml(path: Path) -> Tuple[List[str], Dict[str, List[Any]]]:
+def parse_multirun_yaml(path: Path) -> Tuple[ List[str], List[Any] ]:
+    """"
+    Retruns ordered list of param names and list of values for each param.
+    - Swept parameters
+    - Swept values
+    - Override values except +hydra
+    """
     with path.open("r", encoding="utf-8") as f:
         doc = yaml.safe_load(f)
 
-    ordered: List[str] = []
-    values: Dict[str, List[Any]] = {}
+    sweep = doc['hydra']['sweeper']['params']
+    xy_name = list(sweep.keys())
+    xy_vals = {sweep[xy_name[0]],sweep[xy_name[1]]}
 
-    subdir = None
-    try:
-        subdir = doc.get("hydra", {}).get("sweep", {}).get("subdir")
-    except Exception:
-        subdir = None
+    overrides = doc['hydra']['overrides']['task']
+    return xy_name, xy_vals, overrides
 
-    if isinstance(subdir, str):
-        pairs = re.findall(r'([^_=\/\s]+)=\$\{([^}]+)\}', subdir)
-        for left, inside in pairs:
-            inside_key = inside.split(".")[-1]
-            ordered.append(left if left else inside_key)
 
-    try:
-        overrides = doc.get("hydra", {}).get("overrides", {}).get("task", []) or []
-    except Exception:
-        overrides = []
-
-    for o in overrides:
-        if not isinstance(o, str) or "=" not in o:
+# -----------------------
+# New: run config helpers (use YAML config inside each run dir)
+# -----------------------
+def _try_read_run_config(run_dir: Path) -> Dict[str, Any]:
+    """
+    Try to locate and read the run configuration YAML produced by hydra within a run directory.
+    Common locations tried (in order):
+      - run_dir / ".hydra" / "config.yaml"
+      - run_dir / "config.yaml"
+      - run_dir / ".hydra" / "hydra_config.yaml"
+    Returns parsed YAML dict or {} on failure.
+    """
+    candidates = [
+        run_dir / ".hydra" / "config.yaml",
+        run_dir / "config.yaml",
+        run_dir / ".hydra" / "hydra_config.yaml",
+        run_dir / ".hydra" / "config.yml",
+        run_dir / "config.yml",
+    ]
+    for p in candidates:
+        try:
+            if p.exists():
+                with p.open("r", encoding="utf-8") as f:
+                    doc = yaml.safe_load(f) or {}
+                    if isinstance(doc, dict):
+                        return doc
+        except Exception:
             continue
-        left, right = o.split("=", 1)
-        param_name = left.split(".")[-1].strip()
-        vals = [it.strip() for it in right.split(",") if it.strip() != ""]
-        if vals:
-            values[param_name] = vals
-        if param_name not in ordered:
-            ordered.append(param_name)
+    return {}
 
-    try:
-        sweeper_params = doc.get("hydra", {}).get("sweeper", {}).get("params", {}) or {}
-    except Exception:
-        sweeper_params = {}
 
-    if isinstance(sweeper_params, dict):
-        for k, v in sweeper_params.items():
-            param_name = k.split(".")[-1].strip()
-            vals: List[str] = []
-            if isinstance(v, str):
-                vals = [it.strip() for it in v.split(",") if it.strip() != ""]
-            elif isinstance(v, (list, tuple)):
-                vals = [str(it) for it in v]
-            if vals:
-                values[param_name] = vals
-            if param_name not in ordered:
-                ordered.append(param_name)
-
-    return ordered, values
-
+def _flatten_config(d: Dict[str, Any], parent: str = "") -> Dict[str, Any]:
+    """
+    Flatten nested dict into dot-separated keys, e.g. {'controller': {'lambda_g': 0.1}}
+    -> {'controller.lambda_g': 0.1}
+    """
+    out: Dict[str, Any] = {}
+    for k, v in d.items():
+        key = f"{parent}.{k}" if parent else k
+        if isinstance(v, dict):
+            out.update(_flatten_config(v, key))
+        else:
+            out[key] = v
+    return out
 
 # -----------------------
-# Auto-detect varying params
-# -----------------------
-def detect_top_varying_params(base: Path, file_type: str = "jsonl", top_k: int = 2) -> List[str]:
-    files = find_summary_files(base, file_type=file_type)
-    if not files:
-        return []
-    all_params: Dict[str, set] = {}
-    for f in files:
-        p = f.parent.parent
-        parsed = parse_params_from_path(p)
-        for k, v in parsed.items():
-            all_params.setdefault(k, set()).add(v)
-    counts = {k: len(vs) for k, vs in all_params.items()}
-    if not counts:
-        return []
-    sorted_keys = sorted(counts.keys(), key=lambda k: counts[k], reverse=True)
-    return sorted_keys[:top_k]
-
-
-# -----------------------
-# Build DataFrame (robust) - also include raw string columns param_x_raw/param_y_raw
+# Build DataFrame (robust) - now uses run config YAML values when available
 # -----------------------
 def find_key_in_record(rec: Dict[str, Any], key: str) -> Optional[Any]:
     if key in rec:
@@ -496,6 +374,11 @@ def find_key_match(rec: Dict[str, Any], key: str) -> Tuple[Optional[Any], Option
 
 def build_dataframe(base: Path, param_x: str, param_y: str, metric: str,
                     file_type: str = "jsonl", agg_col_idx: int = 1, agg_field: Optional[str] = "mean") -> pd.DataFrame:
+    """
+    Build dataframe of runs. For each run, prefer reading the Hydra run config YAML
+    (flattened) to obtain parameter values (e.g. controller.lambda_g). Legacy
+    parsing from folder names is kept as a fallback.
+    """
     files = find_summary_files(base, file_type=file_type)
     rows = []
     for f in files:
@@ -514,24 +397,41 @@ def build_dataframe(base: Path, param_x: str, param_y: str, metric: str,
         if not rec:
             continue
         run_folder = f.parent.parent
+
+        # Read run config from YAML (preferred)
+        run_config = _try_read_run_config(run_folder)
+        run_config_flat = _flatten_config(run_config) if isinstance(run_config, dict) else {}
+
+        # also keep parsed folder kvs as fallback
         params_from_path = parse_params_from_path(run_folder)
 
         def extract_param_raw_and_num(name: str):
             if not name:
                 return None, None
-            # prefer explicit folder kvs (raw)
-            if name in params_from_path:
-                raw = params_from_path[name]
-                return raw, try_numeric(raw)
+            # First preference: exact dotted name in run_config_flat (e.g. "controller.lambda_g")
+            if name in run_config_flat:
+                raw = run_config_flat[name]
+                return (str(raw), try_numeric(raw))
+            # Try last segment match, e.g. user provided "lambda_g" matches "controller.lambda_g"
+            last = name.split(".")[-1]
+            for k, v in run_config_flat.items():
+                if k.split(".")[-1] == last:
+                    return (str(v), try_numeric(v))
+            # try direct keys in record summary
             v = find_key_in_record(rec, name)
             if v is not None:
                 return str(v), try_numeric(v)
+            # fallback to folder kv parsing
+            if name in params_from_path:
+                raw = params_from_path[name]
+                return raw, try_numeric(raw)
             for k, kv in params_from_path.items():
                 if k.endswith(name):
                     return kv, try_numeric(kv)
             for k, kv in params_from_path.items():
                 if name in k:
                     return kv, try_numeric(kv)
+            # nothing found
             return None, None
 
         raw_x, valx = extract_param_raw_and_num(param_x) if param_x else (None, None)
@@ -544,6 +444,9 @@ def build_dataframe(base: Path, param_x: str, param_y: str, metric: str,
             if mk is not None and mk != metric:
                 print(f"Info: metric '{metric}' matched record key '{mk}' in file {f}")
 
+        # include flattened run config keys into the row as convenience (prefix rc:)
+        rc_prefixed = {f"rc:{k}": v for k, v in run_config_flat.items()}
+
         rows.append({
             "path": str(f),
             "param_x": valx,
@@ -551,7 +454,8 @@ def build_dataframe(base: Path, param_x: str, param_y: str, metric: str,
             "param_x_raw": None if raw_x is None else str(raw_x),
             "param_y_raw": None if raw_y is None else str(raw_y),
             "metric": metric_val,
-            **{k: v for k, v in (rec.items() if isinstance(rec, dict) else [])}
+            **(rec if isinstance(rec, dict) else {}),
+            **rc_prefixed
         })
 
     df = pd.DataFrame(rows)
@@ -842,8 +746,14 @@ def plot_heatmap(pivot: pd.DataFrame, param_x: str, param_y: str, metric: str,
     ax.set_title(f"{metric}: {param_y} vs {param_x}")
     fig.tight_layout()
     if out:
-        fig.savefig(str(out), dpi=200)
-        print(f"Saved heatmap to {out}")
+        try:
+            out_parent = Path(out).parent
+            if not out_parent.exists():
+                out_parent.mkdir(parents=True, exist_ok=True)
+            fig.savefig(str(out), dpi=200)
+            print(f"Saved heatmap to {out}")
+        except Exception as e:
+            print(f"Failed to save heatmap to {out}: {e}")
     else:
         plt.show()
     plt.close(fig)
@@ -860,33 +770,224 @@ def find_best(df: pd.DataFrame) -> Optional[pd.Series]:
 
 
 # -----------------------
+# New: Filename & YAML helpers for programmatic saving
+# -----------------------
+def sanitize_token(s: Optional[str], max_len: int = 200) -> str:
+    if s is None:
+        return "none"
+    out = re.sub(r'[\\/:*?"<>|]+', '-', str(s))
+    out = re.sub(r'[\s=,]+', '-', out)
+    out = re.sub(r'[^A-Za-z0-9._\-+]', '-', out)
+    out = re.sub(r'-{2,}', '-', out)
+    out = out.strip('-_.+')
+    if len(out) > max_len:
+        out = out[:max_len]
+    if out == "":
+        return "none"
+    return out
+
+
+def read_overrides_from_multirun_yaml(path: Path) -> List[str]:
+    try:
+        doc = yaml.safe_load(path.open("r", encoding="utf-8"))
+    except Exception:
+        return []
+    overrides = []
+    try:
+        overrides = doc.get("hydra", {}).get("overrides", {}).get("task", []) or []
+    except Exception:
+        overrides = []
+    out = [str(o) for o in overrides if o is not None]
+    return out
+
+
+def best_value_str_from_series(best_series) -> str:
+    try:
+        if best_series is None:
+            return "nan"
+        v = best_series.get("metric", None)
+        if v is None or (isinstance(v, float) and math.isnan(v)):
+            return "nan"
+        return f"{v:.4g}"
+    except Exception:
+        return "nan"
+
+
+def build_output_filename(multirun_dir: Path, param_x: str, param_y: str, metric: str, agg: str,
+                          best_val_str: str, overrides: List[str]) -> str:
+    metric_simple = sanitize_token(metric, max_len=120)
+    p_x = sanitize_token(param_x or "param_x")
+    p_y = sanitize_token(param_y or "param_y")
+    agg_s = sanitize_token(agg or "agg")
+    overrides_joined = "+".join([sanitize_token(o, max_len=80) for o in overrides]) if overrides else ""
+    overrides_part = f"__overrides-{overrides_joined}" if overrides_joined else ""
+    best_s = sanitize_token(best_val_str)
+    fname = f"heatmap__{p_y}_vs_{p_x}__metric-{metric_simple}__agg-{agg_s}__best-{best_s}{overrides_part}.png"
+    if len(fname) > 250:
+        fname = fname[:240] + ".png"
+    return fname
+
+
+def save_heatmap_for_multirun(multirun_dir: Path, param_x: Optional[str], param_y: Optional[str], metric: str,
+                              file_type: str = "jsonl", agg: str = "min", agg_col_idx: int = 1, agg_field: Optional[str] = "mean",
+                              log_color: bool = False, sci: bool = False, sci_sig: int = 4, sci_limits: Tuple[int, int] = (-3, 3),
+                              scale: float = 1.0, area_avg: bool = False, x_numeric: bool = False, y_numeric: bool = False,
+                              overwrite: bool = False, save_subfolder: Optional[str] = None) -> Optional[Path]:
+    """
+    Build DataFrame/pivot for the given multirun_dir and save a heatmap PNG into that directory.
+
+    Returns the path to the saved PNG (or JSON summary) or None if nothing was saved.
+    """
+    if not multirun_dir.exists():
+        print(f"save_heatmap_for_multirun: directory does not exist: {multirun_dir}")
+        return None
+
+    # read overrides
+    multirun_yaml = multirun_dir / "multirun.yaml"
+    overrides = []
+    if multirun_yaml.exists():
+        overrides = read_overrides_from_multirun_yaml(multirun_yaml)
+
+    df = build_dataframe(multirun_dir, param_x or "", param_y or "", metric,
+                         file_type=file_type, agg_col_idx=agg_col_idx, agg_field=agg_field)
+    if df is None or df.empty:
+        print(f"No summary files found under {multirun_dir}")
+        return None
+
+    df["metric"] = pd.to_numeric(df["metric"], errors="coerce")
+    df["param_x_raw"] = df.get("param_x_raw", df.get("param_x")).apply(lambda v: None if v is None else str(v))
+    df["param_y_raw"] = df.get("param_y_raw", df.get("param_y")).apply(lambda v: None if v is None else str(v))
+
+    if scale != 1.0:
+        df["metric"] = df["metric"] * scale
+
+    pivot = summarize_grid(df, agg=agg)
+    if pivot is None or pivot.empty:
+        print("Couldn't build pivot grid - not enough valid data for param_x/param_y/metric.")
+        best = find_best(df)
+        beststr = best_value_str_from_series(best)
+        fname = build_output_filename(multirun_dir, param_x or "param_x", param_y or "param_y", metric, agg, beststr, overrides)
+        if save_subfolder:
+            out_dir = multirun_dir / save_subfolder
+        else:
+            out_dir = multirun_dir
+        if not out_dir.exists():
+            try:
+                out_dir.mkdir(parents=True, exist_ok=True)
+            except Exception:
+                pass
+        target = out_dir / fname
+        if target.exists() and not overwrite:
+            print(f"Skipping (exists): {target}")
+            return None
+        # Save minimal JSON summary alongside a .png-named-json to indicate result
+        try:
+            info = {"best_metric": None if best is None else best.get("metric"),
+                    "best_path": None if best is None else best.get("path"),
+                    "note": "No pivot grid available for heatmap."}
+            target_json = target.with_suffix(".json")
+            with target_json.open("w", encoding="utf-8") as f:
+                json.dump(info, f, indent=2)
+            print(f"Wrote JSON summary to {target_json}")
+            return target_json
+        except Exception as e:
+            print(f"Failed to write JSON summary: {e}")
+            return None
+
+    if area_avg:
+        pivot = area_averaged_heatmap(pivot)
+
+    best = find_best(df)
+    beststr = best_value_str_from_series(best)
+
+    fname = build_output_filename(multirun_dir, param_x or "param_x", param_y or "param_y", metric, agg, beststr, overrides)
+    if save_subfolder:
+        out_dir = multirun_dir / save_subfolder
+    else:
+        out_dir = multirun_dir
+    if not out_dir.exists():
+        out_dir.mkdir(parents=True, exist_ok=True)
+    out_path = out_dir / fname
+    if out_path.exists() and not overwrite:
+        print(f"Skipping (file exists and overwrite is False): {out_path}")
+        return None
+
+    # Determine ordering from multirun.yaml if present (prefer using sweeper.params values for ordering)
+    param_values_map = {}
+    if multirun_yaml.exists():
+        try:
+            _, param_values_map = parse_multirun_yaml(multirun_yaml)
+        except Exception:
+            param_values_map = {}
+
+    x_order = None
+    y_order = None
+    if param_values_map and param_x in param_values_map:
+        x_order = [str(v) for v in param_values_map[param_x]]
+    if param_values_map and param_y in param_values_map:
+        y_order = [str(v) for v in param_values_map[param_y]]
+
+    metric_for_label = metric
+    if scale != 1.0:
+        try:
+            power = int(np.log10(scale)) if scale != 0 else 0
+            if np.isclose(scale, 10 ** power):
+                metric_for_label = f"{metric_for_label} (×10^{power})"
+            else:
+                metric_for_label = f"{metric_for_label} (×{scale:g})"
+        except Exception:
+            metric_for_label = f"{metric_for_label} (×{scale:g})"
+
+    try:
+        plot_heatmap(pivot, param_x or "param_x", param_y or "param_y", metric_for_label,
+                     x_order=x_order, y_order=y_order, out=out_path, log_color=log_color,
+                     sci=sci, sci_sig=sci_sig, sci_limits=sci_limits,
+                     x_numeric=x_numeric, y_numeric=y_numeric)
+        return out_path
+    except Exception as e:
+        print(f"Failed to save heatmap: {e}")
+        return None
+
+
+# -----------------------
 # CLI
 # -----------------------
 def main():
     p = argparse.ArgumentParser(description="Visualize 2D hyperparameter sweep and return best (lowest) metric.")
+    # Main options
     p.add_argument("--base", default="outputs/multirun", help="Base path containing multirun dirs or specific multirun folder.")
-    p.add_argument("--param_x", default=None, help="Hyperparameter name to use as X (e.g. train_data).")
-    p.add_argument("--param_y", default=None, help="Hyperparameter name to use as Y (e.g. num_traj).")
     p.add_argument("--metric", default="drone0.[LOG-TRAC].tracking.abs_tracking_error", help="Metric to visualize / minimize.")
-    p.add_argument("--file", choices=["jsonl", "csv"], default="jsonl", help="Which summary file type to prefer.")
-    p.add_argument("--agg", choices=["min", "mean", "median"], default="min", help="Agg function if multiple runs per cell")
-    p.add_argument("--out", default=None, help="Output image file path for heatmap (PNG). If omitted, opens plot window.")
-    p.add_argument("--log_color", action="store_true", help="Use a logarithmic color scale for the heatmap.")
-    p.add_argument("--agg_col", type=int, default=2, help="When reading stats-summary-aggregated.csv, pick this CSV column (1-based).")
-    p.add_argument("--agg_field", type=str, default="mean", help="When reading stats-summary-aggregated.csv, pick this column name (case-insensitive).")
-    p.add_argument("--sci", action="store_true", help="Format axis tick labels and cell annotations using scientific notation.")
-    p.add_argument("--sci_sig", type=int, default=4, help="Number of significant digits when formatting annotations in scientific notation.")
-    p.add_argument("--sci_limits", nargs=2, type=int, default=[-3, 3], help="Two ints (min max) for scilimits used by matplotlib ticklabel_format (default: -3 3).")
-    p.add_argument("--scale", type=float, default=1.0, help="Multiply all metric values by this factor before plotting and finding best run.")
-    p.add_argument("--list", action="store_true", help="List candidate multirun dirs, detected sweep parameters and available metric keys.")
-    p.add_argument("--area_avg", action="store_true", help="Visualize map and report minimum for area (cell+neighbors) averaged metric.")
-    p.add_argument("--x_numeric_sort", action="store_true", help="Strip letters from X axis labels and sort X axis numerically (useful for '10s','100s').")
-    p.add_argument("--y_numeric_sort", action="store_true", help="Strip letters from Y axis labels and sort Y axis numerically.")
 
+    # Run selection
     sel = p.add_mutually_exclusive_group()
     sel.add_argument("--n-before", type=int, default=0, help="Select the N-th run before the latest (0 = latest).")
     sel.add_argument("--run-name", type=str, default=None, help="Select run by name substring.")
 
+    # Data options
+    p.add_argument("--agg_field", type=str, default="mean", help="When reading stats-summary-aggregated.csv, pick this column name (case-insensitive).")
+    p.add_argument("--agg", choices=["min", "mean", "median"], default="min", help="Agg function if multiple runs per cell")
+    p.add_argument("--agg_col", type=int, default=2, help="When reading stats-summary-aggregated.csv, pick this CSV column (1-based).")
+
+    # Plotting options
+    p.add_argument("--log_color", action="store_true", help="Use a logarithmic color scale for the heatmap.")
+    p.add_argument("--out", default=None, help="Output image file path for heatmap (PNG). If omitted, opens plot window.")
+    p.add_argument("--scale", type=float, default=1.0, help="Multiply all metric values by this factor before plotting and finding best run.")
+    p.add_argument("--area_avg", action="store_true", help="Visualize map and report minimum for area (cell+neighbors) averaged metric.")
+
+    # Numeric sorting axis (helpfull named data)
+    p.add_argument("--x_numeric_sort", action="store_true", help="Strip letters from X axis labels and sort X axis numerically (useful for '10s','100s').")
+    p.add_argument("--y_numeric_sort", action="store_true", help="Strip letters from Y axis labels and sort Y axis numerically.")
+
+    # Sci notation
+    p.add_argument("--sci", action="store_true",help="Format axis tick labels and cell annotations using scientific notation.")
+    p.add_argument("--sci_sig", type=int, default=4, help="Number of significant digits when formatting annotations in scientific notation.")
+    p.add_argument("--sci_limits", nargs=2, type=int, default=[-3, 3],help="Two ints (min max) for scilimits used by matplotlib ticklabel_format (default: -3 3).")
+
+    # Other
+    p.add_argument("--file", choices=["jsonl", "csv"], default="jsonl", help="Which summary file type to prefer.")
+    p.add_argument("--list", action="store_true", help="List candidate multirun dirs, detected sweep parameters and available metric keys.")
+
+    # Parsing inputs
     args = p.parse_args()
 
     base = Path(args.base)
@@ -894,7 +995,20 @@ def main():
         print("Base path does not exist:", base)
         return
 
-    selected = select_multirun_dir(base, n_before=args.n_before, run_name=args.run_name)
+    # Selecting run
+    selected = None
+    if args.run_name is not None:
+        selected = Path(base, args.run_name)
+    else:
+        candidates = list_multirun_dirs(base)
+        print(f'candidate runs: {candidates}')
+        if not candidates:
+            return
+        if args.n_before < 0 or args.n_before >= len(candidates):
+            return
+        selected = candidates[args.n_before]
+    print(f"Selected run: {selected.name}")
+
     if selected is None:
         if args.run_name:
             print(f"No multirun directory under {base} matched run-name '{args.run_name}'.")
@@ -902,111 +1016,19 @@ def main():
             print(f"No multirun directory found under {base} for n-before={args.n_before}.")
         return
 
-    print(f"Using multirun directory: {selected}")
+    # Parsing sweep parameters
     multirun_path = selected / "multirun.yaml"
     ordered_params: List[str] = []
     param_values_map: Dict[str, List[Any]] = {}
-    if multirun_path.exists():
-        try:
-            ordered_params, param_values_map = parse_multirun_yaml(multirun_path)
-            print(f"Found multirun.yaml at {multirun_path}; detected ordered params from YAML: {ordered_params}")
-        except Exception as e:
-            print(f"Failed to parse multirun.yaml: {e}")
-    else:
-        multirun_found = find_multirun_yaml(selected)
-        if multirun_found:
-            try:
-                ordered_params, param_values_map = parse_multirun_yaml(multirun_found)
-                print(f"Found multirun.yaml at {multirun_found}; detected ordered params from YAML: {ordered_params}")
-            except Exception as e:
-                print(f"Failed to parse multirun.yaml: {e}")
+    try:
+        ordered_params, param_values_map = parse_multirun_yaml(multirun_path)
+        print(f"Found multirun.yaml at {multirun_path}; detected ordered params from YAML: {ordered_params}")
+    except Exception as e:
+        print(f"Failed to parse multirun.yaml: {e}")
 
-    if args.list:
-        print("\nCandidate multirun directories (newest-first):")
-        cand_dirs = list_multirun_dirs(base)
-        for i, d in enumerate(cand_dirs):
-            tag = "(selected)" if d == selected else ""
-            tsinfo = ""
-            if _is_timestamp_dir(d.name):
-                ts = _parse_timestamp_from_name(d.name)
-                tsinfo = f" [timestamp:{ts.isoformat()}]" if ts else " [timestamp]"
-            print(f"  [{i}] {d}{tsinfo} {tag}")
-
-        print("\nParameters declared in multirun.yaml (ordered):")
-        if ordered_params:
-            for k in ordered_params:
-                print(f"  - {k}: values = {param_values_map.get(k)}")
-        else:
-            print("  (none detected in multirun.yaml)")
-
-        print("\nParameter keys discovered from run folder names (sample):")
-        files = find_summary_files(selected, file_type=args.file)
-        folder_keys = {}
-        for f in files[:500]:
-            parsed = parse_params_from_path(f.parent.parent)
-            for k, v in parsed.items():
-                folder_keys.setdefault(k, set()).add(v)
-        if folder_keys:
-            for k, vs in sorted(folder_keys.items()):
-                sample_vals = list(sorted(vs))[:10]
-                print(f"  - {k}: {len(vs)} unique values, sample -> {sample_vals}")
-        else:
-            print("  (no key=value pairs found in run folder names)")
-
-        print("\nAvailable metric/summary keys from a sample summary file:")
-        sample_rec = None
-        files = find_summary_files(selected, file_type=args.file)
-        for f in files:
-            fname = f.name.lower()
-            if "stats-summary-aggregated.csv" in fname:
-                rec = read_aggregated_csv(f, agg_col_idx=max(0, args.agg_col - 1), agg_field=args.agg_field)
-                if rec:
-                    sample_rec = rec
-                    break
-            elif fname.endswith(".jsonl"):
-                rec = read_last_jsonl(f)
-                if rec:
-                    sample_rec = rec
-                    break
-            else:
-                rec = read_last_csv(f)
-                if rec:
-                    sample_rec = rec
-                    break
-        if sample_rec:
-            keys = list(sample_rec.keys())
-            print(f"  Found {len(keys)} keys. Showing first 50:")
-            for k in keys[:50]:
-                print(f"    - {k}")
-        else:
-            print("  No usable summary records found under selected multirun dir.")
-        return
-
-    param_x = args.param_x
-    param_y = args.param_y
-    if (param_x is None) or (param_y is None):
-        detected = detect_top_varying_params(selected, file_type=args.file, top_k=2)
-        if detected and (param_x is None and param_y is None):
-            if len(detected) >= 2:
-                param_x, param_y = detected[0], detected[1]
-                print(f"Auto-detected top varying params: {param_x}, {param_y}")
-        elif detected:
-            if param_x is None:
-                for cand in detected:
-                    if cand != param_y:
-                        param_x = cand
-                        break
-            if param_y is None:
-                for cand in detected:
-                    if cand != param_x:
-                        param_y = cand
-                        break
-
-    if param_x is None or param_y is None:
-        print("Warning: Could not determine two parameters to use as axes automatically.")
-        print("Please provide --param_x and --param_y explicitly.")
-    else:
-        print(f"Using param_x={param_x}, param_y={param_y}")
+    param_x = ordered_params[0]
+    param_y = ordered_params[1]
+    print(f"Auto-selected swept parameters from multirun.yaml: param_x={param_x}, param_y={param_y}")
 
     agg_col_idx = max(0, args.agg_col - 1)
     agg_field = args.agg_field
@@ -1056,6 +1078,7 @@ def main():
         pivot = area_averaged_heatmap(pivot)
         print("Note: Using area-averaged heatmap for visualization and minima search.")
 
+    # Determine axis order using param_values_map from multirun.yaml if available
     x_order = None
     y_order = None
     if param_values_map and param_x in param_values_map:

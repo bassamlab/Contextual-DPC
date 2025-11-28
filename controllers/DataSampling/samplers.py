@@ -295,7 +295,79 @@ def _save_diagnostics(outdir: Optional[str], prefix: str, arrays: dict, viz_once
         pass
 
 
-# ---------- sampler implementations (unchanged behaviour) ----------
+# ---------- New: unified distance computation (default) ----------
+def _default_stacked_distance(
+    output_matrix_past: NDArray[np.float64],
+    output_matrix_future: NDArray[np.float64],
+    initial_outputs: NDArray[np.float64],
+    reference_future: NDArray[np.float64],
+    weight_matrix: Optional[NDArray[np.float64]] = None,
+    *,
+    debug: bool = False,
+) -> NDArray[np.float64]:
+    """
+    Default distance calculation used by both contextual and path sampling.
+
+    Behavior matches the previous path_distance_sampling logic:
+      - subtract initial_outputs from past, reference_future from future
+      - apply channel / per-row weights (support 1D channel vector, diagonal 2D, or per-row 1D)
+      - stack diffs (past above future) and compute L2 norm per column
+
+    Returns an array of non-negative distances of shape (N,).
+    """
+    Dp, N = output_matrix_past.shape
+    Df, N2 = output_matrix_future.shape
+    if N != N2:
+        raise ValueError("Mismatched column count between past and future")
+    if initial_outputs.ndim != 1:
+        raise ValueError("initial_outputs must be 1D")
+    if reference_future.ndim != 1:
+        raise ValueError("reference_future must be 1D")
+
+    diffs_p = output_matrix_past - initial_outputs[:, None]
+
+    # weight handling (support 1D channel, diagonal 2D, or per-row weights)
+    if weight_matrix is None:
+        weights = np.ones(Df)
+    else:
+        # 1D channel vector (repeated per temporal block)
+        if weight_matrix.ndim == 1:
+            channel_weights = weight_matrix
+            if Df % channel_weights.shape[0] != 0:
+                # if the 1D vector's length equals Df then it's treated as per-row weights
+                if channel_weights.shape[0] == Df:
+                    weights = channel_weights
+                else:
+                    raise ValueError("weight vector length must divide the number of rows in output_matrix_future")
+            else:
+                Tp = Df // channel_weights.shape[0]
+                weights = np.tile(channel_weights, Tp)
+        # square diagonal matrix passed (extract diagonal)
+        elif weight_matrix.ndim == 2 and weight_matrix.shape[0] == weight_matrix.shape[1]:
+            channel_weights = np.diag(weight_matrix)
+            if Df % channel_weights.shape[0] != 0:
+                raise ValueError("diagonal weight size must divide number of rows in output_matrix_future")
+            Tp = Df // channel_weights.shape[0]
+            weights = np.tile(channel_weights, Tp)
+        # per-row weights
+        elif weight_matrix.ndim == 1 and weight_matrix.shape[0] == Df:
+            weights = weight_matrix
+        else:
+            raise ValueError("weight_matrix must be 1D channel vector, a square diagonal matrix, or a per-row 1D vector of length Df")
+
+    # Apply weights per-row to future diffs
+    diffs_f = (output_matrix_future - reference_future[:, None]) * weights[:, None]
+
+    stacked_diffs = np.vstack([diffs_p, diffs_f])  # shape (Dp+Df, N)
+    dists = np.linalg.norm(stacked_diffs, axis=0)  # (N,)
+
+    if debug:
+        print("_default_stacked_distance: computed distances:", dists)
+
+    return dists
+
+
+# ---------- sampler implementations (unchanged behaviour except unified distance usage) ----------
 def random_sampling(
     full_input_matrix_past: NDArray[np.float64],
     full_output_matrix_past: NDArray[np.float64],
@@ -441,44 +513,41 @@ def contextual_sampling(
     num_samples: int,
     *,
     weight_matrix: Optional[NDArray[np.float64]] = None,
+    distance_func: Optional[Callable[..., NDArray[np.float64]]] = None,
     debug: bool = False,
     outdir: Optional[str] = None,
     viz_once: bool = False,
 ) -> NDArray[np.int_]:
-    Dp, N = output_matrix_past.shape
-    Df, N2 = output_matrix_future.shape
-    if N != N2:
-        raise ValueError("Mismatched column count between past and future")
-    if initial_outputs.ndim != 1:
-        raise ValueError("initial_outputs must be 1D")
-    if reference_future.ndim != 1:
-        raise ValueError("reference_future must be 1D")
+    """
+    Contextual sampling selects the num_samples columns with smallest distances
+    computed between (past -> initial) and (future -> reference), using a unified
+    distance function by default.
 
-    diffs_p = output_matrix_past - initial_outputs[:, None]
-    dists_p = np.linalg.norm(diffs_p, axis=0)
+    A custom distance function may be supplied via distance_func which must have
+    the same calling signature as the default: (output_matrix_past,
+    output_matrix_future, initial_outputs, reference_future, weight_matrix,
+    *, debug=False) -> np.ndarray (shape (N,))
+    """
+    if num_samples > output_matrix_past.shape[1]:
+        raise ValueError("num_samples cannot exceed available columns.")
 
-    if weight_matrix is None:
-        weights = np.ones(Df)
-    else:
-        if weight_matrix.ndim == 1:
-            channel_weights = weight_matrix
-        else:
-            channel_weights = np.diag(weight_matrix)
-        Tp = reference_future.shape[0] // channel_weights.shape[0]
-        weights = np.tile(channel_weights, Tp)
+    # Use provided distance function else default stacked distance
+    distance_callable = distance_func if distance_func is not None else _default_stacked_distance
+    dists = distance_callable(
+        output_matrix_past,
+        output_matrix_future,
+        initial_outputs,
+        reference_future,
+        weight_matrix,
+        debug=debug,
+    )
 
-    diffs_f = (output_matrix_future - reference_future[:, None]) * weights[:, None]
-    dists_f = np.linalg.norm(diffs_f, axis=0)
-
-    dists_p_norm = (dists_p - np.mean(dists_p)) / (np.std(dists_p) + 1e-12)
-    dists_f_norm = (dists_f - np.mean(dists_f)) / (np.std(dists_f) + 1e-12)
-    combined = dists_p_norm + dists_f_norm
-
-    indices = np.argsort(combined)[:num_samples]
+    # choose smallest distances (closest to current / reference)
+    indices = np.argsort(dists)[:num_samples]
     indices = np.sort(indices)
 
     if debug and outdir is not None:
-        distances = combined.copy()
+        distances = dists.copy()
         sorted_idx = np.argsort(distances)
         sorted_distances = distances[sorted_idx]
         if np.all(sorted_distances == 0):
@@ -487,10 +556,10 @@ def contextual_sampling(
             normalized = (sorted_distances - np.min(sorted_distances)) / (np.ptp(sorted_distances) + 1e-12)
         scores = 1.0 - normalized
 
-        pos = np.empty(N, dtype=int)
-        pos[sorted_idx] = np.arange(N)
+        pos = np.empty(dists.size, dtype=int)
+        pos[sorted_idx] = np.arange(dists.size)
         sel_positions = pos[indices]
-        selected_mask = np.zeros(N, dtype=bool)
+        selected_mask = np.zeros(dists.size, dtype=bool)
         selected_mask[sel_positions] = True
 
         arrays = {
@@ -498,7 +567,7 @@ def contextual_sampling(
             "normalized": normalized,
             "scores": scores,
             "selected_mask": selected_mask,
-            "extra_text": "contextual: combined (past+future) distances (sorted)",
+            "extra_text": "contextual: unified stacked distances (sorted)",
         }
         _save_diagnostics(outdir, "sampling_contextual", arrays, viz_once=viz_once)
 
@@ -520,10 +589,15 @@ def path_distance_sampling(
     outdir: Optional[str] = None,
     viz_once: bool = False,
     seed: Optional[int] = None,
+    distance_func: Optional[Callable[..., NDArray[np.float64]]] = None,
 ) -> NDArray[np.int_]:
     """
     Path-distance sampling - always stochastic (probabilities proportional to spread scores).
     Accepts optional seed which, if provided, is used to create a local RNG for reproducible sampling.
+
+    The distance computation may be customized by passing distance_func with the
+    same signature as the default one; otherwise the built-in stacked-distance
+    (same as contextual_sampling's default) is used.
     """
     Dp, N = output_matrix_past.shape
     Df, N2 = output_matrix_future.shape
@@ -536,33 +610,16 @@ def path_distance_sampling(
     if reference_future.ndim != 1:
         raise ValueError("reference_future must be 1D")
 
-    diffs_p = output_matrix_past - initial_outputs[:, None]
-
-    # weight handling (support 1D channel, diagonal 2D, or per-row weights)
-    if weight_matrix is None:
-        weights = np.ones(Df)
-    else:
-        if weight_matrix.ndim == 1:
-            channel_weights = weight_matrix
-            if Df % channel_weights.shape[0] != 0:
-                raise ValueError("weight vector length must divide the number of rows in output_matrix_future")
-            Tp = Df // channel_weights.shape[0]
-            weights = np.tile(channel_weights, Tp)
-        elif weight_matrix.ndim == 2 and weight_matrix.shape[0] == weight_matrix.shape[1]:
-            channel_weights = np.diag(weight_matrix)
-            if Df % channel_weights.shape[0] != 0:
-                raise ValueError("diagonal weight size must divide number of rows in output_matrix_future")
-            Tp = Df // channel_weights.shape[0]
-            weights = np.tile(channel_weights, Tp)
-        elif weight_matrix.ndim == 1 and weight_matrix.shape[0] == Df:
-            weights = weight_matrix
-        else:
-            raise ValueError("weight_matrix must be 1D channel vector, a square diagonal matrix, or a per-row 1D vector of length Df")
-
-    diffs_f = (output_matrix_future - reference_future[:, None]) * weights[:, None]
-
-    stacked_diffs = np.vstack([diffs_p, diffs_f])  # shape (Dp+Df, N)
-    dists = np.linalg.norm(stacked_diffs, axis=0)  # (N,)
+    # Use provided distance function else default stacked distance
+    distance_callable = distance_func if distance_func is not None else _default_stacked_distance
+    dists = distance_callable(
+        output_matrix_past,
+        output_matrix_future,
+        initial_outputs,
+        reference_future,
+        weight_matrix,
+        debug=debug,
+    )
 
     if debug:
         print("path_distance_sampling: raw dists:", dists)
