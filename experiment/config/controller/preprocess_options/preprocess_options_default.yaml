@@ -1,0 +1,21 @@
+# Optional preprocess options, these do not affect the resulting preprocessed data
+# Mainly analysis, process and visualization options
+
+# visualizations
+save_psd_analysis: true
+save_directional_diagnostics: true
+save_visualizations: true
+save_full_preprocess_log: true
+plot_distribution: true
+matrix_diagnostics: true
+visualization_subfolder_name: 'analysis'
+
+# Processing
+num_workers: 24
+
+# Debug
+loading_verbose: true
+preprocess_verbose: true
+debug_buckets: false
+debug_hashing: false
+debug_rehash: false

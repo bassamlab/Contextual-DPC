@@ -1,0 +1,35 @@
+# Manditory options for the preprocessing pipeline
+# During loading these values will be checking such that they are matched
+
+# Mandatory controller configurations
+controller_configs: ['num_inputs','num_outputs','prediction_horizon','initialization_horizon',
+                     'normalization','alignment','control_affine']
+remove_duplicates: false
+filter_similar_paths:
+  enabled: false
+  method: "orthogonal"
+  stochastic: true
+  distance_function: "dtw"
+  min_relative_distance: 0.05
+  max_relative_similarity: 0.95
+  show_progress: true
+  max_number_distance_samples: 2000
+  max_sample_buckets: 500
+
+# rehash settings
+hashing:
+  rehash_threshold: 50
+  rehash_threshold_second: 50
+  rehash_bins: 100
+  target_avg_bucket_size: 20
+  ratio_bins_per: 64
+  merge_small_buckets_below: 10
+  enable_rehash: true
+  rehash_skip_shrink_abs: 2
+  rehash_skip_shrink_ratio: 0.05
+  rehash_skip_unchanged: true
+  show_progress: true
+  seed: 42
+# hashing overrides
+ratio_bins_per: 64            # explicit control over hash discretization (higher -> finer)
+target_avg_bucket_size: 20

@@ -62,7 +62,6 @@ class DPC:
             output_dim,
             weights,
             constraint_callback=None,
-            debug=False,
             logger: Optional[logging.Logger] = None,
             data_logger: Optional[logging.Logger] = None,
     ):
@@ -73,7 +72,6 @@ class DPC:
         if self.data_logger is not None and hasattr(self.data_logger, "add_tracked_stats"):
             self.data_logger.add_tracked_stats(['[DPC] Solution type', '[DPC] Problem solve time',
                                                 '[DPC] Online sampling solve-ability', '[DPC] solve-ability'])
-        self.debug = debug
         self.config = config
         self.output_dim = output_dim
         self.weights = weights
@@ -251,7 +249,7 @@ class DPC:
             self.selected_trajectory_count = ctrl.num_traj
 
         # Offline data sampling (if not online)
-        if not ctrl.online_sampling:
+        if not ctrl.path_sampling.online_sampling:
             [
                 self.input_matrix_past.value, self.input_matrix_future.value,
                 self.output_matrix_past.value, self.output_matrix_future.value,
@@ -386,7 +384,7 @@ class DPC:
         DPC_plan_log['[DPC] solve-ability'] = is_solvable
 
         # Offline data sampling if enabled
-        if ctrl.online_sampling:
+        if ctrl.path_sampling.online_sampling:
             [
                 self.input_matrix_past.value, self.input_matrix_future.value,
                 self.output_matrix_past.value, self.output_matrix_future.value,
@@ -404,7 +402,7 @@ class DPC:
             DPC_plan_log['[DPC] Online sampling solve-ability'] = self.diagnostic_assessment()
 
         # Single solve (captures stdout/stderr); verbosity controlled by config
-        primary_result = self._solve_with_capture(verbose=self.debug,
+        primary_result = self._solve_with_capture(verbose=self.config.controller.debug_LQR,
                                              solver_kwargs={"warm_start": True, "ignore_dpp": True})
 
         # Log captured text and time for primary attempt
@@ -461,7 +459,6 @@ class DPC:
     # -------------------------------------------------------------------------------------------------------------
     def diagnostic_assessment(self):
         """Assess DPC problem-solve-ability, returning diagnostics for debugging.
-        Expensive checks (SVD, scaling, redundancy) only run if self.debug is True.
         """
         result = {
             # NaN/Inf
@@ -510,7 +507,7 @@ class DPC:
             result["output_matrix_past_cond"] = np.linalg.cond(self.output_matrix_past.value)
 
             # --- SVD singular values for near rank-deficiency (debug only) ---
-            if self.debug:
+            if self.config.controller.debug_matrix_rank:
                 def svd_stats(matrix, tol=1e-8):
                     s = np.linalg.svd(matrix, compute_uv=False)
                     min_sv = np.min(s)

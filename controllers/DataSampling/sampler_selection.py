@@ -59,7 +59,7 @@ def select_trajectories(
         reduced_output_matrix_future,
     )
 
-    method = sampling_method_override if sampling_method_override is not None else getattr(ctrl, "sampling", "none")
+    method = sampling_method_override if sampling_method_override is not None else getattr(ctrl.path_sampling, "sampling", "none")
     selected_trajectory_count = int(getattr(ctrl, "num_traj", reduced_input_matrix_past.shape[1]))
 
     # read path_sampling config (may be dict or object)

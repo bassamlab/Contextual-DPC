@@ -9,7 +9,7 @@ hydra:
 # 1. Defaults list (order matters; first included configs can be overridden by later ones)
 defaults:
   - collect_data/default
-  - controller/drone_dpc
+  - controller/default_drone_dpc_controller
   - experiment/base_drone_experiment  # points to your experiment config which overrides the above configuration
   - path/params
   - logging/default_logging
