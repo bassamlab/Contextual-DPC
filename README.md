@@ -29,6 +29,7 @@ trajectory-following-framework/
 ```bash
 git clone git@git.rwth-aachen.de:CPM/Project/julius/software/deepc.git
 cd deepc
+git submodule update --init --recursive
 ```
 
 ### 2. Create a virtual environment (named `.venv-research`)
