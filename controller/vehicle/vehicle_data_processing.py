@@ -3,8 +3,6 @@ import copy
 import numpy as np
 from matplotlib import pyplot as plt
 
-from controller.vehicle.vehicle_plots import plot_output_matrix
-
 
 def align_vehicle_data(output_matrix, init_horizon, num_outputs):
     #plot_vehicle_trajectories(output_matrix, num_outputs)

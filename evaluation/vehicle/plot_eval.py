@@ -576,20 +576,10 @@ if __name__ == "__main__":
     # Example usage:
     # python plot_boxplots.py
     # (edit the path below or make it a CLI arg if you prefer)
-    json_path = "result/vehicle/raw1.jsonl"   # <- your saved file from save_results(...)
+    json_path = "result/vehicle/raw82.jsonl"   # <- your saved file from save_results(...)
     meta, runs = load_results(json_path)
 
     plot_grouped_boxplots(runs, meta, sampling_order=['contextual', 'select_dpc', 'random', 'no_sampling'])
-    plot_contraction_grouped(
-        runs, meta)
-    plot_comp_times_ecdf(
-        runs,
-        meta,
-        out_png="result/vehicle/vehicle_comp_times_ecdf.png",
-        sampling_time_s=0.1,
-        samplings=("contextual", "select_dpc", "random"),  # or ("contextual","random","select_dpc")
-        use_log_x=True,
-    )
     latex_table_side_by_side(
         runs,
         sampling_time_s=0.1,

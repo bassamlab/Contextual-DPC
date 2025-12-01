@@ -1,4 +1,7 @@
+import logging
 import os
+from collections import deque
+
 import numpy as np
 import gymnasium as gym
 import time
@@ -19,9 +22,10 @@ from scenario.vehicle.sao_paolo import SaoPaolo
 from simulation.vehicle.roboracer_config import RoboRacerConfig
 from util.visualize import render_waypoints, render_local_plan, render_mpc_sol
 
+logger = logging.getLogger(__name__)
 
 def run(sim_config=RoboRacerConfig, planner_config=VehicleDPCConfig()):
-    # Configuration
+    # read sim config
     duration_sec = sim_config.duration_sec
     sensor_noise = sim_config.sensor_noise
     position_std = sim_config.position_noise_std
@@ -33,29 +37,43 @@ def run(sim_config=RoboRacerConfig, planner_config=VehicleDPCConfig()):
     planner_type = sim_config.planner_type
     num_agents = sim_config.num_agents
     seed = sim_config.seed
+    sim_freq_hz = sim_config.sim_freq_hz
+    plan_freq_hz = sim_config.planner_freq_hz
 
-    # NEW (optional): headless Pygame when using human/human_fast
+    # read planner config
+    initialization_horizon = planner_config.INITIALIZATION_HORIZON
+    num_inputs = planner_config.NUM_INPUTS
+    num_outputs = planner_config.NUM_OUTPUTS
+    num_traj = planner_config.NUM_TRAJ
+    sampling = planner_config.SAMPLING
+    control_affine = planner_config.CONTROL_AFFINE
+    Qk = planner_config.Q_K
+
+
     if getattr(sim_config, "headless", False):
         os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
 
-    # NEW: video options (if not set, no file is written)
+    # Video config
     video_path = getattr(sim_config, "video_path", None)
-    video_fps = int(getattr(sim_config, "video_fps", 30))
+    video_fps = int(getattr(sim_config, "video_fps", 60))
 
     # Read data
     numbers_filenames = [int(''.join(filter(str.isdigit, f))) for f in os.listdir('data/vehicle')
                          if f.startswith('inputs_outputs') and f.endswith('.csv')]
     data = read_data(f'data/vehicle/inputs_outputs{max(numbers_filenames)}.csv')
-
-    # perturb initial position
+    # Perturb initial position
     rng = np.random.default_rng(seed)
     initial_position = initial_position + rng.normal(loc=0.0, scale=[0.5, 0.5, 0.2], size=(1, 3))
 
+    # Initialize planner
     if planner_type == "mpc":
         planner = KineamticMPCPlanner(track=track, debug=False)
+    elif planner_type == "dpc":
+        planner = VehicleDPC(track, data, planner_config)
     else:
-        planner = VehicleDPC(track=track, debug=False, data=deepcopy(data), config=planner_config)
+        logger.error("Unknown planner type: {}".format(planner_type))
 
+    ### Create env
     env: F110Env = gym.make(
         "f1tenth_gym:f1tenth-v0",
         config={
@@ -67,13 +85,13 @@ def run(sim_config=RoboRacerConfig, planner_config=VehicleDPCConfig()):
         render_mode=render_mode,
     )
 
-    # Keep your overlays for human modes
+    # Configure env
     if render_mode in {"human_fast", "human"}:
         env.unwrapped.add_render_callback(lambda scene, **kwargs: render_waypoints(planner, scene))
         env.unwrapped.add_render_callback(lambda scene, **kwargs: render_local_plan(planner, scene))
         env.unwrapped.add_render_callback(lambda scene, **kwargs: render_mpc_sol(planner, scene))
 
-    # --- NEW: measured trajectory overlay (green polyline) ---
+    # Configure video settings
     traj_xy = []  # list of (x,y) in world coords
     if render_mode in {"human_fast", "human"}:
         def render_measured(scene, **kwargs):
@@ -83,13 +101,7 @@ def run(sim_config=RoboRacerConfig, planner_config=VehicleDPCConfig()):
                 # draw last 2000 points to keep it light
                 scene.draw_polyline(traj_xy[-2000:], color=(0, 255, 0), width=2)
         env.unwrapped.add_render_callback(render_measured)
-    # ----------------------------------------------------------
 
-    obs, _ = env.reset(options={"poses": initial_position})
-    done = False
-    env.render()
-
-    # NEW: set up video writer if requested
     writer = None
     sec_per_frame = 1.0 / max(1, video_fps)
     time_accum = 0.0
@@ -103,6 +115,11 @@ def run(sim_config=RoboRacerConfig, planner_config=VehicleDPCConfig()):
             pixelformat="yuv420p",
             ffmpeg_params=["-preset", "veryfast", "-crf", "23"],
         )
+
+    obs, _ = env.reset(options={"poses": initial_position})
+    env.render()
+
+
 
     # Helpers to capture frames from either mode
     def _capture_from_rgb_array():
@@ -136,6 +153,17 @@ def run(sim_config=RoboRacerConfig, planner_config=VehicleDPCConfig()):
             writer.append_data(frame)
             time_accum -= sec_per_frame
 
+    initial_inputs = [
+        deque(maxlen=initialization_horizon)
+        for _ in range(num_inputs)
+    ]
+    initial_outputs = [
+        deque(maxlen=initialization_horizon)
+        for _ in range(planner_config.NUM_OUTPUTS)
+    ]
+
+    ### Run the simulation
+    state_keys = ["pose_x", "pose_y", "linear_vel_x", "pose_theta"]
     laptime, i = 0.0, 0
     tracking_error, prediction_error, computation_time, trajectory = [], [], [], []
     measurements = [[], [], [], []]
@@ -144,8 +172,33 @@ def run(sim_config=RoboRacerConfig, planner_config=VehicleDPCConfig()):
     smin = []
     mpc_pred_x = mpc_pred_y = mpc_ref_x = mpc_ref_y = mpc_ref_v = mpc_ref_yaw = None
 
-    while laptime < duration_sec:
-        if i % 10 == 0:
+
+    steerv = 0.0
+    accl = 3.0
+    for init_counter in range(initialization_horizon):
+        true_obs, timestep, terminated, truncated, _ = env.step(np.array([[steerv, accl]]))
+        obs = true_obs
+        for i, key in enumerate(state_keys):
+            initial_outputs[i].append(obs["agent_0"][key])
+
+        if control_affine:
+            # Treat accl and delta as additional outputs
+            initial_outputs[4].append(accl)
+            initial_outputs[5].append(obs["agent_0"]["delta"])
+
+            # Build inputs as *differences* of these outputs once we have at least 2 samples
+            if len(initial_outputs[4]) >= 2:
+                for inp_idx, out_idx in enumerate((4, 5)):
+                    current = initial_outputs[out_idx][-1]
+                    previous = initial_outputs[out_idx][-2]
+                    initial_inputs[inp_idx].append(current - previous)
+        else:
+            # Non–control-affine: inputs are the raw accl and delta
+            initial_inputs[0].append(accl)
+            initial_inputs[1].append(obs["agent_0"]["delta"])
+
+    for i in range(0, int(duration_sec * sim_freq_hz)):
+        if i % (sim_freq_hz / plan_freq_hz) == 0:
             if all(v is not None for v in [mpc_pred_x, mpc_pred_y, mpc_ref_x, mpc_ref_y]):
                 mpc_meas_x = true_obs["agent_0"]["pose_x"]
                 mpc_meas_y = true_obs["agent_0"]["pose_y"]
@@ -165,9 +218,26 @@ def run(sim_config=RoboRacerConfig, planner_config=VehicleDPCConfig()):
                 references[3].append(mpc_ref_yaw[1])
                 condition_values.append(diagnostics["condition_number"])
                 smin.append(diagnostics["min_singular_value"])
+            for i, key in enumerate(state_keys):
+                initial_outputs[i].append(obs["agent_0"][key])
 
+            if control_affine:
+                # Treat accl and delta as additional outputs
+                initial_outputs[4].append(accl)
+                initial_outputs[5].append(obs["agent_0"]["delta"])
+
+                # Build inputs as *differences* of these outputs once we have at least 2 samples
+                if len(initial_outputs[4]) >= 2:
+                    for inp_idx, out_idx in enumerate((4, 5)):
+                        current = initial_outputs[out_idx][-1]
+                        previous = initial_outputs[out_idx][-2]
+                        initial_inputs[inp_idx].append(current - previous)
+            else:
+                # Non–control-affine: inputs are the raw accl and delta
+                initial_inputs[0].append(accl)
+                initial_inputs[1].append(obs["agent_0"]["delta"])
             start_time = time.time()
-            steerv, accl, mpc_ref_x, mpc_ref_y, mpc_ref_v, mpc_ref_yaw, mpc_pred_x, mpc_pred_y, _, _, diagnostics = planner.plan(obs["agent_0"])
+            steerv, accl, mpc_ref_x, mpc_ref_y, mpc_ref_v, mpc_ref_yaw, mpc_pred_x, mpc_pred_y, _, _, diagnostics = planner.plan(obs["agent_0"], initial_inputs, initial_outputs)
             computation_time.append(time.time() - start_time)
 
         true_obs, timestep, terminated, truncated, _ = env.step(np.array([[steerv, accl]]))
@@ -181,6 +251,8 @@ def run(sim_config=RoboRacerConfig, planner_config=VehicleDPCConfig()):
         # record measured trajectory (for overlay via render callback)
         traj_xy.append((obs["agent_0"]["pose_x"], obs["agent_0"]["pose_y"]))
         trajectory.append((obs["agent_0"]["pose_x"], obs["agent_0"]["pose_y"]))
+
+
 
         done = terminated or truncated
         laptime += timestep
@@ -198,7 +270,6 @@ def run(sim_config=RoboRacerConfig, planner_config=VehicleDPCConfig()):
             frame = _capture_from_pygame_surface()
 
         _maybe_write_frame(frame, timestep)
-        i += 1
 
     # Close writer if used
     if writer is not None:
@@ -211,15 +282,15 @@ def run(sim_config=RoboRacerConfig, planner_config=VehicleDPCConfig()):
     ref = np.array(references).T
     meas = np.array(measurements).T
     error = meas - ref
-    weighted_error = np.linalg.norm(error @ planner_config.Q_K[:4, :4], axis=1)
+    weighted_error = np.linalg.norm(error @ Qk[:4, :4], axis=1)
     error = np.linalg.norm(error, axis=1)
 
     results = {
         "num_traj": planner_config.NUM_TRAJ,
-        "sampling": str(planner_config.SAMPLING),
+        "sampling": str(sampling),
         "measurements": meas.tolist(),
         "references": ref.tolist(),
-        "output_weights": np.array(planner_config.Q_K).tolist(),
+        "output_weights": np.array(Qk).tolist(),
         "errors": error.tolist(),
         "weighted_errors": weighted_error.tolist(),
         "comp_times": [float(x) for x in computation_time],

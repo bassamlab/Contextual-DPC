@@ -385,7 +385,7 @@ if __name__ == "__main__":
     # Example usage:
     # python plot_boxplots.py
     # (edit the path below or make it a CLI arg if you prefer)
-    json_path = "result/drone/raw15.jsonl"   # <- your saved file from save_results(...)
+    json_path = "result/drone/raw27.jsonl"   # <- your saved file from save_results(...)
     meta, runs = load_results(json_path)
 
     plot_grouped_boxplots(runs, meta, out_png="result/drone/drone_errors_by_numtraj.png", sampling_order=["contextual", "select_dpc", "random", "no_sampling"], showfliers=False)

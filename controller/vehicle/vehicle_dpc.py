@@ -34,6 +34,7 @@ from collections import deque
 from dataclasses import dataclass
 
 # Third-party
+import logging
 import cvxpy
 import numpy as np
 from copy import deepcopy
@@ -59,10 +60,10 @@ from controller.data_processing import (
     make_input_output_matrices,
     normalize_affine_data,
 )
-from controller.vehicle.vehicle_plots import plot_output_matrix
 from util.utils import nearest_point
 from util.visualize import plot_plan
 
+logger = logging.getLogger(__name__)
 
 @dataclass
 class State:
@@ -138,10 +139,9 @@ class VehicleDPC:
 
     def __init__(
         self,
-        track,
+        waypoints,
         data,
-        config=VehicleDPCConfig(),
-        debug=False,
+        config=VehicleDPCConfig()
     ):
         """
         Initializes an object with parameters, configuration, and data for
@@ -152,7 +152,7 @@ class VehicleDPC:
         history, and intermediate results required for model predictive control (DeePC).
 
         Args:
-            track: Track object containing the racing line and geometrical
+            waypoints: Track object containing the racing line and geometrical
             details
                    including x-coordinates, y-coordinates, yaws, and
                    velocities.
@@ -170,17 +170,19 @@ class VehicleDPC:
                    logging or diagnostic outputs. Defaults to `False`.
         """
         self.config = config
-
+        self.waypoints = [
+            waypoints.raceline.xs,
+            waypoints.raceline.ys,
+            waypoints.raceline.yaws,
+            waypoints.raceline.vxs,
+        ]
+        self.last_acceleration = 0.0
+        self.ref_path = None
+        self.predicted_x = None
+        self.predicted_y = None
         self.deepc_acceleration = [0.0] * self.config.PREDICTION_HORIZON
         self.deepc_steering_angle = [0.0] * self.config.PREDICTION_HORIZON
 
-        self.waypoints = [
-            track.raceline.xs,
-            track.raceline.ys,
-            track.raceline.yaws,
-            track.raceline.vxs,
-        ]
-        self.data = data
         # DeePC Normalize initial positions to always be [0, 0]
         if config.CONTROL_AFFINE:
             self.full_input_matrix, self.full_output_matrix = (
@@ -216,17 +218,12 @@ class VehicleDPC:
                 )
             )
 
-        #plot_output_matrix(self.full_output_matrix, self.config.NUM_OUTPUTS)
-
         if config.ALIGNMENT:
             self.full_output_matrix = align_vehicle_data(
                 self.full_output_matrix,
                 self.config.INITIALIZATION_HORIZON,
                 self.config.NUM_OUTPUTS,
             )
-
-        #plot_output_matrix(self.full_output_matrix, self.config.NUM_OUTPUTS)
-
         if config.NORMALIZATION:
             if config.CONTROL_AFFINE:
                 (
@@ -291,24 +288,7 @@ class VehicleDPC:
 
         data_matrix = dpc_data(self.full_input_matrix, self.full_output_matrix)
 
-        # DeePC Normalize initial yaw to always be 0
-        # self.data.output_matrix = normalize_heading_angle(self.data.output_matrix, self.config.INITIALIZATION_HORIZON, self.config.NUM_OUTPUTS)
 
-        self.initial_inputs = []
-        self.initial_outputs = []
-        for i in range(config.NUM_INPUTS):
-            self.initial_inputs.append(
-                deque(maxlen=config.INITIALIZATION_HORIZON)
-            )
-        for i in range(config.NUM_OUTPUTS):
-            self.initial_outputs.append(
-                deque(maxlen=config.INITIALIZATION_HORIZON)
-            )
-        self.last_acceleration = 0.0
-        self.ref_path = None
-        self.predicted_x = None
-        self.predicted_y = None
-        self.debug = debug
         match config.SAMPLING:
             case "select_dpc":
                 self.dpc = SelectDPC(debug=False,
@@ -326,7 +306,7 @@ class VehicleDPC:
 
         self.drawn_waypoints = []
 
-    def plan(self, states, waypoints=None):
+    def plan(self, state, initial_inputs, initial_outputs, reference_trajectory=None):
         """
         Plans the motion of the vehicle based on its current state and
         optional waypoints.
@@ -342,7 +322,7 @@ class VehicleDPC:
         data is available or vehicle velocity is below a threshold, default values are used.
 
         Args:
-            states (dict): Current state of the vehicle, including pose, velocity, and other
+            state (dict): Current state of the vehicle, including pose, velocity, and other
                 kinematic parameters. Expected keys in the dictionary are:
                 - "pose_x": Current x-coordinate of the vehicle.
                 - "pose_y": Current y-coordinate of the vehicle.
@@ -351,7 +331,7 @@ class VehicleDPC:
                 - "ang_vel_z": Angular velocity (yaw rate) of the vehicle.
                 - "delta": Steering angle of the vehicle.
                 - "beta": Slip angle of the vehicle.
-            waypoints (np.ndarray, optional): A numpy array of shape (N, m),
+            reference_trajectory (np.ndarray, optional): A numpy array of shape (N, m),
             where N is the
                 number of waypoints and m >= 3. Each waypoint should define a position (x, y, v).
                 Defaults to None.
@@ -374,75 +354,30 @@ class VehicleDPC:
                 is called.
         """
         # Normalize yaw angle to always be in the range [-pi, pi]
-        states["pose_theta"] = wrap_heading_angle(states["pose_theta"])
 
-        # Updating u_ini and y_ini arrays
-        if self.config.CONTROL_AFFINE:
-            self.initial_outputs[0].append(states["pose_x"])
-            self.initial_outputs[1].append(states["pose_y"])
-            self.initial_outputs[2].append(states["linear_vel_x"])
-            self.initial_outputs[3].append(states["pose_theta"])
-            self.initial_outputs[4].append(self.last_acceleration)
-            self.initial_outputs[5].append(states["delta"])
-            if len(self.initial_outputs[0]) >= 2:
-                self.initial_inputs[0].append(
-                    self.initial_outputs[4][-1] - self.initial_outputs[4][-2]
-                )
-                self.initial_inputs[1].append(
-                    self.initial_outputs[5][-1] - self.initial_outputs[5][-2]
-                )
-        else:
-            self.initial_inputs[0].append(self.last_acceleration)
-            self.initial_inputs[1].append(states["delta"])
+        state["pose_theta"] = wrap_heading_angle(state["pose_theta"])
 
-            self.initial_outputs[0].append(states["pose_x"])
-            self.initial_outputs[1].append(states["pose_y"])
-            self.initial_outputs[2].append(states["linear_vel_x"])
-            self.initial_outputs[3].append(states["pose_theta"])
-
-        # Wait until we have u_ini and y_ini arrays of length INITIALIZATION_HORIZON, and we have an appropriate speed
-        if (
-            states["linear_vel_x"] < self.config.MIN_SPEED
-            or len(self.initial_inputs[0]) < self.config.INITIALIZATION_HORIZON
-        ):
-            self.last_acceleration = (
-                self.config.MAX_ACCEL
-                if states["linear_vel_x"] < self.config.MIN_SPEED
-                else 0.0
-            )
-            return 0.0, self.last_acceleration, None, None, None, None, None, None, None, None, None
-
-        # Check for the correct waypoint initialization
-        if waypoints is not None:
-            if waypoints.shape[1] < 3 or len(waypoints.shape) != 2:
-                raise ValueError(
-                    "Waypoints needs to be a (Nxm), m >= 3, numpy array!"
-                )
-            self.waypoints = waypoints
-        else:
-            if self.waypoints is None:
-                raise ValueError(
-                    "Please set waypoints to track during planner instantiation or when calling plan()"
-                )
 
         # Initialize the vehicle state
         vehicle_state = State(
-            x=states["pose_x"],
-            y=states["pose_y"],
-            delta=states["delta"],
-            v=states["linear_vel_x"],
-            yaw=states["pose_theta"],
-            yawrate=states["ang_vel_z"],
-            beta=states["beta"],
+            x=state["pose_x"],
+            y=state["pose_y"],
+            delta=state["delta"],
+            v=state["linear_vel_x"],
+            yaw=state["pose_theta"],
+            yawrate=state["ang_vel_z"],
+            beta=state["beta"],
         )
-
-        initial_inputs = deepcopy(self.initial_inputs)
-        initial_outputs = deepcopy(self.initial_outputs)
-        # Calculate the next reference trajectory for the next T steps: [x, y, v, yaw]
-        reference_trajectory = self.calc_ref_trajectory_kinematic(
+        if reference_trajectory is None:
+            reference_trajectory = self.calc_ref_traj(
             vehicle_state, self.waypoints
         )
-        self.ref_path = reference_trajectory.copy()
+        self.ref_path = deepcopy(reference_trajectory)
+
+        initial_inputs = np.array(initial_inputs)
+        initial_outputs = np.array(initial_outputs)
+        # Calculate the next reference trajectory for the next T steps: [x, y, v, yaw]
+
 
         # Create state vector based on current vehicle state: x-position, y-position, velocity, heading
         current_output = [
@@ -546,7 +481,7 @@ class VehicleDPC:
 
         steering_vel = (
             self.deepc_steering_angle[0] - vehicle_state.delta
-        ) / self.config.DTK
+        ) / self.config.DT
 
         return (
             steering_vel,
@@ -559,7 +494,7 @@ class VehicleDPC:
             diagnostics,
         )
 
-    def calc_ref_trajectory_kinematic(
+    def calc_ref_traj(
         self, state: State, reference_trajectory: list[np.ndarray]
     ) -> np.ndarray:
         """
@@ -615,7 +550,7 @@ class VehicleDPC:
         )
 
         # based on current velocity, distance traveled on the ref line between time steps
-        travel = abs(state.v) * self.config.DTK * 2.0
+        travel = abs(state.v) * self.config.DT * 2.0
         dind = travel / self.config.DLK
         ind_list = int(ind) + np.insert(
             np.cumsum(np.repeat(dind, self.config.PREDICTION_HORIZON)), 0, 0
@@ -640,7 +575,7 @@ class VehicleDPC:
         # Constraint 2: Steering speed limit
         constraints += [
             cvxpy.abs(cvxpy.diff(inputs[1, :]))
-            <= self.config.MAX_DSTEER * self.config.DTK
+            <= self.config.MAX_DSTEER * self.config.DT
         ]
 
         # Constraint 3: State and control input bounds

@@ -9,100 +9,91 @@ import csv
 import numpy as np
 import matplotlib.pyplot as plt
 
-from controller.vehicle.configs import VehicleDPCConfig
-from evaluation.vehicle.closed_loop_control import run
-from simulation.vehicle.roboracer_config import RoboRacerConfig
+from simulation.drone.pybullet_drone_config import PybulletDroneConfig
+from controller.drone.configs import DroneDPCConfig
+from evaluation.drone.run import run
 
 # -----------------------------
 # 1) Define your evaluation grid
 # -----------------------------
-#NUM_TRAJ_LIST = [30, 40, 50, 60, 70, 80, 90, 100]     # <- adjust as you like
-NUM_TRAJ_LIST = [30, 60, 90]
-#NUM_TRAJ_LIST = [30]
-#SAMPLING_LIST = ["contextual", "select_dpc", "random", None]  # <- add/remove methods
-SAMPLING_LIST = ["contextual", "select_dpc","random", None]
-N_RUNS = 5                                   # repeats per combo
-#N_RUNS = 1
-
+# Hyperparameter table: (sampling_method, num_traj) → params
+HYPERPARAMS = {
+    "select_dpc": {
+        40:  {"CONTROL_AFFINE": False, "LAMBDA_G": 1,   "LAMBDA_SIGMA": 10},
+        70:  {"CONTROL_AFFINE": False, "LAMBDA_G": 1,   "LAMBDA_SIGMA": 100},
+        100: {"CONTROL_AFFINE": False, "LAMBDA_G": 0.1, "LAMBDA_SIGMA": 1000},
+    },
+    "contextual": {
+        40:  {"CONTROL_AFFINE": True, "LAMBDA_G": 10, "LAMBDA_SIGMA": 1},
+        70:  {"CONTROL_AFFINE": True, "LAMBDA_G": 1,  "LAMBDA_SIGMA": 10},
+        100: {"CONTROL_AFFINE": True, "LAMBDA_G": 1,  "LAMBDA_SIGMA": 100},
+    },
+    "random": {
+        40:  {"CONTROL_AFFINE": True, "LAMBDA_G": 100, "LAMBDA_SIGMA": 10},
+        70:  {"CONTROL_AFFINE": True, "LAMBDA_G": 10,  "LAMBDA_SIGMA": 10},
+        100: {"CONTROL_AFFINE": True, "LAMBDA_G": 1,   "LAMBDA_SIGMA": 100},
+    },
+    None: {
+        # method=None uses only one setting (same for all num_traj)
+        "default": {"CONTROL_AFFINE": True, "LAMBDA_G": 1, "LAMBDA_SIGMA": 100}
+    }
+}
+NUM_TRAJ_LIST = [40, 70, 100]
+SAMPLING_LIST = ["contextual", "select_dpc", "random", None]  # <- add/remove methods                                 # repeats per combo
+N_RUNS = 5
 # Optional: a seed per run to help reproducibility if your code supports it
 SEEDS = list(range(0, 0 + N_RUNS))
 
 # -----------------------------
 # 2) One evaluation of a combo
 # -----------------------------
-def evaluate_one(num_traj, sampling, cfg=VehicleDPCConfig(), sim_cfg=RoboRacerConfig(), seed=None):
+def evaluate_one(num_traj, sampling, seed=None):
+    cfg = DroneDPCConfig()
     cfg.NUM_TRAJ = num_traj
-    cfg.SAMPLING = str(sampling)
+    cfg.SAMPLING = sampling
     cfg.SEED = seed
 
-    if cfg.SAMPLING == "select_dpc":
-        cfg.CONTROL_AFFINE = False
-        match cfg.NUM_TRAJ:
-            case 30:
-                cfg.LAMBDA_G = 0.001
-                cfg.LAMBDA_SIGMA = 0.01
-            case 60:
-                cfg.LAMBDA_G = 0.01
-                cfg.LAMBDA_SIGMA = 0.01
-            case 90:
-                cfg.LAMBDA_G = 0.01
-                cfg.LAMBDA_SIGMA = 0.01
-    if cfg.SAMPLING == "contextual":
-        cfg.CONTROL_AFFINE = True
-        match cfg.NUM_TRAJ:
-            case 30:
-                cfg.LAMBDA_G = 0.001
-                cfg.LAMBDA_SIGMA = 0.001
-            case 60:
-                cfg.LAMBDA_G = 0.1
-                cfg.LAMBDA_SIGMA = 0.01
-            case 90:
-                cfg.LAMBDA_G = 0.1
-                cfg.LAMBDA_SIGMA = 0.1
-    if cfg.SAMPLING == "random":
-        cfg.CONTROL_AFFINE = True
-        match cfg.NUM_TRAJ:
-            case 30:
-                cfg.LAMBDA_G = 0.001
-                cfg.LAMBDA_SIGMA = 0.01
-            case 60:
-                cfg.LAMBDA_G = 0.1
-                cfg.LAMBDA_SIGMA = 0.01
-            case 90:
-                cfg.LAMBDA_G = 0.1
-                cfg.LAMBDA_SIGMA = 0.01
-    if cfg.SAMPLING is None:
-        cfg.LAMBDA_G = 0.1
-        cfg.LAMBDA_SIGMA = 0.01
-
-
+    sim_cfg = PybulletDroneConfig()
     sim_cfg.seed = seed
-    sim_cfg.render_mode = None
+    sim_cfg.gui = False
     sim_cfg.plot = False
     sim_cfg.plot_ref = False
     sim_cfg.logging = False
 
-    results = run(sim_config=sim_cfg, planner_config=cfg)
+    # -----------------------------------------
+    # Smart hyperparameter lookup
+    # -----------------------------------------
+    params_dict = HYPERPARAMS.get(sampling, {})
+    params = params_dict.get(num_traj, params_dict.get("default"))
 
+    if params is None:
+        raise ValueError(f"No hyperparameter entry for (sampling={sampling}, num_traj={num_traj})")
+
+    for key, value in params.items():
+        setattr(cfg, key, value)
+
+    # -----------------------------------------
+    results = run(sim_config=sim_cfg, planner_config=cfg)
     return results
+
 
 # -----------------------------
 # 3) Parallel driver with repeats
 # -----------------------------
-def run_eval(num_traj_list, sampling_list, cfg=VehicleDPCConfig(), sim_cfg=RoboRacerConfig(), n_runs=3, seeds=None, max_workers=None):
+def run_eval(num_traj_list, sampling_list, n_runs=3, seeds=None, max_workers=None):
     jobs = []
     for sampling in sampling_list:
         if sampling is None:
             # Run n_runs times with ALL trajectories (num_traj=None is our sentinel)
             for r in range(n_runs):
                 seed = None if not seeds else seeds[r % len(seeds)]
-                jobs.append((None, sampling, cfg, sim_cfg, seed))
+                jobs.append((None, sampling, seed))
         else:
             # Sweep num_traj for the sampling methods
             for num_traj in num_traj_list:
                 for r in range(n_runs):
                     seed = None if not seeds else seeds[r % len(seeds)]
-                    jobs.append((num_traj, sampling, cfg, sim_cfg, seed))
+                    jobs.append((num_traj, sampling, seed))
 
     results = []
     with ProcessPoolExecutor(max_workers=max_workers) as ex:
@@ -110,16 +101,16 @@ def run_eval(num_traj_list, sampling_list, cfg=VehicleDPCConfig(), sim_cfg=RoboR
         total = len(jobs)
         completed = 0
         for fut in as_completed(futmap):
-            num_traj, sampling, cfg, sim_cfg, seed = futmap[fut]
+            num_traj, sampling, seed = futmap[fut]
             try:
                 res = fut.result()
-                errors = np.asarray(res['weighted_errors'], dtype=float)
+                errors = np.asarray(res['errors'], dtype=float)
                 rmse = float(np.sqrt(np.mean(errors ** 2))) if errors.size else float("nan")
                 completed += 1
                 print(
                     f"[{completed}/{total}] done: sampling={sampling}, num_traj={num_traj}, seed={seed}")
                 print(
-                    f"[rmse={rmse:.4f}, laptime={res['laptime']:.2f}, mean comp time={np.mean(res['comp_times']):.4f}s], max comp time={np.max(res['comp_times']):.4f}s")
+                    f"[rmse={rmse:.4f}, mean comp time={np.mean(res['comp_times']):.4f}s], max comp time={np.max(res['comp_times']):.4f}s")
                 results.append(res)
             except Exception as e:
                 completed += 1
@@ -155,7 +146,7 @@ def aggregate(results):
 # -----------------------------
 # 5) Save CSV (raw + summary)
 # -----------------------------
-def save_results(runs, cfg, sim_cfg, out_dir="result", prefix="raw", ext=".jsonl"):
+def save_results(runs, cfg, out_dir="result", prefix="raw", ext=".jsonl"):
     # figure out next index
     os.makedirs(out_dir, exist_ok=True)
     existing = [f for f in os.listdir(out_dir) if f.startswith(prefix) and f.endswith(ext)]
@@ -178,10 +169,9 @@ def save_results(runs, cfg, sim_cfg, out_dir="result", prefix="raw", ext=".jsonl
     # pick only relevant config fields
     meta = {
         "config": {
-            "PREDICTION_HORIZON": int(getattr(cfg, "PREDICTION_HORIZON", cfg.PREDICTION_HORIZON)),
-            "INITIALIZATION_HORIZON": int(getattr(cfg, "INITIALIZATION_HORIZON", cfg.INITIALIZATION_HORIZON)),
-            "LAMBDA_G": float(getattr(cfg, "LAMBDA_G", cfg.LAMBDA_G)),
-            "LAMBDA_SIGMA": float(getattr(cfg, "LAMBDA_SIGMA", cfg.LAMBDA_SIGMA)),
+            "PREDICTION_HORIZON": int(getattr(cfg, "PREDICTION_HORIZON", 15)),
+            "INITIALIZATION_HORIZON": int(getattr(cfg, "INITIALIZATION_HORIZON", 5)),
+            "LAMBDA_G": float(getattr(cfg, "LAMBDA_G", 0.1)),
         },
         "grid": {
             "NUM_TRAJ_LIST": NUM_TRAJ_LIST,
@@ -234,10 +224,9 @@ def save_npz(runs, out_dir="result", prefix="raw", ext=".npz"):
 # 7) Main
 # -----------------------------
 if __name__ == "__main__":
-    sim_cfg = RoboRacerConfig()
-    cfg = VehicleDPCConfig()
-    results = run_eval(NUM_TRAJ_LIST, SAMPLING_LIST, cfg, sim_cfg, n_runs=N_RUNS, seeds=SEEDS, max_workers=1)
+    cfg = DroneDPCConfig()
+    results = run_eval(NUM_TRAJ_LIST, SAMPLING_LIST, n_runs=N_RUNS, seeds=SEEDS, max_workers=1)
 
     # Save raw runs (each line is one run with full vectors)
-    save_results(results, cfg, sim_cfg, f"result/vehicle/")
-    #save_npz(results, f"result/vehicle/")
+    save_results(results, cfg, f"result/drone/")
+    #save_npz(results, f"result/drone/")

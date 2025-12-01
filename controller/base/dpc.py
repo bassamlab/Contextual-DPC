@@ -31,20 +31,23 @@ Last Modified: 2025-07-04
 from dataclasses import dataclass
 
 # Third-party
+import logging
+from time import sleep
+
 import cvxpy
+import matplotlib
+matplotlib.use("QtAgg")
 import numpy as np
+from matplotlib import pyplot as plt
 from scipy.linalg import qr
 from scipy.sparse import block_diag
 
 # Internal
 from controller.data_processing import (
-    contextual_sampling,
     random_sampling,
-    leverage_score_sampling,
     probabilistic_leverage_score_sampling,
-    probabilistic_contextual_sampling
+    probabilistic_contextual_sampling, plot_selected_trajectories
 )
-from controller.vehicle.configs import VehicleDPCConfig
 
 
 @dataclass
@@ -52,6 +55,7 @@ class dpc_data:
     input_matrix: np.ndarray
     output_matrix: np.ndarray
 
+logger = logging.getLogger(__name__)
 
 class DPC:
     """
@@ -74,7 +78,7 @@ class DPC:
     def __init__(
         self,
         data,
-        config=VehicleDPCConfig(),
+        config,
         constraint_callback=None,
         debug=False,
     ):
@@ -94,6 +98,7 @@ class DPC:
             debug: Boolean flag enabling or disabling debug mode for additional
                    logging or diagnostic outputs. Defaults to `False`.
         """
+
         self.config = config
 
         self.data = data
@@ -114,7 +119,7 @@ class DPC:
 
         if self.config.NUM_TRAJ is None or self.config.SAMPLING is None:
             self.config.NUM_TRAJ = self.full_input_matrix_past.shape[1]
-            print(f"Number of trajectories set to {self.config.NUM_TRAJ}")
+            logger.info(f"Number of trajectories set to {self.config.NUM_TRAJ}")
         self.number_of_trajectories = self.config.NUM_TRAJ
 
         self.debug = debug
@@ -127,6 +132,9 @@ class DPC:
         self.initialize_dpc_problem()
 
         self.drawn_waypoints = []
+        if self.config.DEBUG:
+            self.fig, self.ax = plt.subplots()
+            plt.show(block=False)
 
     def initialize_dpc_problem(self):
         """
@@ -307,9 +315,12 @@ class DPC:
         )
 
         # Objective 4: Regularize g
+        # 2-norm
         objective += trajecetory_weight_penalty * cvxpy.sum_squares(self.trajectory_weights) * self.config.NUM_TRAJ
 
+        # 1-norm
         #objective += trajecetory_weight_penalty * cvxpy.norm(self.trajectory_weights, 1) * self.config.NUM_TRAJ
+
 
         #u_mat = np.vstack((self.input_matrix_past, self.input_matrix_future, self.output_matrix_past, np.ones((1, self.output_matrix_past.shape[-1]))))
         #pi = np.linalg.pinv(u_mat) @ u_mat
@@ -319,8 +330,11 @@ class DPC:
         #    )
 
         # Objective 5: Penalize slack
+        # 2-norm
         objective += output_slack_penalty * self.config.NUM_TRAJ * cvxpy.sum_squares(self.output_slack_past)
-        #objective += input_slack_penalty  * cvxpy.sum_squares(self.input_slack_past)
+
+        # 1-norm
+        # objective += trajecetory_weight_penalty * cvxpy.norm(self.output_slack_past, 1) * self.config.NUM_TRAJ
 
         # Constraint 1: DeePC trajectory matrices
         constraints += [
@@ -354,8 +368,6 @@ class DPC:
         if self.config.PERSISTENTLY_EXCITING:
             self.config.NUM_BASE_TRAJ = (self.config.INITIALIZATION_HORIZON+self.config.PREDICTION_HORIZON)*self.config.NUM_INPUTS
             self.config.NUM_TRAJ = self.config.NUM_TRAJ - self.config.NUM_BASE_TRAJ
-            #selected_indices = leverage_score_sampling(
-            #    np.vstack([self.full_input_matrix_past, self.full_input_matrix_future]), self.config.NUM_BASE_TRAJ)
             selected_indices = probabilistic_leverage_score_sampling(np.vstack([self.full_input_matrix_past, self.full_input_matrix_future]), self.config.NUM_BASE_TRAJ, seed=self.config.SEED)
             not_selected_indices = np.setdiff1d(np.arange(self.full_input_matrix_past.shape[1]), selected_indices)
             self.base_input_matrix_past = self.full_input_matrix_past[:, selected_indices]
@@ -383,12 +395,6 @@ class DPC:
                 self.full_output_matrix_future,]),
                 self.config.NUM_TRAJ,
                 seed=self.config.SEED,
-            )
-        elif self.config.SAMPLING == "deterministic_leverage":
-            selected_indices = leverage_score_sampling(
-                np.vstack([self.full_output_matrix_past,
-                           self.full_output_matrix_future, ]),
-                self.config.NUM_TRAJ,
             )
         else:
             selected_indices = np.arange(self.config.NUM_TRAJ)
@@ -456,6 +462,25 @@ class DPC:
                 self.config.Q_K,
                 self.config.DEBUG)
 
+            if self.config.DEBUG:
+                self.ax.clear()
+
+                plot_selected_trajectories(
+                    self.full_output_matrix_past,
+                    self.full_output_matrix_future,
+                    np.matrix.flatten(self.initial_outputs.value, order="F"),
+                    np.matrix.flatten(self.reference_trajectory.value, order="F"),
+                    selected_indices=selected_indices,
+                    num_outputs=6,
+                    output_dims=(0, 1),
+                    dim_labels=["x [m]", "y [m]"],
+                    ax=self.ax,  # <--- reuse the axis
+                )
+
+                self.fig.canvas.draw()
+                self.fig.canvas.flush_events()
+                plt.pause(0.01)
+
             if self.config.PERSISTENTLY_EXCITING:
                 self.input_matrix_past.value = np.hstack(
                     [self.base_input_matrix_past, self.full_input_matrix_past[:, selected_indices]])
@@ -478,27 +503,21 @@ class DPC:
         )
 
         if (
-            self.dpc_problem.status == cvxpy.OPTIMAL
-            or self.dpc_problem.status == cvxpy.OPTIMAL_INACCURATE
+            self.dpc_problem.status != cvxpy.OPTIMAL
+            and self.dpc_problem.status != cvxpy.OPTIMAL_INACCURATE
         ):
-
-            future_ouputs = self.future_ouputs.value
-            future_inputs = self.future_inputs.value
-            trajectory_weights = self.trajectory_weights.value
-            output_matrix_past = self.output_matrix_past.value
-            output_matrix_future = self.output_matrix_future.value
-
-            if self.config.DEBUG:
-                # TODO add debug plot
-                pass
-
-        else:
-            print("Error: Cannot solve optimization problem...")
+            logger.error("Error: Cannot solve optimization problem...")
             self.dpc_problem.solve(
                 solver=cvxpy.OSQP, verbose=True, warm_start=True
             )
             future_inputs, future_ouputs = None, None
             # TODO add debug plot
+
+        future_ouputs = self.future_ouputs.value
+        future_inputs = self.future_inputs.value
+        trajectory_weights = self.trajectory_weights.value
+        output_matrix_past = self.output_matrix_past.value
+        output_matrix_future = self.output_matrix_future.value
 
         condition_number = None
         smin = None

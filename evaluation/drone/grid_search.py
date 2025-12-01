@@ -4,7 +4,7 @@ import numpy as np
 import copy
 
 from controller.drone.configs import DroneDPCConfig
-from evaluation.drone.closed_loop_control import run
+from evaluation.drone.run import run
 from simulation.drone.pybullet_drone_config import PybulletDroneConfig
 
 N_RUNS = 5
@@ -53,8 +53,9 @@ def evaluate_one(params):
         # cfg.DTK = 0.1; cfg.DLK = 0.1
 
         # Call your run() with non-GUI, short duration for speed while searching
-        err, comp_time, condition_values, smin, num_traj = run(sim_config=sim_cfg, planner_config=cfg)
-        params["NUM_TRAJ"] = num_traj  # log actual num_traj used
+        results = run(sim_config=sim_cfg, planner_config=cfg)
+        params["NUM_TRAJ"] = results["num_traj"]  # log actual num_traj used
+        err = results["errors"]
 
         # compute RMSE for this run
         rmse = float(np.sqrt(np.mean(err ** 2))) if (hasattr(err, "size") and err.size) else float("nan")

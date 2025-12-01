@@ -537,6 +537,157 @@ def plot_output_matrix(output_matrix):
             ),  # Add legend only once
         )
 
+def plot_selected_trajectories(
+    output_matrix_past: np.ndarray,
+    output_matrix_future: np.ndarray,
+    initial_outputs: np.ndarray,
+    reference_future: np.ndarray,
+    selected_indices: np.ndarray,
+    num_outputs: int,
+    output_dims=(0, 1),
+    dim_labels=None,
+    ax=None,
+):
+    """
+    Plot initial outputs, reference trajectory, all candidate trajectories,
+    and the selected trajectories in the specified output dimensions.
+
+    Args:
+      output_matrix_past: shape (m * T_ini, N), stacked past output segments
+      output_matrix_future: shape (m * Np, N), stacked future output segments
+      initial_outputs: shape (m * T_ini,), current history window
+      reference_future: shape (m * Np,), desired future trajectory
+      selected_indices: array-like of trajectory indices selected by
+                       probabilistic_contextual_sampling
+      num_outputs: m, number of output channels (e.g. 3 for x,y,z or 4 for x,y,v,psi)
+      output_dims: tuple/list of indices of outputs to plot, e.g. (0,1), (0,2), or (0,1,2)
+      dim_labels: optional list/tuple of axis labels corresponding to output_dims.
+                  If None, labels are generated as y[i].
+      ax: optional matplotlib Axes object. If None, a new figure/axes is created.
+
+    Returns:
+      ax: the matplotlib Axes object used for plotting.
+    """
+    output_dims = tuple(output_dims)
+    if len(output_dims) not in (2, 3):
+        raise ValueError("output_dims must have length 2 (2D) or 3 (3D).")
+
+    selected_indices = np.asarray(selected_indices, dtype=int)
+
+    Dp, N = output_matrix_past.shape
+    Df, N2 = output_matrix_future.shape
+    assert N == N2, "Mismatched column count between past and future."
+
+    # Infer horizons
+    assert initial_outputs.shape[0] % num_outputs == 0, "initial_outputs not compatible with num_outputs."
+    assert reference_future.shape[0] % num_outputs == 0, "reference_future not compatible with num_outputs."
+
+    T_ini = initial_outputs.shape[0] // num_outputs
+    Np = reference_future.shape[0] // num_outputs
+
+    # Reshape into (time, m)
+    init_hist = initial_outputs.reshape(T_ini, num_outputs)     # past window
+    ref_future = reference_future.reshape(Np, num_outputs)      # desired future
+
+    # Coordinates for initial and reference in selected dimensions
+    init_coords = init_hist[:, output_dims]
+    ref_coords = ref_future[:, output_dims]
+
+    # Create axes if needed
+    if ax is None:
+        if len(output_dims) == 3:
+            fig = plt.figure()
+            ax = fig.add_subplot(111, projection="3d")
+        else:
+            fig, ax = plt.subplots()
+
+    # Axis labels
+    if dim_labels is None:
+        dim_labels = [f"y[{d}]" for d in output_dims]
+    else:
+        if len(dim_labels) != len(output_dims):
+            raise ValueError("dim_labels must have the same length as output_dims.")
+
+    # Colors
+    color_all = "lightgray"    # non-selected
+    color_sel = "#1E88E5"     # selected
+    color_init = "#D81B60"  # initial history
+    color_ref = "#D81B60"      # reference future
+
+    # Prepare mask for unselected trajectories so we don't draw selected ones twice
+    mask_unselected = np.ones(N, dtype=bool)
+    mask_unselected[selected_indices] = False
+
+    # Plot all NON-selected trajectories (faint, single color)
+    for j in np.where(mask_unselected)[0]:
+        past_j = output_matrix_past[:, j].reshape(T_ini, num_outputs)
+        future_j = output_matrix_future[:, j].reshape(Np, num_outputs)
+        traj_j = np.vstack([past_j, future_j])  # (T_ini + Np, m)
+
+        coords = traj_j[:, output_dims]
+        if len(output_dims) == 3:
+            ax.plot(
+                coords[:, 0], coords[:, 1], coords[:, 2],
+                linewidth=0.5, alpha=0.3, color=color_all
+            )
+        else:
+            ax.plot(
+                coords[:, 0], coords[:, 1],
+                linewidth=0.5, alpha=0.3, color=color_all
+            )
+
+    # Plot selected trajectories (highlighted, different color)
+    for k, j in enumerate(selected_indices):
+        past_j = output_matrix_past[:, j].reshape(T_ini, num_outputs)
+        future_j = output_matrix_future[:, j].reshape(Np, num_outputs)
+        traj_j = np.vstack([past_j, future_j])
+
+        coords = traj_j[:, output_dims]
+        label = "selected" if k == 0 else None
+        if len(output_dims) == 3:
+            ax.plot(
+                coords[:, 0], coords[:, 1], coords[:, 2],
+                linewidth=2.0, alpha=0.9, color=color_sel, label=label
+            )
+        else:
+            ax.plot(
+                coords[:, 0], coords[:, 1],
+                linewidth=2.0, alpha=0.9, color=color_sel, label=label
+            )
+
+    # Plot initial history as its own trajectory
+    if len(output_dims) == 3:
+        ax.plot(
+            init_coords[:, 0], init_coords[:, 1], init_coords[:, 2],
+            linewidth=2.0, linestyle="-", color=color_init, label="initial outputs"
+        )
+        # Plot reference future as a separate trajectory
+        ax.plot(
+            ref_coords[:, 0], ref_coords[:, 1], ref_coords[:, 2],
+            linewidth=2.0, linestyle="--", color=color_ref, label="reference outputs"
+        )
+
+    else:
+        ax.plot(
+            init_coords[:, 0], init_coords[:, 1],
+            linewidth=2.0, linestyle="-", color=color_init, label="initial outputs"
+        )
+        ax.plot(
+            ref_coords[:, 0], ref_coords[:, 1],
+            linewidth=2.0, linestyle="--", color=color_ref, label="reference outputs"
+        )
+
+    # Labels & legend
+    ax.set_xlabel(dim_labels[0])
+    ax.set_ylabel(dim_labels[1])
+    if len(output_dims) == 3:
+        ax.set_zlabel(dim_labels[2])
+
+    ax.set_title("Contextual trajectories in output space")
+    ax.legend()
+
+    return ax
+
 
 def plot_contextual_sampling(
     output_matrix,

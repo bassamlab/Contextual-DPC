@@ -31,7 +31,7 @@ class VehicleDPCConfig:
     LAMBDA_G: float = 0.1  # Weight for regularization of g
     LAMBDA_SIGMA: float = 0.01  # Weight for slack variable sigma
     N_IND_SEARCH: int = 20  # Search index number
-    DTK: float = 0.1  # time step [s] kinematic
+    DT: float = 0.1  # time step [s] kinematic
     # DLK: float = 0.03  # dist step [m] kinematic
     DLK: float = 0.2  # dist step [m] kinematic
     LENGTH: float = 0.58  # Length of the vehicle [m]

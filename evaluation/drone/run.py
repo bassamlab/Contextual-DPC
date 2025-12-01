@@ -1,4 +1,5 @@
 import argparse
+import logging
 import os
 import time
 from collections import deque
@@ -21,6 +22,7 @@ from controller.drone.drone_attitude_controller import DroneAttitudeController
 from controller.drone.drone_dpc import DroneDPC
 from controller.drone.drone_position_controller import DronePositionController
 
+logger = logging.getLogger(__name__)
 
 def run(sim_config=PybulletDroneConfig(), planner_config=DroneDPCConfig()):
     # read config
@@ -50,7 +52,6 @@ def run(sim_config=PybulletDroneConfig(), planner_config=DroneDPCConfig()):
     record_vision = sim_config.record_vision
     plot_ref = sim_config.plot_ref
     plot_pred = False
-    logging = sim_config.logging
 
     sensor_noise = sim_config.sensor_noise
     wind_noise = sim_config.wind_noise
@@ -59,48 +60,41 @@ def run(sim_config=PybulletDroneConfig(), planner_config=DroneDPCConfig()):
     velocity_noise_std = sim_config.velocity_noise_std
     wind_noise_std = sim_config.wind_noise_std
 
-    # --- Minimal additions: optional video controls ---
-    video_path = getattr(sim_config, "video_path", None)
-    video_size = getattr(sim_config, "video_size", None)  # (W, H) => enables offscreen capture
-    video_fps = int(getattr(sim_config, "video_fps", 60))
+    num_inputs = planner_config.NUM_INPUTS
+    num_outputs = planner_config.NUM_OUTPUTS
+    initialization_horizon = planner_config.INITIALIZATION_HORIZON
+    control_affine = planner_config.CONTROL_AFFINE
+    sampling = planner_config.SAMPLING
+    Qk = planner_config.Q_K
 
     # Centered at [0, 0, 1] with ±0.1m noise
     initial_position = initial_position + np.random.uniform(-0.1, 0.1, size=(1, 3))
 
-    # Small rotational noise (±5 degrees = ~0.087 rad)
-    initial_orientation = initial_orientation + np.random.uniform(-0.0174533, 0.0174533, size=(1, 3))
-    initial_orientation[0, 2] = 0
-
     #### Initialize a trajectory ######################
     waypoints = figure_8()
     wp_counter = 0
+
+    # Video config
+    video_path = getattr(sim_config, "video_path", None)
+    video_size = getattr(sim_config, "video_size", None)  # (W, H) => enables offscreen capture
+    video_fps = int(getattr(sim_config, "video_fps", 60))
 
     # Read data
     numbers_filenames = [int(''.join(filter(str.isdigit, f))) for f in os.listdir('data/drone')
                          if f.startswith('inputs_outputs') and f.endswith('.csv')]
     data = read_data(f'data/drone/inputs_outputs{max(numbers_filenames)}.csv')
 
+    # Perturb initial position
+    initial_orientation = initial_orientation + np.random.uniform(-0.0174533, 0.0174533, size=(1, 3))
+    initial_orientation[0, 2] = 0
+
     # Initialize planner
     if planner_type == "dpc":
         planner = DroneDPC(waypoints, data, planner_config)
+    else:
+        logger.error("Unknown planner type: {}".format(planner_type))
 
-    num_inputs = planner_config.NUM_INPUTS
-    num_outputs = planner_config.NUM_OUTPUTS
-    initialization_horizon = planner_config.INITIALIZATION_HORIZON
-    control_affine = planner_config.CONTROL_AFFINE
-
-    # Initialize initial inputs and outputs
-    initial_inputs = []
-    initial_outputs = []
-    last_two_inputs = []
-    for i in range(num_inputs):
-        initial_inputs.append(deque(maxlen=initialization_horizon))
-    for i in range(num_outputs):
-        initial_outputs.append(deque(maxlen=initialization_horizon))
-    for i in range(num_inputs):
-        last_two_inputs.append(deque(maxlen=2))
-
-    #### Create the environment ################################
+    ### Create Env
     env = CtrlAviary(drone_model=drone,
                      num_drones=num_drones,
                      initial_xyzs=initial_position,
@@ -115,6 +109,7 @@ def run(sim_config=PybulletDroneConfig(), planner_config=DroneDPCConfig()):
                      user_debug_gui=user_debug_gui
                      )
 
+    # Configure env
     if gui:
         p.resetDebugVisualizerCamera(
             cameraDistance=1.125,  # distance from the target
@@ -126,9 +121,18 @@ def run(sim_config=PybulletDroneConfig(), planner_config=DroneDPCConfig()):
     #### Obtain the PyBullet Client ID from the environment ####
     PYB_CLIENT = env.getPyBulletClient()
 
-    # --- Video setup (minimal) --------------------------------------
-    # If video_size is given => use offscreen writer at exact size (works with gui=False too)
-    # Else if gui and video_path => use built-in MP4 logger (GUI-sized)
+    # Obtain drone id
+    drone_ids = getattr(env, 'DRONE_IDS', None) or getattr(env, '_drone_ids', None)
+    if drone_ids is None:
+        raise AttributeError("Drone ID list not found—inspect env.__dict__")
+
+    #### Initialize the controller ############################
+    if drone in [DroneModel.CF2X, DroneModel.CF2P]:
+        ctrl = [DSLPIDControl(drone_model=drone) for i in range(num_drones)]
+        position_ctrl = [DronePositionController(drone_model=drone) for i in range(num_drones)]
+        attitude_ctrl = [DroneAttitudeController(drone_model=drone) for i in range(num_drones)]
+
+    # Configure video settings
     log_id = None
     writer = None
     W = H = None
@@ -173,6 +177,7 @@ def run(sim_config=PybulletDroneConfig(), planner_config=DroneDPCConfig()):
     # ---- Helper: draw a line that appears in offscreen render ----
     # Uses thin cylinders in headless/offscreen mode; falls back to addUserDebugLine in GUI.
     created_line_bodies = []  # keep for optional cleanup (we leave them; minimal changes)
+
     def _draw_line(p0, p1, color=(1, 0, 0), width=1.0):
         p0 = np.asarray(p0, dtype=float)
         p1 = np.asarray(p1, dtype=float)
@@ -201,7 +206,8 @@ def run(sim_config=PybulletDroneConfig(), planner_config=DroneDPCConfig()):
                 else:
                     axis = axis / axis_norm
                     angle = np.arccos(c)
-                    quat = [axis[0]*np.sin(angle/2), axis[1]*np.sin(angle/2), axis[2]*np.sin(angle/2), np.cos(angle/2)]
+                    quat = [axis[0] * np.sin(angle / 2), axis[1] * np.sin(angle / 2), axis[2] * np.sin(angle / 2),
+                            np.cos(angle / 2)]
 
             radius = max(1e-4, 0.003 * float(width))  # thin tube; tune factor if you want thicker lines
             vis = p.createVisualShape(
@@ -226,26 +232,19 @@ def run(sim_config=PybulletDroneConfig(), planner_config=DroneDPCConfig()):
                 lifeTime=100,
                 physicsClientId=PYB_CLIENT
             )
-    # ----------------------------------------------------------------
 
-    # Obtain drone id
-    drone_ids = getattr(env, 'DRONE_IDS', None) or getattr(env, '_drone_ids', None)
-    if drone_ids is None:
-        raise AttributeError("Drone ID list not found—inspect env.__dict__")
-
-    #### Initialize the logger #################################
-    if logging:
-        logger = Logger(logging_freq_hz=control_freq_hz,
-                        num_drones=num_drones,
-                        output_folder=output_folder,
-                        colab=colab
-                        )
-
-    #### Initialize the controller ############################
-    if drone in [DroneModel.CF2X, DroneModel.CF2P]:
-        ctrl = [DSLPIDControl(drone_model=drone) for i in range(num_drones)]
-        position_ctrl = [DronePositionController(drone_model=drone) for i in range(num_drones)]
-        attitude_ctrl = [DroneAttitudeController(drone_model=drone) for i in range(num_drones)]
+    # Initialize initial inputs and outputs
+    last_two_inputs = []
+    initial_inputs = [
+        deque(maxlen=initialization_horizon)
+        for _ in range(num_inputs)
+    ]
+    initial_outputs = [
+        deque(maxlen=initialization_horizon)
+        for _ in range(planner_config.NUM_OUTPUTS)
+    ]
+    for i in range(num_inputs):
+        last_two_inputs.append(deque(maxlen=2))
 
     #### Run the simulation ####################################
     action = np.zeros((num_drones, 4))
@@ -261,10 +260,10 @@ def run(sim_config=PybulletDroneConfig(), planner_config=DroneDPCConfig()):
     comp_time = []
     start_measurement = False
 
-    for i in range(0, int(duration_sec * env.CTRL_FREQ)):
+    for i in range(0, int(duration_sec * sim_freq_hz)):
 
         for j in range(num_drones):
-            if i % (control_freq_hz / plan_freq_hz) == 0:
+            if i % (sim_freq_hz / plan_freq_hz) == 0:
                 #### Compute control for the current way point #############
                 target_rpy = np.zeros((num_drones, 3))
                 target_thrust = np.zeros((num_drones,))
@@ -352,35 +351,31 @@ def run(sim_config=PybulletDroneConfig(), planner_config=DroneDPCConfig()):
                 )
 
         # Append last input and output to initial inputs and outputs
-        if i % (control_freq_hz / plan_freq_hz) == 0:
+        if i % (sim_freq_hz / plan_freq_hz) == 0:
+            for k in range(3):
+                initial_outputs[k].append(obs[j][k])
+
             if control_affine:
-                # If we use the incremental input trick to make system control affine, append inputs to outputs and
-                # calculate delta of the inputs as our new inputs
-                initial_outputs[0].append(obs[j][0])
-                initial_outputs[1].append(obs[j][1])
-                initial_outputs[2].append(obs[j][2])
-                # add absolute inputs as extended outputs
-                initial_outputs[3].append(target_rpy[j][0])
-                initial_outputs[4].append(target_rpy[j][1])
-                initial_outputs[5].append(target_rpy[j][2])
+                # If we use the incremental input trick to make system control affine,
+                # add absolute inputs as extended outputs (R, P, Y, thrust)
+                for k in range(3):
+                    initial_outputs[3 + k].append(target_rpy[j][k])
+                    last_two_inputs[k].append(target_rpy[j][k])
+
                 initial_outputs[6].append(target_thrust[j])
-                last_two_inputs[0].append(target_rpy[j][0])
-                last_two_inputs[1].append(target_rpy[j][1])
-                last_two_inputs[2].append(target_rpy[j][2])
                 last_two_inputs[3].append(target_thrust[j])
+
+                # Calculate delta of the inputs as our new inputs once we have at least 2 samples
                 if len(last_two_inputs[0]) >= 2:
-                    initial_inputs[0].append(last_two_inputs[0][-1] - last_two_inputs[0][-2])
-                    initial_inputs[1].append(last_two_inputs[1][-1] - last_two_inputs[1][-2])
-                    initial_inputs[2].append(last_two_inputs[2][-1] - last_two_inputs[2][-2])
-                    initial_inputs[3].append(last_two_inputs[3][-1] - last_two_inputs[3][-2])
+                    for idx in range(4):
+                        initial_inputs[idx].append(
+                            last_two_inputs[idx][-1] - last_two_inputs[idx][-2]
+                        )
             else:
-                initial_inputs[0].append(target_rpy[j][0])
-                initial_inputs[1].append(target_rpy[j][1])
-                initial_inputs[2].append(target_rpy[j][2])
+                # Non–control-affine: inputs are the raw target RPY + thrust
+                for k in range(3):
+                    initial_inputs[k].append(target_rpy[j][k])
                 initial_inputs[3].append(target_thrust[j])
-                initial_outputs[0].append(obs[j][0])
-                initial_outputs[1].append(obs[j][1])
-                initial_outputs[2].append(obs[j][2])
 
             if start_measurement:
                 measurements[0].append(true_obs[j][0])
@@ -427,10 +422,25 @@ def run(sim_config=PybulletDroneConfig(), planner_config=DroneDPCConfig()):
 
     ref = np.array(references).T
     meas = np.array(measurements).T
-    err = meas - ref
-    err = np.linalg.norm(err, axis=1)
+    error = meas - ref
+    weighted_error = np.linalg.norm(error @ Qk[:4, :4], axis=1)
+    error = np.linalg.norm(error, axis=1)
 
-    return err, comp_time, condition_values, smin, planner.config.NUM_TRAJ
+    results = {
+        "num_traj": planner_config.NUM_TRAJ,
+        "sampling": str(sampling),
+        "measurements": meas.tolist(),
+        "references": ref.tolist(),
+        "output_weights": np.array(Qk).tolist(),
+        "errors": error.tolist(),
+        "weighted_errors": weighted_error.tolist(),
+        "comp_times": [float(x) for x in comp_time],
+        "condition_values": [x for x in condition_values],
+        "minimum_singular_values": [x for x in smin],
+        "seed": int(seed) if seed is not None else None,
+    }
+
+    return results
 
 
 if __name__ == "__main__":

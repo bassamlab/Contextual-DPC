@@ -13,7 +13,7 @@ class RoboRacerConfig:
     output_folder: str = 'result/vehicle'
 
     # Vehicle setup
-    render_mode = None #"human"
+    render_mode = "human_fast"
     num_agents: int = 1
     track = SaoPaolo()
     initial_position = np.array([[
@@ -24,7 +24,7 @@ class RoboRacerConfig:
     obstacles: bool = False
 
     # Frequencies
-    sim_freq_hz: int = None
+    sim_freq_hz: int = 100
     control_freq_hz: int = None
     planner_freq_hz: int = 10
 

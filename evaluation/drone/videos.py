@@ -14,7 +14,7 @@ import pybullet as p  # minimal addition
 
 from simulation.drone.pybullet_drone_config import PybulletDroneConfig
 from controller.drone.configs import DroneDPCConfig
-from evaluation.drone.closed_loop_control import run
+from evaluation.drone.run import run
 
 # -----------------------------
 # 1) Define your evaluation grid
@@ -69,19 +69,9 @@ def evaluate_one(num_traj, sampling, seed=None, lambda_sigma=None, lambda_g=None
 
     sim_cfg.video_path = _video_filename(num_traj, sampling, seed)
 
-    err, comp_time, condition_values, smin, num_traj = run(sim_config=sim_cfg, planner_config=cfg)
+    results = run(sim_config=sim_cfg, planner_config=cfg)
 
-    return {
-        "num_traj": int(num_traj),
-        "sampling": str(sampling),
-        "errors": [float(x) for x in err],
-        "comp_times": [float(x) for x in comp_time],
-        "condition_values": [x for x in condition_values],
-        "minimum_singular_values": [x for x in smin],
-        "lambda_sigma": lambda_sigma,
-        "lambda_g": lambda_g,
-        "seed": int(seed) if seed is not None else None,
-    }
+    return results
 
 # -----------------------------
 # 3) Parallel driver with repeats
