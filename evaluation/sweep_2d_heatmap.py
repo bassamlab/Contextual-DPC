@@ -166,8 +166,8 @@ def build_dataframe(base: Path, xy_param, xy_vals, metric: str, agg_field: Optio
     # Create empty data structure
     pivot = pd.DataFrame(
         np.nan,
-        index=list(reversed(index)),
-        columns=columns, #reversing to match visual order
+        index=list(reversed(columns)),
+        columns=index, #reversing to match visual order
         dtype=float)
 
     # -----------------------
@@ -191,7 +191,7 @@ def build_dataframe(base: Path, xy_param, xy_vals, metric: str, agg_field: Optio
 
 
         # writing data
-        pivot.loc[x, y] = value
+        pivot.loc[y, x] = value
 
     return pivot
 
@@ -264,13 +264,14 @@ def plot_heatmap(pivot: pd.DataFrame, param_x: str, param_y: str, metric: str,
         print("No grid data to plot.")
         return
 
-    print(f"Debug: pivot.columns = {list(pivot.columns)}")
-    print(f"Debug: pivot.index = {list(pivot.index)}")
+    print(f"Debug: pivot.index = x = {list(pivot.index)}")
+    print(f"Debug: pivot.columns = y = {list(pivot.columns)}")
+
 
     # ----------------------
     # Start plotting
     # ----------------------
-    fig, ax = plt.subplots(figsize=(10, 8))
+    fig, ax = plt.subplots(figsize=(16, 14))
     data = pivot.values.astype(float)
     x_vals = [str(c) for c in pivot.columns]
     y_vals = [str(r) for r in pivot.index]
