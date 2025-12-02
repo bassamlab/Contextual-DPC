@@ -95,10 +95,7 @@ class ClosedLoopPrediction(BaseDroneExperiment):
                 measured = (float(obs[j][0]), float(obs[j][1]), float(obs[j][2]))
                 pred = self._last_prediction.get(j, None)
                 # compute current reference (target waypoint) for tracking error logging
-                try:
-                    reference_pos = tuple(map(float, self.TARGET_POS[j][self.wp_counters[j]]))
-                except Exception:
-                    reference_pos = None
+                reference_pos = tuple(map(float, self.TARGET_POS[j][self.wp_counters[j]]))
 
                 if pred is not None:
                     # delegate storing / plotting / stats to the data_logger

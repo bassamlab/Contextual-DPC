@@ -547,10 +547,7 @@ class BaseDroneExperiment:
             try:
                 # Ensure crash metadata is present in final stats if crash occurred and wasn't saved earlier
                 if self._stop_due_to_crash and getattr(self, "data_logger", None) is not None:
-                    try:
-                        self.data_logger.stats_log({'[EXP] crash_time': self._crash_time, '[EXP] crash_step': self._crash_step, '[EXP] crash_triggered': True})
-                    except Exception:
-                        pass
+                    self.data_logger.stats_log({'[EXP] crash_time': self._crash_time, '[EXP] crash_step': self._crash_step, '[EXP] crash_triggered': True})
                 self.data_logger.save_stats()  # only save the resulting stats
             except Exception:
                 self.log.exception("Failed to save stats")

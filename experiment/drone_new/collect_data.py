@@ -37,6 +37,7 @@ class CollectData(BaseDroneExperiment):
 
         return target_rpy, target_thrust
 
+
     def disturbance_step(self, obs, action):
         #todo validate if this disturbance is actually working
         for j in range(self.cfg.experiment.num_drones):
@@ -62,13 +63,23 @@ class CollectData(BaseDroneExperiment):
 
     def post_step_control(self, i: int, j: int, obs: Any, action: np.ndarray) -> None:
         super().post_step_control(i, j, obs, action)
+
+        # Writing data to storage format
         timestamp = i * self.env.CTRL_TIMESTEP
         drone_index = j
         input_row = list(map(float, self.target_rpy)) + [float(self.target_thrust)]
         output_row = list(map(float, obs[j][0:3]))
         row = [timestamp, drone_index] + input_row + output_row
         self.data_rows.append(row)
-        print(f"[DEBUG] Step {i}, Drone {j}: row={row}")
+
+        # Saving tracking performance
+        if i % self.control_step_interval == 0:
+            measured = (float(obs[j][0]), float(obs[j][1]), float(obs[j][2]))
+            pred = [0, 0, 0]  # empty prediction
+            reference_pos = tuple(map(float, self.TARGET_POS[j][self.wp_counters[j]]))
+            self.data_logger.log_prediction(predicted=pred, measured=measured, reference=reference_pos, step=i,
+                                            drone=j)
+            self.log.debug("Logged measured outputs (to data_logger)", extra={"t": i, "drone": j})
 
     def end_experiment(self) -> None:
         folder = Path(self.output_folder)  # Use hydra run dir
@@ -89,3 +100,4 @@ class CollectData(BaseDroneExperiment):
         print(f"Saved data to {csv_file} and {npy_file}.")
 
         self.data_logger.plot()
+        self.data_logger.save_stats()

@@ -53,7 +53,7 @@ control_affine: false
 persistently_exciting: false #wierd setting
 
 # --- debug flags ---
-plot_selected_trajectories: true
+plot_selected_trajectories: false
 debug_LQR: false
 debug_matrix_rank: false
 debug_plot_mae: true
