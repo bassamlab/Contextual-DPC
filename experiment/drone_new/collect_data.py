@@ -34,12 +34,7 @@ class CollectData(BaseDroneExperiment):
             target_pos=self.TARGET_POS[j][self.wp_counters[j], :],
             target_rpy=self.INIT_RPYS[j, :]
         )
-        action[j, :] = self.attitude_ctrl[j].computeRPM(
-            control_timestep=self.env.CTRL_TIMESTEP,
-            cur_quat=obs[j][3:7],
-            thrust=target_thrust,
-            target_rpy=target_rpy,
-        )
+
         return target_rpy, target_thrust
 
     def disturbance_step(self, obs, action):

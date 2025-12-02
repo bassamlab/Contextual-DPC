@@ -60,27 +60,17 @@ class ClosedLoopPrediction(BaseDroneExperiment):
                 global_path=copy.deepcopy(self.TARGET_POS[j]),
                 start_idx=self.wp_counters[j],
                 horizon=self.cfg.controller.prediction_horizon,
-                num_outputs=(self.cfg.controller.num_outputs),
+                num_outputs=self.cfg.controller.num_outputs,
             )
-            try:
-                # Pass sim_step (i) and sim_time to planner.plan so logs contain them
-                sim_time = i / self.env.CTRL_FREQ if getattr(self, "env", None) and getattr(self.env, "CTRL_FREQ", None) else None
-                self.roll, self.pitch, self.yaw, self.thrust, self.pred_x, self.pred_y, self.pred_z = self.planner.plan(
-                    initial_inputs=inputs_array,
-                    initial_outputs=outputs_array,
-                    reference_trajectory=reference_traj,
-                    sim_step=i,
-                    sim_time=sim_time,
-                )
-            except Exception:
-                #TODO, fix the fact that this will catch any excpetion and set the input output to zero
-                self.log.exception("Planner.plan() raised an exception", extra={"t": i, "drone": j})
-                self.roll = np.zeros(self.cfg.controller.prediction_horizon)
-                self.pitch = np.zeros(self.cfg.controller.prediction_horizon)
-                self.yaw = np.zeros(self.cfg.controller.prediction_horizon)
-                self.thrust = np.zeros(self.cfg.controller.prediction_horizon)
-                self.pred_x = self.pred_y = self.pred_z = np.zeros(self.cfg.controller.prediction_horizon)
-
+            # Pass sim_step (i) and sim_time to planner.plan so logs contain them
+            sim_time = i / self.env.CTRL_FREQ if getattr(self, "env", None) and getattr(self.env, "CTRL_FREQ", None) else None
+            self.roll, self.pitch, self.yaw, self.thrust, self.pred_x, self.pred_y, self.pred_z = self.planner.plan(
+                initial_inputs=inputs_array,
+                initial_outputs=outputs_array,
+                reference_trajectory=reference_traj,
+                ctrl_step=i,
+                sim_time=sim_time,
+            )
             target_rpy = np.array([self.roll[0], self.pitch[0], self.yaw[0]])
             target_thrust = self.thrust[0]
             self.counter = 0

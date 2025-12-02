@@ -478,21 +478,21 @@ class CustomLogger(Logger):
 
     def plot_state_window(self, ax, t, states, label, idx, drones,
                           ref_idx=None, max_timesteps=None,
-                          linewidth=2.5, color_actual='#d62728', color_ref='black', style_ref='--',
+                          linewidth=2.5, color_actual='#d62728', color_ref='black', style_ref='-',
                           fontdict=None):
         max_timesteps = max_timesteps or states.shape[2]
         for j in range(drones):
             ax.plot(t, states[j, idx, :max_timesteps], color=color_actual, linewidth=linewidth, label=f"drone_{j} actual")
             if ref_idx is not None:
                 ref_vals = self.controls[j, ref_idx, :max_timesteps]
-                ax.plot(t, ref_vals, color=color_ref, linestyle=style_ref, linewidth=linewidth,
+                ax.plot(t, ref_vals, color=color_ref, linestyle=style_ref, linewidth=linewidth/2,
                         label=f"drone_{j} ref")
         ax.set_ylabel(label, **(fontdict or {}))
         ax.tick_params(axis='both', labelsize=fontdict.get('fontsize', 14) if fontdict else 14)
         ax.grid(True, linestyle=':', alpha=0.7)
         ax.legend(fontsize=fontdict.get('fontsize', 14) if fontdict else 14, loc='upper right', frameon=True)
 
-    def plot_tracking(self, pwm=False, figsize=(22, 14), dpi=150, label_fontsize=18, tick_fontsize=15, title_fontsize=26):
+    def plot_tracking(self, pwm=False, figsize=(30, 16), dpi=150, label_fontsize=18, tick_fontsize=15, title_fontsize=26):
         plt.rc('axes', prop_cycle=(cycler('color', ['#d62728', '#1f77b4', '#2ca02c', '#ff7f0e']) +
                                    cycler('linestyle', ['-', '--', ':', '-.'])))
         fig, axs = plt.subplots(10, 2, figsize=figsize, dpi=dpi)
@@ -522,11 +522,13 @@ class CustomLogger(Logger):
                                fontdict=fontdict)
         self.plot_state_window(axs[8, 0], t, self.states[:, :, :max_timesteps], 'wz', 11, self.NUM_DRONES,
                                fontdict=fontdict)
-        axs[9, 0].plot(t, t, color='#d62728', linewidth=2.0, label="time")
-        axs[9, 0].set_ylabel('time', **fontdict)
-        axs[9, 0].tick_params(axis='both', labelsize=tick_fontsize)
-        axs[9, 0].grid(True, linestyle=':', alpha=0.7)
-        axs[9, 0].legend(fontsize=label_fontsize, loc='upper right', frameon=True)
+
+        # Plotting target thrust
+        try:
+            axs[9, 0].plot(t, self.stats['[CTRL] target_thrust'], color='black', linestyle='-', linewidth=1.5)
+            axs[9, 0].set_xlabel('target thrust', fontsize=label_fontsize)
+        except:
+            pass
 
         # Right column - velocities and rates
         self.plot_state_window(axs[0, 1], t, self.states[:, :, :max_timesteps], 'vx (m/s)', 3, self.NUM_DRONES,
@@ -694,7 +696,7 @@ class CustomLogger(Logger):
                 ax.scatter(mx_plot[-1], my_plot[-1], mz_plot[-1], color='red', marker='o', s=40, label='meas end')
 
             if _is_valid_array(rx_plot):
-                ax.plot(rx_plot, ry_plot, rz_plot, color='black', linestyle='--', linewidth=2.0, marker='x',
+                ax.plot(rx_plot, ry_plot, rz_plot, color='black', linestyle='-', linewidth=1.0, marker='x',
                         markersize=4, label='Reference')
                 ax.scatter(rx_plot[0], ry_plot[0], rz_plot[0], color='blue', marker='x', s=40, label='ref start')
                 ax.scatter(rx_plot[-1], ry_plot[-1], rz_plot[-1], color='cyan', marker='x', s=40, label='ref end')

@@ -1,6 +1,6 @@
 #simulation parameters
 NOISE: false
-WIND: true
+WIND: false
 position_noise: 0.0005
 orientation_noise: 0.002
 velocity_noise: 0.005

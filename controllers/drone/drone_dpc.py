@@ -101,7 +101,7 @@ class DroneDPC:
         initial_inputs: np.ndarray,
         initial_outputs: np.ndarray,
         reference_trajectory: np.ndarray,
-        sim_step: Optional[int] = None,
+        ctrl_step: Optional[int] = None,
         sim_time: Optional[float] = None,
     ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
         """
@@ -117,7 +117,7 @@ class DroneDPC:
             "initial_inputs_shape": getattr(initial_inputs, "shape", None),
             "initial_outputs_shape": getattr(initial_outputs, "shape", None),
             "reference_shape": getattr(reference_trajectory, "shape", None),
-            "sim_step": sim_step, "sim_time": sim_time,
+            "sim_step": ctrl_step, "sim_time": sim_time,
         })
 
         if self.ctrl.alignment:
@@ -137,19 +137,19 @@ class DroneDPC:
         # call solver (DPC) and forward sim metadata
         self.logger.debug(
             "Calling DPC.solve_dpc_problem",
-            extra={"reference_shape": getattr(reference_trajectory, "shape", None), "sim_step": sim_step,
+            extra={"reference_shape": getattr(reference_trajectory, "shape", None), "sim_step": ctrl_step,
                    "sim_time": sim_time},)
 
         # Call the solver directly and let unexpected exceptions propagate so real bugs aren't swallowed.
         result = self.dpc.solve_dpc_problem(
-            reference_trajectory, initial_inputs, initial_outputs, sim_step=sim_step, sim_time=sim_time
+            reference_trajectory, initial_inputs, initial_outputs, sim_step=ctrl_step, sim_time=sim_time
         )
 
         # Handle solver signalling failure via None (or tuple containing None) with a fallback.
         if result is None or (isinstance(result, tuple) and any(r is None for r in result)):
             msg = "DPC solver returned None (failed to find a solution). Using fallback: repeat last known input/output over the horizon."
             if getattr(self.ctrl, "debug", False):
-                self.logger.warning(msg, extra={"sim_step": sim_step, "sim_time": sim_time})
+                self.logger.warning(msg, extra={"sim_step": ctrl_step, "sim_time": sim_time})
             horizon = getattr(self.ctrl, "prediction_horizon", initial_inputs.shape[1])
             last_u = initial_inputs[:, -1]
             last_y = initial_outputs[:, -1]
@@ -161,7 +161,7 @@ class DroneDPC:
             self.logger.debug(
                 "Fallback generated",
                 extra={"horizon": horizon, "last_u": last_u.tolist() if hasattr(last_u, "tolist") else None,
-                       "sim_step": sim_step},
+                       "sim_step": ctrl_step},
             )
         else:
             (inputs, outputs, trajectory_weights, output_matrix_past, output_matrix_future) = result
@@ -172,7 +172,7 @@ class DroneDPC:
                 # forward sim metadata to plotting for filename and logging
                 self.debug_plot(reference_trajectory, initial_inputs, initial_outputs,
                                 inputs, outputs, self.output_dim, output_matrix_past, output_matrix_future,
-                                sim_step=sim_step, sim_time=sim_time)
+                                sim_step=ctrl_step, sim_time=sim_time)
             except Exception:
                 self.logger.exception("debug_plot raised an exception; continuing without plot")
 
@@ -204,7 +204,7 @@ class DroneDPC:
                 "roll_head": roll[:5].tolist() if hasattr(roll, "__len__") else None,
                 "pitch_head": pitch[:5].tolist() if hasattr(pitch, "__len__") else None,
                 "yaw_head": yaw[:5].tolist() if hasattr(yaw, "__len__") else None,
-                "sim_step": sim_step,
+                "sim_step": ctrl_step,
                 "sim_time": sim_time,
             })
         except Exception:
@@ -231,9 +231,6 @@ class DroneDPC:
         num_inputs = inputs.shape[0]
         num_outputs = outputs.shape[0] - num_inputs
         return constraints
-
-
-
 
     def debug_plot(
             self,

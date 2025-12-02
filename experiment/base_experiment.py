@@ -185,7 +185,7 @@ class BaseDroneExperiment:
             output_folder=str(self.output_folder),
             colab=self.cfg.experiment.colab,
         )
-        self.data_logger.add_tracked_stats(['[EXP] control_time', '[EXP] env_timestep','[EXP] crash_time', '[EXP] crash_step', '[EXP] crash_total_error'])
+        self.data_logger.add_tracked_stats(['[EXP] control_time', '[EXP] env_timestep','[EXP] crash_time', '[EXP] crash_step', '[EXP] crash_total_error','[CTRL] target_thrust'])
 
     def setup_environment(self) -> None:
         """
@@ -229,6 +229,7 @@ class BaseDroneExperiment:
         Instantiate the correct PathFunction subclass for waypoints.
         Extend to support more path types.
         """
+        # Todo make this an imported function from paths and consistent with import of paths
         path_type = getattr(self.cfg.experiment, "path_type", "circular")
         if path_type == "circular":
             params = getattr(self.cfg.path, "circular", {})
@@ -384,13 +385,14 @@ class BaseDroneExperiment:
             self.pre_step_control(i, j, obs, action)
             if i % self.control_step_interval == 0:
                 start_time = time.time()
-                self.target_rpy, self.target_thrust = self.main_step_control(i, j, obs, action)
+                self.target_rpy, self.target_thrust = self.main_step_control(i, j, obs, action) #todo make results compatible with multiple drones
                 dt = (time.time() - start_time)
                 if getattr(self, "data_logger", None) is not None:
                     self.data_logger.stats_log({'[EXP] control_time': dt})
                 self.post_step_control(i, j, obs, action)
                 self.wp_counters[j] = self.wp_counters[j] + 1 if self.wp_counters[j] < (self.NUM_WP - 1) else 0
 
+            # step in intermediate controller
             action[j, :] = self.attitude_ctrl[j].computeRPM(
                 control_timestep=self.env.CTRL_TIMESTEP,
                 cur_quat=obs[j][3:7],
@@ -469,7 +471,8 @@ class BaseDroneExperiment:
                         [current_ref if current_ref is not None else np.zeros(3),  # ref pos xyz
                          np.zeros(3),  # ref velocity xyz
                          self.target_rpy,  # ref rpy
-                         np.zeros(3)])  # ref velocity rpy
+                         np.zeros(3)]), # ref velocity rpy]
+                    extra_data={'[CTRL] target_thrust': self.target_thrust}
                 )
 
                 # accumulate squared position error if we have targets

@@ -324,8 +324,6 @@ def _default_stacked_distance(
     if reference_future.ndim != 1:
         raise ValueError("reference_future must be 1D")
 
-    diffs_p = output_matrix_past - initial_outputs[:, None]
-
     # weight handling (support 1D channel, diagonal 2D, or per-row weights)
     if weight_matrix is None:
         weights = np.ones(Df)
@@ -355,11 +353,17 @@ def _default_stacked_distance(
         else:
             raise ValueError("weight_matrix must be 1D channel vector, a square diagonal matrix, or a per-row 1D vector of length Df")
 
+    # Paster differenes
+    diffs_p = output_matrix_past - initial_outputs[:, None]
+    dists_p = np.linalg.norm(diffs_p, axis=0)
+
     # Apply weights per-row to future diffs
     diffs_f = (output_matrix_future - reference_future[:, None]) * weights[:, None]
+    dists_f = np.linalg.norm(diffs_f, axis=0)
 
-    stacked_diffs = np.vstack([diffs_p, diffs_f])  # shape (Dp+Df, N)
-    dists = np.linalg.norm(stacked_diffs, axis=0)  # (N,)
+    dists_p_norm = (dists_p - np.mean(dists_p)) / (np.std(dists_p) + 1e-12)
+    dists_f_norm = (dists_f - np.mean(dists_f)) / (np.std(dists_f) + 1e-12)
+    dists = dists_p_norm + dists_f_norm
 
     if debug:
         print("_default_stacked_distance: computed distances:", dists)
