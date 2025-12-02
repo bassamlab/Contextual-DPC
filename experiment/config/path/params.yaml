@@ -33,13 +33,17 @@ DroneSuperposedPath:
   sine_scale: 0.5
   spherical_scale: 1
 
-DronePerlinSphericalPath:
+DronePerlinPath:
   center: [0, 0, 0.6]
-  max_radius: 1
+  max_radius: 0.5
   seed: 105
-  omega_speed_noise_freq: 10
-  omega_r_range: [3, 6.0]
-  omega_theta_range: [3, 6.0]
-  omega_phi_range: [3, 6.0]
+  omega_speed_noise_freq: 0.01
+  # Default axis omega min-max values
+  omega_min: .01
+  omega_max: 1
+  # axis specific overrides
+  # omega_r_range: [0.1, 0.5]
+  # omega_theta_range: [0.1, 0.5]
+  # omega_phi_range: [0.1, 0.5]
+
   noise_mode: 'cartesian'
-  ##use_vector_noise: true # sets perlin noo

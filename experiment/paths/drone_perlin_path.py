@@ -40,7 +40,7 @@ class Perlin1D:
         return self._lerp(d0, d1, u) * 1.5  # small scale factor to increase dynamic range
 
 
-class DronePerlinSphericalPath(PathFunction):
+class DronePerlinPath(PathFunction):
     """
     Generates a continuous path using Perlin noise.
 
@@ -52,14 +52,16 @@ class DronePerlinSphericalPath(PathFunction):
     A single user-provided seed is SHA-256 hashed and chunks of that hash are used to seed
     all Perlin generators. This ensures one seed deterministically defines all internal randomness.
     """
-
+    # todo make speed of the function depended on input frequency
     def __init__(
         self,
         center=(0.0, -0.3, 0.6),
         max_radius=0.10,
-        omega_r_range=(0.01, 1.0),
-        omega_theta_range=(0.01, 1.0),
-        omega_phi_range=(0.01, 1.0),
+        omega_min=0.1,
+        omega_max=0.5,
+        omega_r_range=None,
+        omega_theta_range=None,
+        omega_phi_range=None,
         omega_speed_noise_freq=0.2,
         initial_positions_scale=10.0,
         seed=None,
@@ -69,9 +71,15 @@ class DronePerlinSphericalPath(PathFunction):
     ):
         self.center = tuple(float(c) for c in center)
         self.max_radius = float(max_radius)
+        # loading default values of omega
+        if omega_r_range is None: omega_r_range = (omega_min, omega_max)
+        if omega_theta_range is None: omega_theta_range = (omega_min, omega_max)
+        if omega_phi_range is None: omega_phi_range = (omega_min, omega_max)
+        # saving values for omega
         self.omega_r_range = tuple(float(x) for x in omega_r_range)
         self.omega_theta_range = tuple(float(x) for x in omega_theta_range)
         self.omega_phi_range = tuple(float(x) for x in omega_phi_range)
+        # Noise frequency
         self.omega_speed_noise_freq = float(omega_speed_noise_freq)
         self.initial_positions_scale = float(initial_positions_scale)
         self.seed = seed
@@ -142,10 +150,10 @@ class DronePerlinSphericalPath(PathFunction):
         N = int(num_wp)
 
         # Hash the provided seed and split into many integers to seed Perlin instances
-        h = DronePerlinSphericalPath._hash_seed_chunks(seed if seed is not None else 0)
+        h = DronePerlinPath._hash_seed_chunks(seed if seed is not None else 0)
         # Split the 32-byte hash into 8 chunks of 4 bytes each -> 8 seeds
         chunks = [h[i * 4 : (i + 1) * 4] for i in range(8)]
-        seeds = [DronePerlinSphericalPath._chunk_to_int(c) for c in chunks]
+        seeds = [DronePerlinPath._chunk_to_int(c) for c in chunks]
 
         # Create perlin generators:
         # For spherical: main noises for r, theta, phi

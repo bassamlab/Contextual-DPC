@@ -4,7 +4,7 @@ from .PathFunction import PathFunction
 from .random_spherical import DroneRandomSphericalPath
 from .random_sine_superposition import DroneRandomSineSuperpositionPath
 from .DroneSuperposedPath import DroneSuperposedPath
-from .drone_perlin_path import  DronePerlinSphericalPath
+from .drone_perlin_path import DronePerlinPath
 
 __all__ = [
     "DroneCircularPath",
@@ -13,5 +13,5 @@ __all__ = [
     "DroneRandomSphericalPath",
     "DroneRandomSineSuperpositionPath",
     'DroneSuperposedPath',
-    'DronePerlinSphericalPath'
+    'DronePerlinPath'
 ]

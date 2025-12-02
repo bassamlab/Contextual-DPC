@@ -250,9 +250,9 @@ class BaseDroneExperiment:
                 sine_params=sin_params,
                 spherical_params=spherical_params,
                 sine_scale=params.get("sine_scale", 1.0), spherical_scale=params.get("spherical_scale", 1.0))
-        elif path_type == "DronePerlinSphericalPath":
-            params = getattr(self.cfg.path, "DronePerlinSphericalPath", {})
-            self.path_function = DronePerlinSphericalPath(**params)
+        elif path_type == "DronePerlinPath":
+            params = getattr(self.cfg.path, "DronePerlinPath", {})
+            self.path_function = DronePerlinPath(**params)
         else:
             raise ValueError(f"Unknown path_type: {path_type}")
 
