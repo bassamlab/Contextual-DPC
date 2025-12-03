@@ -124,6 +124,9 @@ def parse_multirun_yaml(path: Path) -> Tuple[List[str], List[List[Any]], List[st
         doc = yaml.safe_load(f)
 
     sweep = doc['hydra']['sweeper']['params']
+    if sweep is None:
+        raise ValueError(f"No sweep parameters found in {path}. Make sure the sweep is performed with a +hydra.sweep=... override. command")
+
     # preserve order of keys and values
     xy_param = list(sweep.keys())
     # ensure each param's values are returned as a list (preserve order)

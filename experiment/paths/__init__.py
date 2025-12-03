@@ -15,3 +15,19 @@ __all__ = [
     'DroneSuperposedPath',
     'DronePerlinPath'
 ]
+
+import inspect
+
+# Build a strict registry keyed by the exact class name.
+_REGISTRY = {
+    cls.__name__: cls
+    for _name, cls in globals().items()
+    if inspect.isclass(cls)
+    and cls is not PathFunction
+    and issubclass(cls, PathFunction)
+}
+
+
+def select_path(name: str, **kwargs):
+    cls = _REGISTRY[name]  # let KeyError propagate if name not found
+    return cls(**kwargs)

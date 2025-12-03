@@ -21,7 +21,7 @@ from controllers.drone.drone_position_controller import DronePositionController
 from controllers.drone.drone_attitude_controller import DroneAttitudeController
 
 # paths
-from experiment.paths import *
+from experiment.paths import select_path, DroneSuperposedPath
 
 # logging
 from experiment.custom_logger import CustomLogger as DataLogger
@@ -29,7 +29,6 @@ from experiment.central_logger import setup_logging, get_logger, stop_logging
 import uuid
 
 # hydra imports
-import hydra
 import logging as hydralog
 from omegaconf import OmegaConf, DictConfig
 from hydra.core.hydra_config import HydraConfig
@@ -229,20 +228,8 @@ class BaseDroneExperiment:
         Instantiate the correct PathFunction subclass for waypoints.
         Extend to support more path types.
         """
-        # Todo make this an imported function from paths and consistent with import of paths
-        path_type = getattr(self.cfg.experiment, "path_type", "circular")
-        if path_type == "circular":
-            params = getattr(self.cfg.path, "circular", {})
-            self.path_function = DroneCircularPath(**params)
-        elif path_type == "stationary":
-            pass  # stationary does not have any parameters
-        elif path_type == "random_spherical":
-            params = getattr(self.cfg.path, "random_spherical", {})
-            self.path_function = DroneRandomSphericalPath(**params)
-        elif path_type == "random_sine_superposition":
-            params = getattr(self.cfg.path, "random_sine_superposition", {})
-            self.path_function = DroneRandomSineSuperpositionPath(**params)
-        elif path_type == "DroneSuperposedPath":
+        path_type = getattr(self.cfg.experiment, "path_type", "DroneCircularPath")
+        if path_type == "DroneSuperposedPath": #special case for superposed path
             params = getattr(self.cfg.path, "DroneSuperposedPath", {})
             sin_params = getattr(self.cfg.path, "random_sine_superposition", {})
             spherical_params = getattr(self.cfg.path, "random_spherical", {})
@@ -250,11 +237,14 @@ class BaseDroneExperiment:
                 sine_params=sin_params,
                 spherical_params=spherical_params,
                 sine_scale=params.get("sine_scale", 1.0), spherical_scale=params.get("spherical_scale", 1.0))
-        elif path_type == "DronePerlinPath":
-            params = getattr(self.cfg.path, "DronePerlinPath", {})
-            self.path_function = DronePerlinPath(**params)
+            return
         else:
-            raise ValueError(f"Unknown path_type: {path_type}")
+            try:
+                params = getattr(self.cfg.path, path_type, {})
+                self.path_function = select_path(path_type, **params)
+                return
+            except Exception:
+                raise ValueError(f"Unknown path_type: {path_type}")
 
     def setup_controllers(self) -> None:
         """

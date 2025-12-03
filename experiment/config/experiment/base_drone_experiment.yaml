@@ -5,7 +5,7 @@ num_drones: 1
 physics: "pyb"
 
 #simulation configurations
-duration_sec: 5
+duration_sec: 1
 obstacles: false
 crash_error_threshold: 1
 
@@ -32,7 +32,7 @@ output_folder: "results"
 
 #data
 data_dir: "data/drone"
-train_data: "2025-12-02_10-44-10_experiment.duration_sec=20"
+train_data: "radius1.5"
 
 #Trajectory and position
 trajectory_period: 1 #voor collect data origineel is het 10
@@ -42,4 +42,4 @@ initial_radius: 0.3
 minimal_height: 0.2
 
 #path setup
-path_type: "DronePerlinPath"
+path_type: "DroneRandomSphericalPath"

@@ -1,4 +1,4 @@
-# --- Controller settings ----
+  # --- Controller settings ----
 
 defaults:
   - preprocess/preprocess_default
@@ -28,18 +28,18 @@ r_k:  # input cost matrix, penalty for inputs - [roll, pitch, yaw, thrust]
   - [0.0, 0.0, 0.01, 0.0]
   - [0.0, 0.0, 0.0, 0.0]
 r_dk:  # input difference cost matrix, penalty for change of inputs
-  - [0.01, 0.0, 0.0, 0.0]
-  - [0.0, 0.01, 0.0, 0.0]
-  - [0.0, 0.0, 0.01, 0.0]
+  - [0.1, 0.0, 0.0, 0.0]
+  - [0.0, 0.1, 0.0, 0.0]
+  - [0.0, 0.0, 0.1, 0.0]
   - [0.0, 0.0, 0.0, 0.0]
 q_k:  # state error cost matrix, for the next (T) prediction time steps [x, y, z]
-  - [5, 0, 0]
-  - [0, 5, 0]
-  - [0, 0, 5]
+  - [1, 0, 0]
+  - [0, 1, 0]
+  - [0, 0, 1]
 q_fk:  # final state error matrix, penalty for the final state constraints: [x, y, z]
-  - [10, 0, 0]
-  - [0, 10, 0]
-  - [0, 0, 10]
+  - [1, 0, 0]
+  - [0, 1, 0]
+  - [0, 0, 1]
 
 # --- Pre-processing / sampling settings ----
 # These values are shared by preprocessing and sampling
@@ -53,7 +53,7 @@ control_affine: false
 persistently_exciting: false #wierd setting
 
 # --- debug flags ---
-plot_selected_trajectories: false
+plot_selected_trajectories: true
 debug_LQR: false
 debug_matrix_rank: false
 debug_plot_mae: true

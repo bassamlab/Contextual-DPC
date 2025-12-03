@@ -2,5 +2,5 @@
 # The keys are full config keys (as you would pass on the CLI).
 sweeper:
   params:
-    experiment.train_data: 100s_perlin,100s_perlin_cartesian,100s_random
+    experiment.train_data: radius0.1,radius0.8,radius1.5
     controller.num_traj: 50,60,70,80,90,100,125,150,200
