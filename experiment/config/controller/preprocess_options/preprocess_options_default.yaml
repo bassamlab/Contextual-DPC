@@ -13,9 +13,12 @@ visualization_subfolder_name: 'analysis'
 # Processing
 num_workers: 24
 
-# Debug
+# Verbose
 loading_verbose: true
 preprocess_verbose: true
+filter_verbose: true
+
+# Debug
 debug_buckets: false
 debug_hashing: false
 debug_rehash: false

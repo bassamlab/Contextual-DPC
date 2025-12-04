@@ -2,7 +2,6 @@ import datetime
 from pathlib import Path
 import numpy as np
 import yaml
-import os
 from .matrix_diagnostics import analyze_io_matrices
 
 from .matrix_ops import (
@@ -12,7 +11,8 @@ from .matrix_ops import (
     normalize_affine_data,
     align_drone_data,
 )
-from .hash_filtering import filter_similar_paths
+from .filtering import filter_data
+
 from .plotting import (
     plot_visualizations,
     plot_fft_columns,
@@ -151,39 +151,18 @@ def preprocess_data(
     # Filtering
     # ------------------------------------------------------------------------------
     filter_metadata = None
-    in_mat_before = None
-    out_mat_before = None
-    if preprocess_conf.get("remove_duplicates", False) or preprocess_conf.get("filter_similar_paths", {}).get("enabled", False):
-        if verbose:
-            print("[preprocess_data] Filtering out similar or duplicate paths...")
-        filter_settings = preprocess_conf.get("filter_similar_paths", {})
-
-        in_mat_before = in_mat.copy()
-        out_mat_before = out_mat.copy()
-
-        in_mat, out_mat, filter_metadata = filter_similar_paths(
-            in_mat,
-            out_mat,
-            init_horizon,
-            pred_horizon,
-            filter_settings=filter_settings,
-            preprocess_options=preprocess_options,
-            verbose=verbose,
-            orig_output_matrix=out_mat_before,
-            num_outputs=output_dim,
+    if preprocess_conf.get("filter_data", False):
+        in_mat, out_mat, meta = filter_data(
+            in_mat=in_mat,
+            out_mat=out_mat,
+            output_dim=output_dim,
+            options=preprocess_conf,
+            verbose=preprocess_options.get("filter_verbose", False)
         )
-        log["pipeline"].append("filter_similar_paths")
-        log["step_results"].append({
-            "input_matrix_shape_filtered": in_mat.shape,
-            "output_matrix_shape_filtered": out_mat.shape,
-            "distance_metadata": _compact_filter_summary(filter_metadata),
-        })
-
-        if preprocess_options.get("save_preprocess_plots", True) and filter_metadata is not None:
-            compact = _compact_filter_summary(filter_metadata, keep_preview=20, include_kept_indices=False)
-            dm_path = os.path.join(out_dir, f"distance_metadata_compact_{now_str}.yaml")
-            with open(dm_path, "w") as f:
-                yaml.safe_dump(compact, f, sort_keys=False)
+        filter_metadata = meta
+        log["pipeline"].append("filter_acceleration_profile")
+        log["step_results"].append(
+            {"filter_acceleration_profile": _compact_filter_summary(meta, include_kept_indices=False)})
 
     # ------------------------------------------------------------------------------
     # Creating save directory

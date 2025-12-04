@@ -5,9 +5,9 @@ num_drones: 1
 physics: "pyb"
 
 #simulation configurations
-duration_sec: 1
+duration_sec: 20
 obstacles: false
-crash_error_threshold: 1
+crash_error_threshold: 1.5
 
 #Controller parameters
 simulation_freq_hz: 1000

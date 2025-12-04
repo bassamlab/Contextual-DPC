@@ -474,14 +474,19 @@ def compute_curvature(x, y):
     curvature = np.nan_to_num(curvature)
     return curvature
 
-def compute_velocity(traj):
+def compute_vel_and_acc(traj):
     # traj: (T, D) - compute velocity magnitude over time from positions (first 3 dims)
     if traj.shape[1] < 3:
         pos = traj[:, :min(2, traj.shape[1])]
     else:
         pos = traj[:, :3]
-    vel = np.linalg.norm(np.diff(pos, axis=0), axis=1)
-    return vel
+
+    vel_vec = np.diff(pos, axis=0)
+    acc_vec = np.diff(vel_vec, axis=0)
+    vel = np.linalg.norm(vel_vec, axis=1)
+    acc = np.linalg.norm(acc_vec, axis=1)
+    return vel, acc
+
 
 # ---------------------------
 # Main visualizer
@@ -563,11 +568,13 @@ def plot_visualizations(
     try:
         # Computing curvatures and velocities
         vel_list = []
+        acc_list = []
         curv_list = []
         for i in range(N):
             traj = trajectories[i]
-            vel = compute_velocity(traj)
+            vel, acc = compute_vel_and_acc(traj)
             vel_list.append(vel)
+            acc_list.append(acc)
             if traj.shape[1] >= 2:
                 curv = compute_curvature(traj[:,0], traj[:,1])
                 curv_list.append(curv)
@@ -576,7 +583,7 @@ def plot_visualizations(
         if len(curv_list) == 0:
             raise ValueError('Unable to convert to curvature data')
         if len(vel_list) == 0:
-            raise ValueError('Unable to convert to velocity data')
+            raise ValueError('Unable to convert to velocity/acceleration data')
 
         # Velocity histogram
         all_vel = np.concatenate([v for v in vel_list if v.size > 0])
@@ -584,6 +591,13 @@ def plot_visualizations(
             save_hist_with_crops(all_vel, viz_root, f"velocity_hist_pct_{now_str}", bins=40, percentage=True,
                                  bound=5.0, xlabel="velocity (m per control step)",
                                  title="Velocity magnitude distribution (percentage)")
+
+        # Acceleration histogram
+        all_acc = np.concatenate([a for a in acc_list if a.size > 0])
+        if all_acc.size > 0:
+            save_hist_with_crops(all_acc, viz_root, f"acc_hist_pct{now_str}", bins=40, percentage=True,
+                                 bound=0.05, xlabel="acceleration (m^2 per control step)",
+                                 title="Acceleration magnitude distribution (percentage)")
         # Curvature histogram
         all_curv = np.concatenate([c for c in curv_list if c.size > 0])
         if all_curv.size > 0:

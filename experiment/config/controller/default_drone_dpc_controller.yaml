@@ -6,7 +6,7 @@ defaults:
   - path_sampling/sampling_default
 # --- DPC settings ---
 num_trajectories: 1 #TODO what does this variable do? cause confusion with num_traj?
-num_traj: 200 # number of trajectories to sample from the data matrix
+num_traj: 75 # number of trajectories to sample from the data matrix
 #minimal trajectories is prediction_horizon * num_outputs
 
 #regulazation weighst
