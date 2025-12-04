@@ -3,7 +3,7 @@ import numpy as np
 
 # logger imports
 from experiment_logger.logger import ExperimentLogger
-topic = 'filter'
+topic = 'pre_processing'
 
 
 def filter_data(

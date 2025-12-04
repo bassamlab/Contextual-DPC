@@ -73,8 +73,8 @@ class DPC:
         self.data_logger = data_logger
         # Guard the optional data_logger (do not assume it's provided)
         if self.data_logger is not None and hasattr(self.data_logger, "add_tracked_stats"):
-            self.data_logger.add_tracked_stats(['[DPC] Solution type', '[DPC] Problem solve time',
-                                                '[DPC] Online sampling solve-ability', '[DPC] solve-ability'])
+            self.data_logger.add_tracked_stats(['[DPC]_Solution type', '[DPC]_Problem solve time',
+                                                '[DPC]_Online sampling solve-ability', '[DPC]_solve-ability'])
         self.config = config
         self.output_dim = output_dim
         self.weights = weights
@@ -386,7 +386,7 @@ class DPC:
         # Diagnostic + logging
         is_solvable = self.diagnostic_assessment()
         self.log.debug("Solving DPC problem (prepare inputs/params)", extra=deepcopy(is_solvable), topic=topic)
-        DPC_plan_log['[DPC] solve-ability'] = is_solvable
+        DPC_plan_log['[DPC]_solve-ability'] = is_solvable
 
         # Offline data sampling if enabled
         if ctrl.path_sampling.online_sampling:
@@ -404,7 +404,7 @@ class DPC:
                 reference_future=np.matrix.flatten(self.reference_trajectory.value, order="F"),
                 outdir=self.data_logger.OUTPUT_FOLDER,
             )
-            DPC_plan_log['[DPC] Online sampling solve-ability'] = self.diagnostic_assessment()
+            DPC_plan_log['[DPC]_Online sampling solve-ability'] = self.diagnostic_assessment()
 
         # Single solve (captures stdout/stderr); verbosity controlled by config
         primary_result = self._solve_with_capture(solver_kwargs={"warm_start": True, "ignore_dpp": True})
@@ -415,13 +415,13 @@ class DPC:
                                  "sim_step": sim_step, "sim_time": sim_time,
                                  "elapsed_s": primary_result["elapsed"],
                                  "cvxpy_status": getattr(self.dpc_problem, "status", None)}, topic=topic)
-        DPC_plan_log['[DPC] Problem solve time'] = primary_result["elapsed"]
+        DPC_plan_log['[DPC]_Problem solve time'] = primary_result["elapsed"]
 
         if primary_result["status"] == "exception":
             # If the solver crashed, log the captured text and re-raise the underlying exception.
             self.log.exception("Exception during DPC solver invocation; captured CVXPY output: %s",
                                   primary_result["cvx_text"], topic=topic)
-            DPC_plan_log['[DPC] Solution type'] = 'exception'
+            DPC_plan_log['[DPC]_Solution type'] = 'exception'
             # Re-raise to preserve behavior of the original code
             primary_result["exception"]
 
@@ -429,12 +429,12 @@ class DPC:
         if getattr(self.dpc_problem, "status", None) in (cvxpy.OPTIMAL, cvxpy.OPTIMAL_INACCURATE):
             # Successful/usable solution
             future_inputs, future_outputs, trajectory_weights, output_matrix_past, output_matrix_future = self._extract_solution()
-            DPC_plan_log['[DPC] Solution type'] = 'optimal'
+            DPC_plan_log['[DPC]_Solution type'] = 'optimal'
             self.log.debug("DPC solver returned optimal result",
                               extra={"status": self.dpc_problem.status, "sim_step": sim_step, "sim_time": sim_time}, topic=topic)
         else:
             # Non-optimal result -> no retry, return fallback
-            DPC_plan_log['[DPC] Solution type'] = 'non-optimal'
+            DPC_plan_log['[DPC]_Solution type'] = 'non-optimal'
             self.log.warning("DPC solver status not optimal",
                                 extra={"status": self.dpc_problem.status, "sim_step": sim_step, "sim_time": sim_time}, topic=topic)
             # Guard optional data_logger before returning

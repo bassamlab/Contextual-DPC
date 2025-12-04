@@ -123,6 +123,7 @@ class ExperimentLogger:
     - Strict topic registration: messages must specify a known topic.
     - Per-topic flat file logs in the root log dir (no subfolders).
     - Level-specific files in a 'levels' subfolder (e.g., levels/ERROR.log).
+    - An aggregate main.log one directory above root_dir containing all messages.
     - Configurable console log level (CLI-friendly).
     - Passable adapter compatible with logging API.
     """
@@ -137,6 +138,9 @@ class ExperimentLogger:
         datefmt: str = "%Y-%m-%d %H:%M:%S",
         # Configure separate level logs: map of level name -> {"exact": bool}
         separate_level_logs: Optional[Dict[str, Dict[str, Union[bool]]]] = None,
+        # Aggregate log settings
+        aggregate_log: bool = True,
+        aggregate_filename: str = "main.log",
     ):
         """
         Parameters:
@@ -154,6 +158,8 @@ class ExperimentLogger:
                 - exact=True writes only that exact level
                 - exact=False writes level and above (e.g., WARNING and higher)
                 Files are saved under <root_dir>/levels/<LEVEL>.log
+            aggregate_log: when True, write all messages to <root_dir>/../main.log
+            aggregate_filename: name of the aggregate log file
         """
         # Disabled mode when constructed without configuration (Null Object pattern)
         self._disabled = root_dir is None and topics is None and separate_level_logs is None
@@ -184,6 +190,7 @@ class ExperimentLogger:
         self._formatter = logging.Formatter(fmt=fmt, datefmt=datefmt)
         self._topic_handlers: Dict[str, logging.Handler] = {}
         self._level_handlers: Dict[str, logging.Handler] = {}
+        self._aggregate_handler: Optional[logging.Handler] = None
 
         # Create per-topic file handlers as flat files in root_dir
         for topic in self.topics:
@@ -220,6 +227,22 @@ class ExperimentLogger:
 
                 self._logger.addHandler(handler)
                 self._level_handlers[level_key] = handler
+
+        # Aggregate log handler writing to the parent of root_dir
+        if aggregate_log:
+            parent_dir = self.root_dir.parent
+            try:
+                parent_dir.mkdir(parents=True, exist_ok=True)
+            except Exception:
+                # Parent should usually exist; continue if creation fails
+                pass
+            aggregate_path = parent_dir / aggregate_filename
+            agg = logging.FileHandler(aggregate_path, mode="a", encoding="utf-8", delay=False)
+            agg.setLevel(logging.DEBUG)  # Capture all messages
+            agg.setFormatter(self._formatter)
+            # No filters: we want everything that reaches this logger
+            self._logger.addHandler(agg)
+            self._aggregate_handler = agg
 
         # Console handler is optional and can have a different level; constructed on demand
         self._console_handler: Optional[logging.Handler] = None

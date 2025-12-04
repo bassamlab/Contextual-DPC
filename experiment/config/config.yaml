@@ -22,7 +22,7 @@ data_dir: "data/drone"
 logger:
   log_root: logs
   console_level: "ERROR"
-  topics: [log, base_exp, experiment, drone_dpc, dpc, trajectory_sampling, data_loading, pre_processing, filter, postprocess, visualization]
+  topics: [datalogger, base_exp, experiment, drone_dpc, dpc, trajectory_sampling, data_loading, pre_processing]
   separate_level_logs:
     ERROR: {exact: true}
     CRITICAL: {exact: true}
