@@ -1,5 +1,4 @@
 import os
-import logging
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
@@ -28,12 +27,12 @@ class TrackingEntry:
     tracking_error: float
 
 # Integration with central logging
-from experiment_logger.logger import ExperimentLogger
+import logging
 topic = 'datalogger'
 
 class CustomLogger(Logger):
     def __init__(self, logging_freq_hz, output_folder="results", num_drones=1, duration_sec=0,
-                 colab=False, tracked_stats=None, logger: ExperimentLogger = logging.getLogger(__name__)
+                 colab=False, tracked_stats=None
                  ):
         super().__init__(logging_freq_hz, output_folder, num_drones, duration_sec, colab)
 
@@ -44,7 +43,7 @@ class CustomLogger(Logger):
         # stats holds time series lists for each tracked stat
         self.stats = {k: [] for k in self.tracked_stats}
         self.stats_events = []
-        self.logger = logger
+        self.logger = logging.getLogger(topic)
         # Stats subfolder
         self.stats_folder = os.path.join(self.OUTPUT_FOLDER, "stats")
         os.makedirs(self.stats_folder, exist_ok=True)
@@ -144,7 +143,7 @@ class CustomLogger(Logger):
             self._deferred_summary = {}
         self._deferred_summary.update(flat)
         self._summary_written = True  # indicate that the user provided a summary (so we don't create duplicates)
-        self.logger.info("[CustomLogger] Summary deferred (will be merged and written on save()).", topic=topic)
+        self.logger.info("[CustomLogger] Summary deferred (will be merged and written on save()).")
 
     @staticmethod
     def _flatten_dict(d, parent_key="", sep="."):
@@ -193,7 +192,7 @@ class CustomLogger(Logger):
                                                            step=int(step) if step is not None else None,
                                                            tracking_error=tracking_err))
             except Exception:
-                self.logger.warning("[CustomLogger] reference provided but failed to parse for tracking error calculation", topic=topic)
+                self.logger.warning("[CustomLogger] reference provided but failed to parse for tracking error calculation")
 
     def stats_log(self, data_dict=None):
         if data_dict is None:
@@ -215,11 +214,11 @@ class CustomLogger(Logger):
             self._stats_log_file.write(json.dumps(event) + "\n")
         except Exception:
             # file write may fail but don't let it interrupt the experiment
-            self.logger.exception("[CustomLogger] Failed to write to stats.log", topic=topic)
+            self.logger.exception("[CustomLogger] Failed to write to stats.log")
 
         if unknown_keys:
             warning_msg = f"[CustomLogger] Warning: Untracked stat keys provided: {unknown_keys}"
-            self.logger.warning(warning_msg, topic=topic)
+            self.logger.warning(warning_msg)
             print(warning_msg)
 
 
@@ -231,7 +230,7 @@ class CustomLogger(Logger):
         try:
             df.to_csv(path, index=False)
         except Exception:
-            self.logger.exception(f"[CustomLogger] Failed to write CSV {path}", topic=topic)
+            self.logger.exception(f"[CustomLogger] Failed to write CSV {path}")
 
     def _compute_prediction_errors(self, px: np.ndarray, py: np.ndarray, pz: np.ndarray,
                                    mx: np.ndarray, my: np.ndarray, mz: np.ndarray):
@@ -271,7 +270,7 @@ class CustomLogger(Logger):
         })
         csv_t = os.path.join(self.stats_folder, f"[LOGGER]_tracking_error_components_drone{d}.csv")
         self._df_to_csv(df_t, csv_t)
-        self.logger.info(f"[CustomLogger] Wrote tracking components CSV for drone {d} to {csv_t}", topic=topic)
+        self.logger.info(f"[CustomLogger] Wrote tracking components CSV for drone {d} to {csv_t}")
 
         stats_key = f"drone{d}.[LOG-TRAC].tracking"
         if stats_key not in self.stats:
@@ -290,7 +289,7 @@ class CustomLogger(Logger):
 
     def _save_prediction_plots_and_stats(self):
         if not self.predicted_positions or not self.measured_positions:
-            self.logger.info("[CustomLogger] No prediction/measurement data to plot.", topic=topic)
+            self.logger.info("[CustomLogger] No prediction/measurement data to plot.")
             return
 
         drones = sorted({e.drone for e in (self.predicted_positions + self.measured_positions + self.reference_positions + self.tracking_entries)})
@@ -343,7 +342,7 @@ class CustomLogger(Logger):
 
             self._save_tracking_csv(d)
 
-        self.logger.info("[CustomLogger] Per-step prediction and tracking data written; aggregation deferred to summarizer.", topic=topic)
+        self.logger.info("[CustomLogger] Per-step prediction and tracking data written; aggregation deferred to summarizer.")
 
     def _write_aggregated_summary_csv(self, final_summary):
         rows = {}
@@ -409,7 +408,7 @@ class CustomLogger(Logger):
                 r = rows[k]
                 writer.writerow([k, r.get("mean", ""), r.get("spread", ""), r.get("min", ""), r.get("max", "")])
 
-        self.logger.info(f"[CustomLogger] Wrote aggregated summary CSV to {self.stats_summary_aggregated_path}", topic=topic)
+        self.logger.info(f"[CustomLogger] Wrote aggregated summary CSV to {self.stats_summary_aggregated_path}")
 
     def save_stats(self):
         # Save time series for each stat (per-stat files)
@@ -435,7 +434,7 @@ class CustomLogger(Logger):
         try:
             self._save_prediction_plots_and_stats()
         except Exception:
-            self.logger.exception("[CustomLogger] Exception while generating prediction plots/stats", extra={}, topic=topic)
+            self.logger.exception("[CustomLogger] Exception while generating prediction plots/stats", extra={})
 
         final_summary = {}
         for key, values in self.stats.items():
@@ -455,7 +454,7 @@ class CustomLogger(Logger):
         try:
             self._write_aggregated_summary_csv(final_summary)
         except Exception:
-            self.logger.exception("[CustomLogger] Failed to write aggregated summary CSV", extra={}, topic=topic)
+            self.logger.exception("[CustomLogger] Failed to write aggregated summary CSV", extra={})
 
         # Print summary to stdout and to logger
         print("==== Experiment Statistics Summary ====")
@@ -467,14 +466,14 @@ class CustomLogger(Logger):
             for k, v in self._deferred_summary.items():
                 print(f"{k}: {v}")
         print("=======================================")
-        self.logger.info("==== Experiment Statistics Summary ====", topic=topic)
+        self.logger.info("==== Experiment Statistics Summary ====")
         for key, values in self.stats.items():
             last_val = values[-1] if values else None
-            self.logger.info(f"{key}: {last_val}",topic=topic)
+            self.logger.info(f"{key}: {last_val}")
         if self._deferred_summary:
             for k, v in self._deferred_summary.items():
                 self.logger.info(f"{k}: {v}")
-        self.logger.info("=======================================", topic=topic)
+        self.logger.info("=======================================")
 
     # -------------------------------------------------------------------
     # Visualization
@@ -588,7 +587,7 @@ class CustomLogger(Logger):
         try:
             plt.savefig(os.path.join(self.OUTPUT_FOLDER, 'output_figure.png'), dpi=dpi)
         except Exception:
-            self.logger.exception("[CustomLogger] Failed to save main plot", topic=topic)
+            self.logger.exception("[CustomLogger] Failed to save main plot")
         finally:
             try:
                 plt.close(fig)
@@ -610,13 +609,13 @@ class CustomLogger(Logger):
         """
         # Determine max_timesteps from timestamps (same logic used in plot())
         if not hasattr(self, "timestamps") or self.timestamps is None:
-            self.logger.info("[CustomLogger] No timestamps available for 3D trace/reference plotting.", topic=topic)
+            self.logger.info("[CustomLogger] No timestamps available for 3D trace/reference plotting.")
             return
 
         try:
             max_timesteps = self.timestamps.shape[1]
         except Exception:
-            self.logger.info("[CustomLogger] timestamps shape unavailable; skipping 3D trace/reference plotting.", topic=topic)
+            self.logger.info("[CustomLogger] timestamps shape unavailable; skipping 3D trace/reference plotting.")
             return
 
         # helper to extract reference arrays from self.reference_positions fallback
@@ -675,7 +674,7 @@ class CustomLogger(Logger):
             # If still nothing to plot, skip this drone
             if (not _is_valid_array(mx) and not _is_valid_array(rx)):
                 self.logger.info(
-                    f"[CustomLogger] No measured or reference trajectory available for drone {d}; skipping.", topic=topic)
+                    f"[CustomLogger] No measured or reference trajectory available for drone {d}; skipping.")
                 continue
 
             # If lengths differ, try to align plotting length by taking the min along time dimension when both present
@@ -718,9 +717,9 @@ class CustomLogger(Logger):
             plot_path = os.path.join(self.OUTPUT_FOLDER, f"trace_vs_ref_drone{d}.png")
             try:
                 fig.savefig(plot_path)
-                self.logger.info(f"[CustomLogger] Saved trace vs reference 3D plot for drone {d} to {plot_path}", topic=topic)
+                self.logger.info(f"[CustomLogger] Saved trace vs reference 3D plot for drone {d} to {plot_path}")
             except Exception:
-                self.logger.exception(f"[CustomLogger] Failed to save trace vs reference 3D plot for drone {d}", topic=topic)
+                self.logger.exception(f"[CustomLogger] Failed to save trace vs reference 3D plot for drone {d}")
             finally:
                 try:
                     plt.close(fig)
@@ -763,9 +762,9 @@ class CustomLogger(Logger):
         plot_path = os.path.join(self.OUTPUT_FOLDER, f"pred_vs_meas_drone{drone_idx}.png")
         try:
             fig.savefig(plot_path)
-            self.logger.info(f"[CustomLogger] Saved prediction vs measured plot for drone {drone_idx} to {plot_path}", topic=topic)
+            self.logger.info(f"[CustomLogger] Saved prediction vs measured plot for drone {drone_idx} to {plot_path}")
         except Exception:
-            self.logger.exception(f"[CustomLogger] Failed to save plot for drone {drone_idx}", topic=topic)
+            self.logger.exception(f"[CustomLogger] Failed to save plot for drone {drone_idx}")
         finally:
             # Always close the figure to free memory
             try:

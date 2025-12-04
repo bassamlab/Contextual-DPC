@@ -111,7 +111,6 @@ class ExperimentLogger:
     - Level-specific files in a 'levels' subfolder (e.g., levels/ERROR.log).
     - An aggregate main.log one directory above root_dir containing all messages.
     - Configurable console log level (CLI-friendly).
-    - Passable adapter compatible with logging API.
     """
 
     def __init__(

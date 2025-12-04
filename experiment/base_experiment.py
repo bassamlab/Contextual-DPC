@@ -3,7 +3,6 @@ import time
 from collections import deque
 from typing import Any, Optional, Tuple, List
 import numpy as np
-import gc
 from pathlib import Path
 
 import matplotlib.pyplot as plt
@@ -25,15 +24,14 @@ from experiment.paths import select_path, DroneSuperposedPath
 
 # logging
 from experiment.custom_logger import CustomLogger as DataLogger
-from experiment_logger.logger import ExperimentLogger
-import uuid
+from experiment_logger.test import configure_logging
+import logging
+topic = 'base_exp'
 
 # hydra imports
-import logging as hydralog
-from omegaconf import OmegaConf, DictConfig
+from omegaconf import DictConfig
 from hydra.core.hydra_config import HydraConfig
 
-topic = 'base_exp'
 
 class BaseDroneExperiment:
     """
@@ -50,6 +48,7 @@ class BaseDroneExperiment:
         - preloaded_data: an already-loaded numpy array of the dataset (so setup_data_and_planner won't re-read it).
         """
         self.cfg: DictConfig = cfg  # saving the config
+
         # Retrieve Hydra runtime info
         hydra_cfg = HydraConfig.get()
         mode = hydra_cfg.mode
@@ -66,8 +65,8 @@ class BaseDroneExperiment:
             self.output_folder = Path(hydra_cfg.runtime.output_dir)
             print(f"[SINGLE RUN] Output folder: {self.output_folder}")
 
-        self.log: ExperimentLogger = None
-
+        # setting up logger
+        self.log: logging.Logger = None
         # Control environment variables
         self.env: Optional[CtrlAviary] = None
         self.data_logger: Optional[DataLogger] = None
@@ -103,18 +102,19 @@ class BaseDroneExperiment:
         """
         print("Starting experiment run...") # Only information statement that always gets printed
         # experiment setup
-        self.setup_logger(); self.log.info('Setting up environment, controller and data...', topic=topic)
+        self.setup_logger()
+        self.log.info('Setting up environment, controller and data...')
         self.setup_environment()
         self.setup_controllers()
         self.setup_data_and_planner()
 
         # initial step
-        self.log.info('performing initial simulation step', topic=topic)
+        self.log.info('performing initial simulation step')
         action = np.zeros((self.cfg.experiment.num_drones, 4))
         environment_start_time = time.time()
         obs, reward, terminated, truncated, info = self.env.step(action)
 
-        self.log.info('Entering main simulation loop...', topic=topic)
+        self.log.info('Entering main simulation loop...')
         for i in range(int(self.cfg.experiment.duration_sec * self.env.CTRL_FREQ)):
             start_time = time.time()
             action = self.step_control(i, obs, action)
@@ -122,14 +122,14 @@ class BaseDroneExperiment:
             self.disturbance_step(obs, action)
             self.log_step(i, obs)
             if self._stop_due_to_crash:
-                self.log.warning(f"[WARN] Stopping simulation early due to crash detection at step {self._crash_step}, sim_time={self._crash_time:.3f}s", topic=topic)
+                self.log.warning(f"[WARN] Stopping simulation early due to crash detection at step {self._crash_step}, sim_time={self._crash_time:.3f}s")
             self.render_step()
             self.sync_step(i, environment_start_time)
             dt = (time.time() - start_time)
             # guard: data_logger may not exist
             self.data_logger.stats_log({'[EXP]_env_timestep': dt})
         self.end_experiment()
-        self.log.info('Experiment finished', topic=topic)
+        self.log.info('Experiment finished')
 
     # ------------------ Setup Methods ------------------
     def setup_logger(self) -> None:
@@ -141,26 +141,20 @@ class BaseDroneExperiment:
         # --- Experiment logger setup ----
         logger_config = self.cfg.get("logger", {})
         log_root = logger_config.get("log_root", 'logs')
-        root_dir = Path(self.output_folder,log_root)
+        root_dir = Path(self.output_folder, log_root)
         console_level = logger_config.get("console_level", "INFO")
         topics = logger_config.get("topics", ['log'])
-        separate_level_logs = logger_config.get("separate_level_logs", None)
-        self.exp_logger = ExperimentLogger(
-            root_dir=str(root_dir),
-            topics=topics,
-            separate_level_logs=separate_level_logs,
-        )
-        self.log = self.exp_logger.get_adapter(console_level=console_level)
+        configure_logging(topics=topics, log_root=root_dir, level=console_level)
+        self.log = logging.getLogger(topic)
 
         # --- Data logger setup ---
         self.data_logger = DataLogger(
             logging_freq_hz=self.cfg.experiment.control_freq_hz,
             num_drones=self.cfg.experiment.num_drones,
             output_folder=str(self.output_folder),
-            colab=self.cfg.experiment.colab,
-            logger=self.log
+            colab=self.cfg.experiment.colab
         )
-        self.data_logger.add_tracked_stats(['[EXP]_control_time', '[EXP]_env_timestep','[EXP]_crash_time', '[EXP]_crash_step', '[EXP]_crash_total_error','[CTRL]_target_thrust'])
+        self.data_logger.add_tracked_stats(['[EXP]_control_time', '[EXP]_env_timestep', '[EXP]_crash_time', '[EXP]_crash_step', '[EXP]_crash_total_error', '[CTRL]_target_thrust'])
 
     def setup_environment(self) -> None:
         """
@@ -168,7 +162,7 @@ class BaseDroneExperiment:
         (and apply minimal_height lifting if configured), then construct the CtrlAviary with those
         initial positions.
         """
-        self.log.info("Setting up environment and logger (path & waypoints first)...", topic=topic)
+        self.log.info("Setting up environment and logger (path & waypoints first)...")
 
         # instantiate path generator
         self.setup_path_function()
@@ -176,8 +170,8 @@ class BaseDroneExperiment:
         # generate waypoints (this will also set self.INIT_XYZS and self.INIT_RPYS)
         self.setup_waypoints()
 
-        self.log.info(f"Initial positions (after waypoint alignment): {self.INIT_XYZS}", topic=topic)
-        self.log.info(f"Initial orientations: {self.INIT_RPYS}", topic=topic)
+        self.log.info(f"Initial positions (after waypoint alignment): {self.INIT_XYZS}")
+        self.log.info(f"Initial orientations: {self.INIT_RPYS}")
 
         # Now that INIT_XYZS / INIT_RPYS are set, create the environment
         self.env = CtrlAviary(
@@ -202,7 +196,7 @@ class BaseDroneExperiment:
         Instantiate the correct PathFunction subclass for waypoints.
         Extend to support more path types.
         """
-        self.log.info('Setup path function',topic=topic)
+        self.log.info('Setup path function')
         path_type = getattr(self.cfg.experiment, "path_type", "DroneCircularPath")
         if path_type == "DroneSuperposedPath": #special case for superposed path
             params = getattr(self.cfg.path, "DroneSuperposedPath", {})
@@ -225,7 +219,7 @@ class BaseDroneExperiment:
         """
         Initialize position and attitude controllers for each drone.
         """
-        self.log.info("Initializing controllers...",topic=topic)
+        self.log.info("Initializing controllers...")
         drone = DroneModel(self.cfg.experiment.drone)
         num_drones = self.cfg.experiment.num_drones
         self.position_ctrl = [DronePositionController(drone_model=drone) for _ in range(num_drones)]
@@ -235,7 +229,7 @@ class BaseDroneExperiment:
         """
         Default circular initial positions and orientations
         """
-        self.log.info("Making default initial positions (for RPYS / defaults)...", topic=topic)
+        self.log.info("Making default initial positions (for RPYS / defaults)...")
 
         H = self.cfg.experiment.initial_height
         H_STEP = self.cfg.experiment.initial_height_step
@@ -255,7 +249,7 @@ class BaseDroneExperiment:
         rpys = np.array([[0.0, 0.0, i * (np.pi / 2) / num_drones] for i in range(num_drones)], dtype=float)
 
         for j in range(num_drones):
-            self.log.debug(f"[DEBUG] drone={j} default_xyz={xyzs[j].tolist()} default_rpy={rpys[j].tolist()}", topic=topic)
+            self.log.debug(f"[DEBUG] drone={j} default_xyz={xyzs[j].tolist()} default_rpy={rpys[j].tolist()}")
 
         return xyzs, rpys
 
@@ -268,7 +262,7 @@ class BaseDroneExperiment:
           - set TARGET_POS, NUM_WP, wp_counters.
         This preserves alignment between the environment initial positions and the first waypoint.
         """
-        self.log.info("Setting up waypoints (align waypoints to initial positions)...", topic=topic)
+        self.log.info("Setting up waypoints (align waypoints to initial positions)...")
 
         num_drones = self.cfg.experiment.num_drones
         control_freq_hz = self.cfg.experiment.control_freq_hz
@@ -300,13 +294,13 @@ class BaseDroneExperiment:
                     drone_xyzs[:, 2] += delta
                     init_xyzs[j, 2] += delta
                     self.log.info(f"drone={j} lifted by {delta:.3f}"
-                                  f" to respect minimal_height={minimal_height} (after alignment)", topic=topic)
+                                  f" to respect minimal_height={minimal_height} (after alignment)")
 
             preview_n = min(3, drone_xyzs.shape[0])
             preview = [list(map(float, drone_xyzs[k])) for k in range(preview_n)]
             self.log.info(f"[DEBUG] drone={j} waypoints_shape={drone_xyzs.shape} "
-                          f"preview_first_{preview_n}={preview}", topic=topic)
-            self.log.info(f"[DEBUG] drone={j} final_init_xyz={init_xyzs[j].tolist()}", topic=topic)
+                          f"preview_first_{preview_n}={preview}")
+            self.log.info(f"[DEBUG] drone={j} final_init_xyz={init_xyzs[j].tolist()}")
 
             TARGET_POS.append(drone_xyzs)
 
@@ -317,15 +311,15 @@ class BaseDroneExperiment:
         self.INIT_XYZS = init_xyzs
         self.INIT_RPYS = init_rpys
 
-        self.log.info(f"NUM_WP={self.NUM_WP} wp_counters={self.wp_counters.tolist()}", topic=topic)
+        self.log.info(f"NUM_WP={self.NUM_WP} wp_counters={self.wp_counters.tolist()}")
 
     def setup_data_and_planner(self):
         """
         Loads dataset (if present). Do NOT instantiate planner here; experiment should create planners
         and pass self.run_logger into them.
         """
-        self.log.info("Setting up data (planner creation is done by the experiment class).", topic=topic)
-        self.data, log = find_compatible_processed_data(self.cfg, self.cfg.experiment.get("train_data", None), log=self.log)
+        self.log.info("Setting up data (planner creation is done by the experiment class).")
+        self.data, log = find_compatible_processed_data(self.cfg, self.cfg.experiment.get("train_data", None))
         self.initial_inputs = []
         self.initial_outputs = []
 
@@ -392,7 +386,7 @@ class BaseDroneExperiment:
                     self.initial_outputs[2].append(obs[j][2])
             except Exception:
                 # be defensive: don't fail experiment due to logging buffer problems
-                self.log.warning("post_step_control logging append failed", topic=topic)
+                self.log.warning("post_step_control logging append failed")
         return
 
     def disturbance_step(self, obs, action):
@@ -407,7 +401,7 @@ class BaseDroneExperiment:
         Also performs optional crash detection based on configured threshold.
         """
         if i % 10 == 0:
-            self.log.info(f"Step {i}: log_step called. obs: {obs}", topic=topic)
+            self.log.info(f"Step {i}: log_step called. obs: {obs}")
 
         total_squared_position_error = 0.0
         for j in range(self.cfg.experiment.num_drones):
@@ -438,7 +432,7 @@ class BaseDroneExperiment:
                     total_squared_position_error += float(err * err)
             except Exception:
                 # continue even if logging one drone fails
-                self.log.exception("data_logger.log() failed", extra={"t": i, "drone": j}, topic=topic)
+                self.log.exception("data_logger.log() failed", extra={"t": i, "drone": j})
 
         if (self.crash_error_threshold is not None) and (total_squared_position_error > float(self.crash_error_threshold)):
             # record crash metadata
@@ -450,7 +444,7 @@ class BaseDroneExperiment:
             self.log.warning(
                 f"Crash detection triggered: total_squared_position_error={total_squared_position_error:.3f} > threshold={self.crash_error_threshold}",
                 extra={"t": i, "total_squared_position_error": total_squared_position_error, "threshold": self.crash_error_threshold},
-                topic=topic
+
             )
 
             try:
@@ -466,7 +460,7 @@ class BaseDroneExperiment:
         Render the simulation environment (if enabled).
         """
         if self.cfg.experiment.render:
-            self.log.info("Rendering environment...", topic=topic)
+            self.log.info("Rendering environment...")
             self.env.render()
 
     def sync_step(self, i: int, start_time: float) -> None:
@@ -475,7 +469,7 @@ class BaseDroneExperiment:
         """
         if self.cfg.experiment.gui:
             if i % 50 == 0:
-                self.log.info(f"Syncing step {i} at {time.time()-start_time:.3f}s", topic=topic)
+                self.log.info(f"Syncing step {i} at {time.time()-start_time:.3f}s")
             sync(i, start_time, self.env.CTRL_TIMESTEP)
 
     def end_experiment(self) -> None:
@@ -483,7 +477,7 @@ class BaseDroneExperiment:
         Clean up environment, save logs, and optionally plot results.
         Additional aggressive cleanup to avoid memory leaks across multirun in the same process.
         """
-        self.log.info('Ending experiment. Saving logs and plotting if requested.', topic=topic)
+        self.log.info('Ending experiment. Saving logs and plotting if requested.')
         try :
             self.env.close()
         except Exception:
@@ -494,7 +488,7 @@ class BaseDroneExperiment:
                 # If we stopped early due to crash, include that info in the filename or stats already recorded
                 self.data_logger.save_as_csv(self.name)
             except Exception:
-                self.log.exception("Failed to save flight CSV", topic=topic)
+                self.log.exception("Failed to save flight CSV")
 
         if self.cfg.experiment.save_stats:
             try:
@@ -503,13 +497,13 @@ class BaseDroneExperiment:
                     self.data_logger.stats_log({'[EXP]_crash_time': self._crash_time, '[EXP]_crash_step': self._crash_step, '[EXP]_crash_triggered': True})
                 self.data_logger.save_stats()  # only save the resulting stats
             except Exception:
-                self.log.exception("Failed to save stats", topic=topic)
+                self.log.exception("Failed to save stats")
 
         if self.cfg.experiment.plot_trajectories:
             try:
                 self.data_logger.plot()
             except Exception:
-                self.log.exception("Failed to plot trajectories", topic=topic)
+                self.log.exception("Failed to plot trajectories")
 
         try:
             self.data_logger.close()
@@ -522,6 +516,6 @@ class BaseDroneExperiment:
         except Exception:
             pass
 
-        self.exp_logger.shutdown()
+
 
         print("Experiment ended.")

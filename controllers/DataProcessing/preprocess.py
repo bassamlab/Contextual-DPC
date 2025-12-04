@@ -22,7 +22,6 @@ from .preprocess_opt_loading import load_controller_options
 from .directional_diagnostics import run_directional_diagnostics
 
 # logger imports
-from experiment_logger.logger import ExperimentLogger
 import logging
 topic = 'pre_processing'
 
@@ -51,13 +50,13 @@ def preprocess_data(
     out_dir: str,
     now_str: str,
     *,
-    log: ExperimentLogger = logging.getLogger(__name__),
     save_paths: dict = None,
 ) -> tuple:
     # Setting parameters
     controller = config["controller"]
     preprocess_conf = load_controller_options(controller)
     preprocess_options = dict(controller.get("preprocess_options", {}) or {})
+    log = logging.getLogger(topic)
 
     # General preprocess settings
     num_inputs = int(controller["num_inputs"])
@@ -90,7 +89,7 @@ def preprocess_data(
     # ------------------------------------------------------------------------------
     if control_affine:
         output_dim = num_outputs + num_inputs
-        log.info("[preprocess_data] Control affine IO matrices.", topic=topic)
+        log.info("[preprocess_data] Control affine IO matrices.")
         in_mat, out_mat = make_control_affine_input_output_matrices(
             data, init_horizon, pred_horizon, num_inputs
         )
@@ -101,7 +100,7 @@ def preprocess_data(
         })
     else:
         output_dim = num_outputs
-        log.info("[preprocess_data] Standard IO matrices.", topic=topic)
+        log.info("[preprocess_data] Standard IO matrices.")
         in_mat, out_mat = make_input_output_matrices(
             data, init_horizon, pred_horizon, num_inputs
         )
@@ -125,7 +124,7 @@ def preprocess_data(
     # ------------------------------------------------------------------------------
     normalization_stats = None
     if normalization:
-        log.info("[preprocess_data] Normalization enabled.", topic=topic)
+        log.info("[preprocess_data] Normalization enabled.")
         if control_affine:
             in_mat, out_mat, in_mean, in_std, out_mean, out_std = normalize_affine_data(
                 in_mat, out_mat, init_horizon, num_inputs, output_dim
@@ -201,7 +200,7 @@ def preprocess_data(
             )
             meta["step_results"].append({"psd_analysis": psd_res})
         except Exception as e:
-            log.warning(f"[preprocess_data] Warning: FFT analysis failed: {e}", topic=topic)
+            log.warning(f"[preprocess_data] Warning: FFT analysis failed: {e}")
             meta["step_results"].append({"psd_analysis_error": str(e)})
 
     # Directional information
@@ -236,9 +235,9 @@ def preprocess_data(
                     verbose=False,
                 )
             except Exception as e:
-                log.warning(f"[preprocess_data] Warning: directional diagnostics failed: {e}", topic=topic)
+                log.warning(f"[preprocess_data] Warning: directional diagnostics failed: {e}")
         else:
-            log.warning("[preprocess_data] Could not reshape trajectories for directional diagnostics; skipping.", topic=topic)
+            log.warning("[preprocess_data] Could not reshape trajectories for directional diagnostics; skipping.")
 
     # advanced plots
     if preprocess_options.get("save_visualizations", False):
@@ -256,7 +255,7 @@ def preprocess_data(
             )
             log.info("export_diagnostics result keys:")
         except Exception as e:
-            log.warning(f"Warning: advanced visualizations failed: {e}", topic=topic)
+            log.warning(f"Warning: advanced visualizations failed: {e}")
 
     # ------------------------------------------------------------------------------
     # Matrix diagnostics
@@ -267,7 +266,7 @@ def preprocess_data(
                                           psd_fs=fs, compact_metrics=True,
                                           save_histograms=True, output_dir=str(viz_root),
                                           now_str=now_str)
-        log.info(f"[preprocess_data] IO matrix diagnostics: {diagnostics}", topic=topic)
+        log.info(f"[preprocess_data] IO matrix diagnostics: {diagnostics}")
     else:
         diagnostics = None # Empty saving variable
 

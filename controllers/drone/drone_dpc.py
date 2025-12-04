@@ -33,12 +33,11 @@ topic = 'drone_dpc' # topic for logger
 
 class DroneDPC:
     def __init__(self, data: np.ndarray, cfg,
-                 logger: ExperimentLogger = logging.getLogger(__name__),
                  data_logger: Optional[DataLogger] = None
                  ):
         self.cfg = cfg
         self.ctrl = self.cfg.controller
-        self.log = logger
+        self.log = logging.getLogger(topic)
         self.data_logger = data_logger
         self.data_logger.add_tracked_stat('[DroneDPC]_solver_result') #adding tracking variables to datalogger
         self.total_loops = 0
@@ -86,10 +85,9 @@ class DroneDPC:
             output_dim=self.output_dim,
             weights=self.dpc_weights,
             constraint_callback=self.drone_constraints,
-            logger=self.log,
             data_logger=self.data_logger,
         )
-        self.log.debug("DroneDPC created and DPC instance initialized", topic=topic)
+        self.log.debug("DroneDPC created and DPC instance initialized")
 
     @staticmethod
     def pad_reference_trajectory(reference_trajectory: np.ndarray, num_outputs: int) -> np.ndarray:
@@ -123,7 +121,7 @@ class DroneDPC:
             "initial_outputs_shape": getattr(initial_outputs, "shape", None),
             "reference_shape": getattr(reference_trajectory, "shape", None),
             "sim_step": ctrl_step, "sim_time": sim_time,
-        }, topic=topic)
+        })
 
         if self.ctrl.alignment:
             u0 = initial_inputs[:, -1].copy()
@@ -131,19 +129,19 @@ class DroneDPC:
             initial_inputs = align_drone_inputs(initial_inputs, u0, x0)
             initial_outputs = align_drone_outputs(initial_outputs, u0, x0, self.output_dim)
             reference_trajectory = align_drone_outputs(reference_trajectory, u0, x0, self.output_dim)
-            self.log.debug("Aligned initial inputs/outputs/reference", extra={"u0_shape": getattr(u0, "shape", None), "x0_shape": getattr(x0, "shape", None)}, topic=topic)
+            self.log.debug("Aligned initial inputs/outputs/reference", extra={"u0_shape": getattr(u0, "shape", None), "x0_shape": getattr(x0, "shape", None)})
 
         if self.ctrl.normalization:
             initial_inputs = normalize_inputs(initial_inputs, self.input_mean, self.input_std, self.ctrl.num_inputs)
             initial_outputs = normalize_outputs(initial_outputs, self.output_mean, self.output_std, self.output_dim)
             reference_trajectory = normalize_outputs(reference_trajectory, self.output_mean, self.output_std, self.output_dim)
-            self.log.debug("Normalized initial inputs/outputs/reference", topic=topic)
+            self.log.debug("Normalized initial inputs/outputs/reference")
 
         # call solver (DPC) and forward sim metadata
         self.log.debug(
             "Calling DPC.solve_dpc_problem",
             extra={"reference_shape": getattr(reference_trajectory, "shape", None), "sim_step": ctrl_step,
-                   "sim_time": sim_time}, topic=topic)
+                   "sim_time": sim_time})
 
         # Call the solver directly and let unexpected exceptions propagate so real bugs aren't swallowed.
         result = self.dpc.solve_dpc_problem(
@@ -154,7 +152,7 @@ class DroneDPC:
         if result is None or (isinstance(result, tuple) and any(r is None for r in result)):
             msg = "DPC solver returned None (failed to find a solution). Using fallback: repeat last known input/output over the horizon."
             if getattr(self.ctrl, "debug", False):
-                self.log.warning(msg, extra={"sim_step": ctrl_step, "sim_time": sim_time}, topic=topic)
+                self.log.warning(msg, extra={"sim_step": ctrl_step, "sim_time": sim_time})
             horizon = getattr(self.ctrl, "prediction_horizon", initial_inputs.shape[1])
             last_u = initial_inputs[:, -1]
             last_y = initial_outputs[:, -1]
@@ -166,7 +164,7 @@ class DroneDPC:
             self.log.debug(
                 "Fallback generated",
                 extra={"horizon": horizon, "last_u": last_u.tolist() if hasattr(last_u, "tolist") else None,
-                       "sim_step": ctrl_step}, topic=topic
+                       "sim_step": ctrl_step}
             )
         else:
             (inputs, outputs, trajectory_weights, output_matrix_past, output_matrix_future) = result
@@ -179,7 +177,7 @@ class DroneDPC:
                                 inputs, outputs, self.output_dim, output_matrix_past, output_matrix_future,
                                 sim_step=ctrl_step, sim_time=sim_time)
             except Exception:
-                self.log.debug("debug_plot raised an exception; continuing without plot", topic=topic)
+                self.log.debug("debug_plot raised an exception; continuing without plot")
 
         #input, output handling based on settings
         #todo notably we do not denormalize self, figure out if this affects the result
@@ -211,9 +209,9 @@ class DroneDPC:
                 "yaw_head": yaw[:5].tolist() if hasattr(yaw, "__len__") else None,
                 "sim_step": ctrl_step,
                 "sim_time": sim_time,
-            }, topic=topic)
+            })
         except Exception:
-            self.log.exception("Failed to log prediction head", topic=topic)
+            self.log.exception("Failed to log prediction head")
 
         self.data_logger.stats_log(DroneDPC_plan_log) #saving the logged results
         return roll, pitch, yaw, thrust, x, y, z
