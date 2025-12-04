@@ -1,20 +1,25 @@
 from typing import Dict, Any, Tuple, Optional
 import numpy as np
 
+# logger imports
+from experiment_logger.logger import ExperimentLogger
+topic = 'filter'
+
+
 def filter_data(
     in_mat: np.ndarray,
     out_mat: np.ndarray,
     output_dim: int,
     options: Dict[str, Any],
     *,
-    verbose: bool = False,
+    log: ExperimentLogger = ExperimentLogger().get_adapter(),
 )-> Tuple[np.ndarray, np.ndarray, Dict[str, Any]]:
 
     # applies various filtering functions
     # todo make application be able to perform in given order
     filter_opts = options.get('acceleration_filter', {})
     if filter_opts.get('enabled', False):
-        in_mat, out_mat, meta = acc_filter(in_mat, out_mat, output_dim, filter_opts, verbose)
+        in_mat, out_mat, meta = acc_filter(in_mat, out_mat, output_dim, filter_opts, log=log)
 
     filter_metadata = {}
 
@@ -25,7 +30,7 @@ def acc_filter(
     out_mat: np.ndarray,
     output_dim: int,
     options: Dict[str, Any],
-    verbose: bool = False,
+    log: ExperimentLogger = ExperimentLogger().get_adapter(),
 ) -> Tuple[np.ndarray, np.ndarray, Dict[str, Any]]:
     """"
     Computes the maximum acceleration within each given trajectories and subjects them to the threshold
@@ -98,10 +103,9 @@ def acc_filter(
 
     kept_indices = np.where(kept_mask)[0]
     removed_indices = np.where(~kept_mask)[0]
-    if verbose:
-        print(f"[acc_filter] metric={metric} threshold_type={threshold_type} keep_extremes={keep_extremes} per_dimension={per_dimension}")
-        print(f"[acc_filter] kept={len(kept_indices)} removed={len(removed_indices)}")
-        print(f"[acc_filter] dvals_summary={dvals_summary}")
+    log.info(f"[acc_filter] metric={metric} threshold_type={threshold_type} keep_extremes={keep_extremes} per_dimension={per_dimension}", topic=topic)
+    print(f"[acc_filter] kept={len(kept_indices)} removed={len(removed_indices)}", topic=topic)
+    print(f"[acc_filter] dvals_summary={dvals_summary}", topic=topic)
 
     # Apply filtering by columns (each column is a trajectory)
     filtered_in = in_mat[:, kept_indices]

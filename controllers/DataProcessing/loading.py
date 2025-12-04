@@ -11,7 +11,12 @@ from typing import Optional, List, Union
 from .preprocess import preprocess_data
 from .preprocess_opt_loading import load_controller_options
 
-def find_compatible_processed_data(cfg, data_run=None, verbose=False):
+
+# logger imports
+from experiment_logger.logger import ExperimentLogger
+topic = 'data_loading'
+
+def find_compatible_processed_data(cfg, data_run=None, log: ExperimentLogger=ExperimentLogger().get_adapter()):
     """
     Searches for compatible preprocessed data. If a matching preprocessed file
     (with preprocess YAML settings identical to current settings according to
@@ -30,11 +35,7 @@ def find_compatible_processed_data(cfg, data_run=None, verbose=False):
     # Setting up configurations
     # ------------------------------------------------------------------------------
     data_dir = Path(cfg.experiment.data_dir)
-
-    # Loading verbose setting
-    verbose = getattr(cfg.controller.preprocess_options, "loading_verbose", verbose)
-    if verbose:
-        print('[Data Loading] starting data loading')
+    log.info('started data loading', topic=topic)
     debug_log = []
 
     # Mandatory preprocessing config
@@ -43,17 +44,16 @@ def find_compatible_processed_data(cfg, data_run=None, verbose=False):
     # Build candidate data folders
     if data_run:
         candidate_dirs = [data_dir / data_run]
-        debug_log.append(f"Restricting search to provided data_run: {data_run}")
+        log.info(f"Restricting search to provided data_run: {data_run}", topic=topic)
     else:
         try:
             candidate_dirs = sorted([p for p in data_dir.iterdir() if p.is_dir()])
-            debug_log.append(f"Found {len(candidate_dirs)} candidate run folders under {data_dir}")
+            log.info(f"Found {len(candidate_dirs)} candidate run folders under {data_dir}", topic=topic)
         except Exception as e:
             candidate_dirs = []
-            debug_log.append(f"Failed to list data_dir {data_dir}: {e!r}")
+            log.ERROR(f"Failed to list data_dir {data_dir}: {e!r}", topic=topic)
 
-    if verbose:
-        print(f"[Data Loading] Candidate run folders: {candidate_dirs}")
+    log.info(f"[Data Loading] Candidate run folders: {candidate_dirs}", topic=topic)
 
     # ------------------------------------------------------------------------------
     # Testing and loading candidates
@@ -176,8 +176,7 @@ def find_compatible_processed_data(cfg, data_run=None, verbose=False):
                     debug_log.append(f"Failed to load preprocessed npy {npy_file}: {e!r}")
                     continue
 
-                if verbose:
-                    print("\n".join(debug_log))
+                log.info("\n".join(debug_log), topic=topic)
                 return loaded, actual_preprocess
 
             # No correct data has been found, but data is compatible
@@ -203,8 +202,7 @@ def find_compatible_processed_data(cfg, data_run=None, verbose=False):
         yaml_path = out_dir / f"preprocessed_{now_str}.yaml"
         debug_log.append(f"Preprocessing output paths: npy={npy_path}, yaml={yaml_path}")
 
-        if verbose:
-            print("[Data Loading] calling preprocess_data with verbose=True")
+        log.info("Calling preprocess_data", topic=topic)
 
         # Running preprocessing pipeline
         processed, preprocessing_log = preprocess_data(
@@ -212,13 +210,11 @@ def find_compatible_processed_data(cfg, data_run=None, verbose=False):
             cfg,
             out_dir,
             now_str,
-            verbose=True,
             save_paths={"npy": str(npy_path), "yaml": str(yaml_path)}
         )
         debug_log.append("preprocess_data returned; adding wanted_preprocess to return metadata")
 
-        if verbose:
-            print("\n".join(debug_log))
+        log.info("\n".join(debug_log), topic=topic)
         return processed, {"preprocessing": wanted_preprocess} # todo nothing is done with the debug_log, implementation of central debugger needs to be done
 
     # Gather summary for the error

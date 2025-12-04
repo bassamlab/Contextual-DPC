@@ -19,19 +19,15 @@ defaults:
 # 2. Global parameters
 data_dir: "data/drone"
 
+# 3. logger settings
 logger:
   log_root: logs
   console_level: "ERROR"
-  topics: [log, base_exp, experiment, controller, dpc, pre_processing, filter, postprocess, visualization]
+  topics: [log, base_exp, experiment, drone_dpc, dpc, trajectory_sampling, data_loading, pre_processing, filter, postprocess, visualization]
   separate_level_logs:
     ERROR: {exact: true}
     CRITICAL: {exact: true}
     WARNING: {exact: true}
-
-
-# 3. Other common settings #todo remove these setting as they are not specific
-plot: true
-verbose: true
 
 # 4. Experiment selection
 experiment:

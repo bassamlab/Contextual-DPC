@@ -26,6 +26,8 @@ import re
 import numpy as np
 from numpy.typing import NDArray
 
+from experiment_logger.logger import ExperimentLogger
+topic = 'trajectory_sampling'
 
 def _vstack_if_needed(
     *matrices: Optional[NDArray[np.float64]],

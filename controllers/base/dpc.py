@@ -39,6 +39,9 @@ import numpy as np
 from scipy.sparse import block_diag
 from controllers.DataSampling import sampler_selection
 
+# Debug imports
+from experiment_logger.logger import ExperimentLogger
+topic = 'dpc'
 
 @dataclass
 class DPCdata:
@@ -62,11 +65,11 @@ class DPC:
             output_dim,
             weights,
             constraint_callback=None,
-            logger: Optional[logging.Logger] = None,
+            logger: ExperimentLogger = ExperimentLogger().get_adapter(),
             data_logger: Optional[logging.Logger] = None,
     ):
         # Basic injection
-        self.logger = logger or logging.getLogger(__name__)
+        self.log = logger
         self.data_logger = data_logger
         # Guard the optional data_logger (do not assume it's provided)
         if self.data_logger is not None and hasattr(self.data_logger, "add_tracked_stats"):
@@ -76,7 +79,7 @@ class DPC:
         self.output_dim = output_dim
         self.weights = weights
         self.data = data
-        self.logger.debug("Initializing DPC instance", extra={"output_dim": output_dim})
+        self.log.debug("Initializing DPC instance", extra={"output_dim": output_dim}, topic=topic)
 
         # Pre-declare attributes to avoid "attribute-defined-outside-__init__" warnings
         # Optimization variables (cvxpy.Variable) and parameters (cvxpy.Parameter)
@@ -128,21 +131,21 @@ class DPC:
         else:
             self.constraint_callback = self.default_constraint_callback
 
-        self.logger.debug("Calling initialize_dpc_problem()")
+        self.log.info("Calling initialize_dpc_problem()", topic=topic)
         self.initialize_dpc_problem()
-        self.logger.debug("initialize_dpc_problem() completed successfully")
+        self.log.info("initialize_dpc_problem() completed successfully", topic=topic)
 
     def initialize_dpc_problem(self):
         ctrl = self.config.controller
 
-        self.logger.debug(
+        self.log.debug(
             "Initializing DPC cvxpy problem parameters",
             extra={
                 "initialization_horizon": ctrl.initialization_horizon,
                 "prediction_horizon": ctrl.prediction_horizon,
                 "num_inputs": ctrl.num_inputs,
                 "num_traj": ctrl.num_traj,
-            },
+            }, topic=topic
         )
 
         # future io and weights
@@ -188,12 +191,12 @@ class DPC:
         Q_block.append(self.weights.q_fk)
         Q_block = block_diag(tuple(Q_block))
 
-        self.logger.debug("Constructed block diagonal weight matrices",
+        self.log.debug("Constructed block diagonal weight matrices",
                           extra={
                               "R_block_shape": getattr(R_block, "shape", None),
                               "Rd_block_shape": getattr(Rd_block, "shape", None),
                               "Q_block_shape": getattr(Q_block, "shape", None),
-                          })
+                          }, topic=topic)
 
         #slack weights
         trajectory_weight_penalty = ctrl.lambda_g
@@ -233,17 +236,18 @@ class DPC:
             ccb = self.constraint_callback(self.initial_inputs, self.initial_outputs, self.future_inputs,
                                            self.future_outputs)
             constraints += ccb
-            self.logger.debug("Applied constraint callback", extra={"callback_constraints_count": len(ccb)})
+            self.log.debug("Applied constraint callback", extra={"callback_constraints_count": len(ccb)}, topic=topic)
         except Exception:
-            self.logger.exception("Constraint callback raised an exception")
+            self.log.exception("Constraint callback raised an exception", topic=topic)
             raise
 
         # Setting pre-slicing (persistently exciting)
         if ctrl.persistently_exciting:
             self.make_base_selection()
-            self.logger.debug(
+            self.log.debug(
                 "Applied persistently_exciting slicing",
-                extra={"num_selected": len(self.base_indices), "remaining": self.full_input_matrix_past.shape[1]},
+                extra={"num_selected": len(self.base_indices), "remaining": self.full_input_matrix_past.shape[1]}
+            , topic=topic
             )
         else:
             self.selected_trajectory_count = ctrl.num_traj
@@ -263,16 +267,17 @@ class DPC:
                 outdir=self.data_logger.OUTPUT_FOLDER,
             )
 
-        self.logger.debug("Parameter matrices assigned values", extra={
+        self.log.debug("Parameter matrices assigned values", extra={
             "input_matrix_past_shape": getattr(self.input_matrix_past.value, "shape", None),
             "input_matrix_future_shape": getattr(self.input_matrix_future.value, "shape", None),
             "output_matrix_past_shape": getattr(self.output_matrix_past.value, "shape", None),
             "output_matrix_future_shape": getattr(self.output_matrix_future.value, "shape", None),
-        })
+        }, topic=topic)
 
         self.dpc_problem = cvxpy.Problem(cvxpy.Minimize(objective), constraints)
-        self.logger.debug("DPC optimization problem created", extra={
-            "problem_is_dcp": self.dpc_problem.is_dcp() if hasattr(self.dpc_problem, "is_dcp") else None})
+        self.log.debug("DPC optimization problem created", extra={
+            "problem_is_dcp": self.dpc_problem.is_dcp() if hasattr(self.dpc_problem, "is_dcp") else None},
+            topic=topic)
 
     # ------------------------------------------------------------------------------------------------------------
     # Initialization dpc problem help functions
@@ -324,7 +329,7 @@ class DPC:
             getattr(self.output_matrix_future, "value", None),
         )
 
-    def _solve_with_capture(self, verbose: bool, solver_kwargs: Optional[dict] = None) -> dict:
+    def _solve_with_capture(self, solver_kwargs: Optional[dict] = None) -> dict:
         """
         Run the CVXPY solve while capturing stdout/stderr.
 
@@ -342,7 +347,7 @@ class DPC:
         try:
             with contextlib.redirect_stdout(captured), contextlib.redirect_stderr(captured):
                 # keep consistent solver selection; allow caller to change verbosity/warm_start
-                self.dpc_problem.solve(solver=cvxpy.OSQP, verbose=verbose, **solver_kwargs)
+                self.dpc_problem.solve(solver=cvxpy.OSQP, verbose=self.config.controller.debug_LQR, **solver_kwargs)
             elapsed = time.time() - start_time
             return {"status": "ok", "exception": None, "cvx_text": captured.getvalue(), "elapsed": elapsed}
         except Exception as exc:
@@ -380,7 +385,7 @@ class DPC:
 
         # Diagnostic + logging
         is_solvable = self.diagnostic_assessment()
-        self.logger.debug("Solving DPC problem (prepare inputs/params)", extra=deepcopy(is_solvable))
+        self.log.debug("Solving DPC problem (prepare inputs/params)", extra=deepcopy(is_solvable), topic=topic)
         DPC_plan_log['[DPC] solve-ability'] = is_solvable
 
         # Offline data sampling if enabled
@@ -402,37 +407,36 @@ class DPC:
             DPC_plan_log['[DPC] Online sampling solve-ability'] = self.diagnostic_assessment()
 
         # Single solve (captures stdout/stderr); verbosity controlled by config
-        primary_result = self._solve_with_capture(verbose=self.config.controller.debug_LQR,
-                                             solver_kwargs={"warm_start": True, "ignore_dpp": True})
+        primary_result = self._solve_with_capture(solver_kwargs={"warm_start": True, "ignore_dpp": True})
 
         # Log captured text and time for primary attempt
-        self.logger.debug("Captured CVXPY output (primary solve)",
+        self.log.debug("Captured CVXPY output (primary solve)",
                           extra={"cvxpy_output": primary_result["cvx_text"],
                                  "sim_step": sim_step, "sim_time": sim_time,
                                  "elapsed_s": primary_result["elapsed"],
-                                 "cvxpy_status": getattr(self.dpc_problem, "status", None)})
+                                 "cvxpy_status": getattr(self.dpc_problem, "status", None)}, topic=topic)
         DPC_plan_log['[DPC] Problem solve time'] = primary_result["elapsed"]
 
         if primary_result["status"] == "exception":
             # If the solver crashed, log the captured text and re-raise the underlying exception.
-            self.logger.exception("Exception during DPC solver invocation; captured CVXPY output: %s",
-                                  primary_result["cvx_text"])
+            self.log.exception("Exception during DPC solver invocation; captured CVXPY output: %s",
+                                  primary_result["cvx_text"], topic=topic)
             DPC_plan_log['[DPC] Solution type'] = 'exception'
             # Re-raise to preserve behavior of the original code
-            raise primary_result["exception"]
+            primary_result["exception"]
 
         # Inspect status and return solution or fallback without any retry
         if getattr(self.dpc_problem, "status", None) in (cvxpy.OPTIMAL, cvxpy.OPTIMAL_INACCURATE):
             # Successful/usable solution
             future_inputs, future_outputs, trajectory_weights, output_matrix_past, output_matrix_future = self._extract_solution()
             DPC_plan_log['[DPC] Solution type'] = 'optimal'
-            self.logger.debug("DPC solver returned optimal result",
-                              extra={"status": self.dpc_problem.status, "sim_step": sim_step, "sim_time": sim_time})
+            self.log.debug("DPC solver returned optimal result",
+                              extra={"status": self.dpc_problem.status, "sim_step": sim_step, "sim_time": sim_time}, topic=topic)
         else:
             # Non-optimal result -> no retry, return fallback
             DPC_plan_log['[DPC] Solution type'] = 'non-optimal'
-            self.logger.warning("DPC solver status not optimal",
-                                extra={"status": self.dpc_problem.status, "sim_step": sim_step, "sim_time": sim_time})
+            self.log.warning("DPC solver status not optimal",
+                                extra={"status": self.dpc_problem.status, "sim_step": sim_step, "sim_time": sim_time}, topic=topic)
             # Guard optional data_logger before returning
             if self.data_logger is not None and hasattr(self.data_logger, "stats_log"):
                 self.data_logger.stats_log(DPC_plan_log)

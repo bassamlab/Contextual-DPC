@@ -1,5 +1,4 @@
 import copy
-import logging
 from collections import deque
 from experiment.base_experiment import BaseDroneExperiment
 import numpy as np
@@ -8,7 +7,7 @@ import numpy as np
 # import DroneDPC explicitly since the experiment will create the planner and pass logger into it
 from controllers.drone.drone_dpc import DroneDPC
 
-logger = logging.getLogger(__name__)
+topic = 'experiment'
 
 
 class ClosedLoopPrediction(BaseDroneExperiment):
@@ -31,12 +30,12 @@ class ClosedLoopPrediction(BaseDroneExperiment):
         self.initial_outputs = [deque(maxlen=self.cfg.controller.initialization_horizon) for _ in range(self.planner.output_dim)]
         if not self.initial_inputs:
             self.initial_inputs = [deque(maxlen=self.cfg.controller.initialization_horizon) for _ in range(self.cfg.controller.num_inputs)]
-        self.log.info("Planner created", extra={"planner": "DroneDPC", "output_dim": getattr(self.planner, "output_dim", None)})
+        self.log.info("Planner created", extra={"planner": "DroneDPC", "output_dim": getattr(self.planner, "output_dim", None)}, topic=topic)
 
     def main_step_control(self, i: int, j: int, obs, action: np.ndarray):
         if len(self.initial_inputs[0]) < self.cfg.controller.initialization_horizon:
             self.controller_mode_log.append("PositionController")
-            self.log.debug("Using PositionController (initialization)", extra={"t": i, "drone": j})
+            self.log.debug("Using PositionController (initialization)", extra={"t": i, "drone": j}, topic=topic)
             target_rpy, target_thrust = self.position_ctrl[j].computeRPYandThrust(
                 control_timestep=self.env.CTRL_TIMESTEP,
                 cur_pos=obs[j][0:3],
@@ -48,12 +47,12 @@ class ClosedLoopPrediction(BaseDroneExperiment):
         elif self.counter < self.cfg.controller.prediction_horizon - 1 and self.roll is not None:
             self.controller_mode_log.append("DeePC_PredictionSequence")
             self.counter += 1
-            self.log.debug("Following DeePC prediction sequence", extra={"t": i, "drone": j, "counter": self.counter})
+            self.log.debug("Following DeePC prediction sequence", extra={"t": i, "drone": j, "counter": self.counter}, topic=topic)
             target_rpy = np.array([self.roll[self.counter], self.pitch[self.counter], self.yaw[self.counter]])
             target_thrust = self.thrust[self.counter]
         else:
             self.controller_mode_log.append("DeePC_PlanCall")
-            self.log.info("Calling planner.plan()", extra={"t": i, "drone": j})
+            self.log.info("Calling planner.plan()", extra={"t": i, "drone": j}, topic=topic)
             inputs_array = deques_to_padded_array(self.initial_inputs)
             outputs_array = deques_to_padded_array(self.initial_outputs)
             reference_traj = get_reference_horizon_segment(
@@ -83,7 +82,7 @@ class ClosedLoopPrediction(BaseDroneExperiment):
                 float(self.pred_z[self.counter]) if hasattr(self.pred_z, "__len__") else None,
             )
             self._last_prediction[j] = pred_triplet
-            self.log.debug("Stored prediction head", extra={"t": i, "drone": j, "pred_x": pred_triplet[0]})
+            self.log.debug("Stored prediction head", extra={"t": i, "drone": j, "pred_x": pred_triplet[0]}, topic=topic)
 
         return target_rpy, target_thrust
 
@@ -104,8 +103,8 @@ class ClosedLoopPrediction(BaseDroneExperiment):
                         self.data_logger.log_prediction(predicted=pred, measured=measured, reference=reference_pos, step=i, drone=j)
                     except Exception:
                         # avoid failing experiment when logger fails; still record locally as fallback
-                        self.log.exception("data_logger.log_prediction() failed", extra={"t": i, "drone": j})
-                self.log.debug("Logged measured outputs (to data_logger)", extra={"t": i, "drone": j})
+                        self.log.exception("data_logger.log_prediction() failed", extra={"t": i, "drone": j}, topic=topic)
+                self.log.debug("Logged measured outputs (to data_logger)", extra={"t": i, "drone": j}, topic=topic)
 
     def plot_controller_modes(self):
         import matplotlib.pyplot as plt

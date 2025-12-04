@@ -10,6 +10,8 @@ from .samplers import (
 )
 from .distributions import get_spread_func
 
+from experiment_logger.logger import ExperimentLogger
+topic = 'trajectory_sampling'
 
 def _validate_shapes(
     input_past: NDArray[np.float64],
@@ -29,6 +31,7 @@ def select_trajectories(
     reduced_input_matrix_future: NDArray[np.float64],
     reduced_output_matrix_future: NDArray[np.float64],
     cfg: Any,
+    log: ExperimentLogger = ExperimentLogger().get_adapter(),
     base_input_matrix_past: Optional[NDArray[np.float64]] = None,
     base_input_matrix_future: Optional[NDArray[np.float64]] = None,
     base_output_matrix_past: Optional[NDArray[np.float64]] = None,
@@ -76,7 +79,6 @@ def select_trajectories(
 
 
     # extract other path sampling params (distribution, percentile_scale, clip_percentiles, seed)
-    spread_func = None
     path_kwargs = {}
     if (method or "").lower() in ("path", "path-distance"):
         if pconf is None:
@@ -114,6 +116,7 @@ def select_trajectories(
             seed=seed,
         )
 
+    # todo make a better selectin function
     # Dispatch to samplers; samplers themselves handle debug/outdir visualization and viz_once.
     method_lower = (method or "none").lower()
     if method_lower == "random":

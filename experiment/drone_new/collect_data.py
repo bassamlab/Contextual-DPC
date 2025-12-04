@@ -6,6 +6,7 @@ from experiment.base_experiment import BaseDroneExperiment
 from pybullet import applyExternalForce, getEulerFromQuaternion, getQuaternionFromEuler, LINK_FRAME
 from pathlib import Path
 
+topic = 'experiment'
 class CollectData(BaseDroneExperiment):
     """
     Experiment using DSLPIDControl for drone(s) with random spherical reference path.
@@ -79,7 +80,7 @@ class CollectData(BaseDroneExperiment):
             reference_pos = tuple(map(float, self.TARGET_POS[j][self.wp_counters[j]]))
             self.data_logger.log_prediction(predicted=pred, measured=measured, reference=reference_pos, step=i,
                                             drone=j)
-            self.log.debug("Logged measured outputs (to data_logger)", extra={"t": i, "drone": j})
+            self.log.debug("Logged measured outputs (to data_logger)", extra={"t": i, "drone": j}, topic=topic)
 
     def end_experiment(self) -> None:
         folder = Path(self.output_folder)  # Use hydra run dir

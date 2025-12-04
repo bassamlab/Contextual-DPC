@@ -21,7 +21,9 @@ from .plotting import (
 from .preprocess_opt_loading import load_controller_options
 from .directional_diagnostics import run_directional_diagnostics
 
-from omegaconf import OmegaConf
+# logger imports
+from experiment_logger.logger import ExperimentLogger
+topic = 'pre_processing'
 
 # todo remove this feature, as the metadata returned from filtering should be compact
 def _compact_filter_summary(filter_metadata: dict, keep_preview: int = 20, include_kept_indices: bool = False):
@@ -48,8 +50,8 @@ def preprocess_data(
     out_dir: str,
     now_str: str,
     *,
+    log: ExperimentLogger = ExperimentLogger().get_adapter(),
     save_paths: dict = None,
-    verbose: bool = False,
 ) -> tuple:
     # Setting parameters
     controller = config["controller"]
@@ -65,10 +67,7 @@ def preprocess_data(
     alignment = bool(controller.get("alignment", False))
     control_affine = bool(controller.get("control_affine", False))
 
-    # Setting verbose
-    verbose = preprocess_options.get("preprocess_verbose", False) or verbose
-
-    log = {
+    meta = {
         "timestamp": str(datetime.datetime.utcnow().isoformat()),
         "pipeline": [],
         "params": {
@@ -90,25 +89,23 @@ def preprocess_data(
     # ------------------------------------------------------------------------------
     if control_affine:
         output_dim = num_outputs + num_inputs
-        if verbose:
-            print("[preprocess_data] Control affine IO matrices.")
+        log.info("[preprocess_data] Control affine IO matrices.", topic=topic)
         in_mat, out_mat = make_control_affine_input_output_matrices(
             data, init_horizon, pred_horizon, num_inputs
         )
-        log["pipeline"].append("control_affine_io_matrix")
-        log["step_results"].append({
+        meta["pipeline"].append("control_affine_io_matrix")
+        meta["step_results"].append({
             "input_matrix_shape": in_mat.shape,
             "output_matrix_shape": out_mat.shape
         })
     else:
         output_dim = num_outputs
-        if verbose:
-            print("[preprocess_data] Standard IO matrices.")
+        log.info("[preprocess_data] Standard IO matrices.", topic=topic)
         in_mat, out_mat = make_input_output_matrices(
             data, init_horizon, pred_horizon, num_inputs
         )
-        log["pipeline"].append("standard_io_matrix")
-        log["step_results"].append({
+        meta["pipeline"].append("standard_io_matrix")
+        meta["step_results"].append({
             "input_matrix_shape": in_mat.shape,
             "output_matrix_shape": out_mat.shape
         })
@@ -120,15 +117,14 @@ def preprocess_data(
         in_mat, out_mat = align_drone_data(
             in_mat, out_mat, init_horizon, output_dim
         )
-        log["pipeline"].append("alignment")
+        meta["pipeline"].append("alignment")
 
     # ------------------------------------------------------------------------------
     # Normalization
     # ------------------------------------------------------------------------------
     normalization_stats = None
     if normalization:
-        if verbose:
-            print("[preprocess_data] Normalization enabled.")
+        log.info("[preprocess_data] Normalization enabled.", topic=topic)
         if control_affine:
             in_mat, out_mat, in_mean, in_std, out_mean, out_std = normalize_affine_data(
                 in_mat, out_mat, init_horizon, num_inputs, output_dim
@@ -144,8 +140,8 @@ def preprocess_data(
             "output_mean": out_mean.tolist(),
             "output_std": out_std.tolist(),
         }
-        log["pipeline"].append("normalization")
-        log["step_results"].append({"normalization_stats": normalization_stats})
+        meta["pipeline"].append("normalization")
+        meta["step_results"].append({"normalization_stats": normalization_stats})
 
     # ------------------------------------------------------------------------------
     # Filtering
@@ -157,11 +153,11 @@ def preprocess_data(
             out_mat=out_mat,
             output_dim=output_dim,
             options=preprocess_conf,
-            verbose=preprocess_options.get("filter_verbose", False)
+            log=log
         )
         filter_metadata = meta
-        log["pipeline"].append("filter_acceleration_profile")
-        log["step_results"].append(
+        meta["pipeline"].append("filter_acceleration_profile")
+        meta["step_results"].append(
             {"filter_acceleration_profile": _compact_filter_summary(meta, include_kept_indices=False)})
 
     # ------------------------------------------------------------------------------
@@ -202,11 +198,10 @@ def preprocess_data(
                 sampling_freq=fs,
                 show_log_freq=psd_opts.get("log_freq", True),
             )
-            log["step_results"].append({"psd_analysis": psd_res})
+            meta["step_results"].append({"psd_analysis": psd_res})
         except Exception as e:
-            if verbose:
-                print(f"[preprocess_data] Warning: FFT analysis failed: {e}")
-            log["step_results"].append({"psd_analysis_error": str(e)})
+            log.warning(f"[preprocess_data] Warning: FFT analysis failed: {e}", topic=topic)
+            meta["step_results"].append({"psd_analysis_error": str(e)})
 
     # Directional information
     if preprocess_options.get("save_directional_diagnostics", False):
@@ -237,14 +232,12 @@ def preprocess_data(
                     prefix="directional",
                     crop_bound=crop_bound,
                     max_points_plot=max_points,
-                    verbose=verbose,
+                    verbose=False,
                 )
             except Exception as e:
-                if verbose:
-                    print(f"[preprocess_data] Warning: directional diagnostics failed: {e}")
+                log.warning(f"[preprocess_data] Warning: directional diagnostics failed: {e}", topic=topic)
         else:
-            if verbose:
-                print("[preprocess_data] Could not reshape trajectories for directional diagnostics; skipping.")
+            log.warning("[preprocess_data] Could not reshape trajectories for directional diagnostics; skipping.", topic=topic)
 
     # advanced plots
     if preprocess_options.get("save_visualizations", False):
@@ -257,13 +250,12 @@ def preprocess_data(
                 output_dir=preprocess_dir,
                 now_str=now_str,
                 output_dim=output_dim,
-                verbose=verbose,
+                verbose=False,
                 alignment_index=init_horizon,
             )
-            if verbose:
-                print("[preprocess_data] export_diagnostics result keys:")
+            log.info("export_diagnostics result keys:")
         except Exception as e:
-            print(f"[preprocess_data] Warning: advanced visualizations failed: {e}")
+            log.warning(f"Warning: advanced visualizations failed: {e}", topic=topic)
 
     # ------------------------------------------------------------------------------
     # Matrix diagnostics
@@ -274,7 +266,7 @@ def preprocess_data(
                                           psd_fs=fs, compact_metrics=True,
                                           save_histograms=True, output_dir=str(viz_root),
                                           now_str=now_str)
-        if verbose: print("[preprocess_data] IO matrix diagnostics:", diagnostics)
+        log.info(f"[preprocess_data] IO matrix diagnostics: {diagnostics}", topic=topic)
     else:
         diagnostics = None # Empty saving variable
 
@@ -287,9 +279,9 @@ def preprocess_data(
         "output_matrix": out_mat,
         "normalization_stats": normalization_stats,
         "preprocess_config": preprocess_conf,
-        "preprocess_params": log["params"],
+        "preprocess_params": meta["params"],
         "preprocess_options": preprocess_options,
-        "history": log,
+        "history": meta,
     }
 
     if save_paths is not None:
@@ -299,8 +291,7 @@ def preprocess_data(
                 # the YAML manifest is the important portable representation)
                 np.save(save_paths["npy"], processed_data, allow_pickle=True)
             except Exception:
-                if verbose:
-                    print("[preprocess_data] Warning: saving npy failed")
+                log.critical("[preprocess_data] Warning: saving npy failed")
         if "yaml" in save_paths:
             # Build a clean manifest for YAML (we export the preprocess_options as provided in the YAML config;
             export_manifest = {
@@ -309,18 +300,18 @@ def preprocess_data(
                 "preprocess_summary": {
                     "normalization_stats": normalization_stats,
                     "filter_summary": _compact_filter_summary(filter_metadata),
-                    "params": log["params"],
+                    "params": meta["params"],
                     "created": now_str,
                     "matrix_diagnostics": diagnostics,
                 },
             }
             if preprocess_options.get("save_full_preprocess_log", False):
                 export_manifest["preprocess_debug"] = {
-                    "full_history": log,
+                    "full_history": meta,
                     "full_filter_metadata": filter_metadata,
                 }
 
             with open(save_paths["yaml"], "w") as f:
                 yaml.safe_dump(export_manifest, f, sort_keys=False)
 
-    return processed_data, log
+    return processed_data, meta

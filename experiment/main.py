@@ -51,14 +51,9 @@ def main(cfg: DictConfig) -> None:
         if hasattr(experiment.data_logger, "close"):
             experiment.data_logger.close()
 
-    root = logging.getLogger()
-    for h in list(root.handlers):
-        root.removeHandler(h)
-        h.close()
-
-    del experiment
-    gc.collect()
-
+    if hasattr(experiment, "log") and getattr(experiment, "log") is not None:
+        if hasattr(experiment.data_logger, "shutdown"):
+            experiment.data_logger.shutdown()
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
