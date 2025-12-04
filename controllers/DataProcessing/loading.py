@@ -14,9 +14,10 @@ from .preprocess_opt_loading import load_controller_options
 
 # logger imports
 from experiment_logger.logger import ExperimentLogger
+import logging
 topic = 'data_loading'
 
-def find_compatible_processed_data(cfg, data_run=None, log: ExperimentLogger=ExperimentLogger().get_adapter()):
+def find_compatible_processed_data(cfg, data_run=None, log: ExperimentLogger=logging.getLogger(__name__)):
     """
     Searches for compatible preprocessed data. If a matching preprocessed file
     (with preprocess YAML settings identical to current settings according to

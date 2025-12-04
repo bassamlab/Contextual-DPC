@@ -3,6 +3,7 @@ import numpy as np
 
 # logger imports
 from experiment_logger.logger import ExperimentLogger
+import logging
 topic = 'pre_processing'
 
 
@@ -12,7 +13,7 @@ def filter_data(
     output_dim: int,
     options: Dict[str, Any],
     *,
-    log: ExperimentLogger = ExperimentLogger().get_adapter(),
+    log: ExperimentLogger = logging.getLogger(__name__),
 )-> Tuple[np.ndarray, np.ndarray, Dict[str, Any]]:
 
     # applies various filtering functions
@@ -30,7 +31,7 @@ def acc_filter(
     out_mat: np.ndarray,
     output_dim: int,
     options: Dict[str, Any],
-    log: ExperimentLogger = ExperimentLogger().get_adapter(),
+    log: ExperimentLogger = logging.getLogger(__name__),
 ) -> Tuple[np.ndarray, np.ndarray, Dict[str, Any]]:
     """"
     Computes the maximum acceleration within each given trajectories and subjects them to the threshold

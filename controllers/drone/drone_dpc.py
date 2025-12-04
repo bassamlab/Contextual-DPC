@@ -28,11 +28,12 @@ import matplotlib.pyplot as plt
 # logging imports
 from experiment_logger.logger import ExperimentLogger
 from experiment.custom_logger import CustomLogger as DataLogger
+import logging
 topic = 'drone_dpc' # topic for logger
 
 class DroneDPC:
     def __init__(self, data: np.ndarray, cfg,
-                 logger: ExperimentLogger = ExperimentLogger().get_adapter(),
+                 logger: ExperimentLogger = logging.getLogger(__name__),
                  data_logger: Optional[DataLogger] = None
                  ):
         self.cfg = cfg
@@ -178,7 +179,7 @@ class DroneDPC:
                                 inputs, outputs, self.output_dim, output_matrix_past, output_matrix_future,
                                 sim_step=ctrl_step, sim_time=sim_time)
             except Exception:
-                self.log.exception("debug_plot raised an exception; continuing without plot", topic=topic)
+                self.log.debug("debug_plot raised an exception; continuing without plot", topic=topic)
 
         #input, output handling based on settings
         #todo notably we do not denormalize self, figure out if this affects the result

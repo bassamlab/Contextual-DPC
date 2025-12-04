@@ -23,6 +23,7 @@ from .directional_diagnostics import run_directional_diagnostics
 
 # logger imports
 from experiment_logger.logger import ExperimentLogger
+import logging
 topic = 'pre_processing'
 
 # todo remove this feature, as the metadata returned from filtering should be compact
@@ -50,7 +51,7 @@ def preprocess_data(
     out_dir: str,
     now_str: str,
     *,
-    log: ExperimentLogger = ExperimentLogger().get_adapter(),
+    log: ExperimentLogger = logging.getLogger(__name__),
     save_paths: dict = None,
 ) -> tuple:
     # Setting parameters

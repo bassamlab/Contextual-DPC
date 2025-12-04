@@ -33,7 +33,7 @@ topic = 'datalogger'
 
 class CustomLogger(Logger):
     def __init__(self, logging_freq_hz, output_folder="results", num_drones=1, duration_sec=0,
-                 colab=False, tracked_stats=None, logger=ExperimentLogger().get_adapter()
+                 colab=False, tracked_stats=None, logger: ExperimentLogger = logging.getLogger(__name__)
                  ):
         super().__init__(logging_freq_hz, output_folder, num_drones, duration_sec, colab)
 
@@ -470,7 +470,7 @@ class CustomLogger(Logger):
         self.logger.info("==== Experiment Statistics Summary ====", topic=topic)
         for key, values in self.stats.items():
             last_val = values[-1] if values else None
-            self.logger.info(f"{key}: {last_val}")
+            self.logger.info(f"{key}: {last_val}",topic=topic)
         if self._deferred_summary:
             for k, v in self._deferred_summary.items():
                 self.logger.info(f"{k}: {v}")

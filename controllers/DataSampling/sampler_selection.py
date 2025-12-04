@@ -11,6 +11,7 @@ from .samplers import (
 from .distributions import get_spread_func
 
 from experiment_logger.logger import ExperimentLogger
+import logging
 topic = 'trajectory_sampling'
 
 def _validate_shapes(
@@ -31,7 +32,7 @@ def select_trajectories(
     reduced_input_matrix_future: NDArray[np.float64],
     reduced_output_matrix_future: NDArray[np.float64],
     cfg: Any,
-    log: ExperimentLogger = ExperimentLogger().get_adapter(),
+    log: ExperimentLogger = logging.getLogger(__name__),
     base_input_matrix_past: Optional[NDArray[np.float64]] = None,
     base_input_matrix_future: Optional[NDArray[np.float64]] = None,
     base_output_matrix_past: Optional[NDArray[np.float64]] = None,

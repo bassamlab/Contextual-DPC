@@ -41,6 +41,7 @@ from controllers.DataSampling import sampler_selection
 
 # Debug imports
 from experiment_logger.logger import ExperimentLogger
+import logging
 topic = 'dpc'
 
 @dataclass
@@ -65,7 +66,7 @@ class DPC:
             output_dim,
             weights,
             constraint_callback=None,
-            logger: ExperimentLogger = ExperimentLogger().get_adapter(),
+            logger: ExperimentLogger = logging.getLogger(__name__),
             data_logger: Optional[logging.Logger] = None,
     ):
         # Basic injection
