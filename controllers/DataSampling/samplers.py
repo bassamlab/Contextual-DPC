@@ -19,14 +19,13 @@ Visualization and diagnostics:
 - Only PNGs are produced (no CSV/NPZ) to reduce IO overhead.
 """
 from typing import Optional, Callable, Tuple, Dict, Any
-import os
 from pathlib import Path
 import re
 
 import numpy as np
 from numpy.typing import NDArray
 
-from experiment_logger.logger import ExperimentLogger
+import logging
 topic = 'trajectory_sampling'
 
 def _vstack_if_needed(
@@ -367,8 +366,7 @@ def _default_stacked_distance(
     dists_f_norm = (dists_f - np.mean(dists_f)) / (np.std(dists_f) + 1e-12)
     dists = dists_p_norm + dists_f_norm
 
-    if debug:
-        print("_default_stacked_distance: computed distances:", dists)
+    loggin.getlogger(topic).debug("_default_stacked_distance: computed distances:", dists)
 
     return dists
 

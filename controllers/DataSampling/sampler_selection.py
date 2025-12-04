@@ -25,7 +25,7 @@ def _validate_shapes(
     ):
         raise ValueError("All reduced_* matrices must have the same number of columns.")
 
-
+# todo make this an class to keep setting stored
 def select_trajectories(
     reduced_input_matrix_past: NDArray[np.float64],
     reduced_output_matrix_past: NDArray[np.float64],
@@ -117,7 +117,7 @@ def select_trajectories(
             seed=seed,
         )
 
-    # todo make a better selectin function
+    # todo make a better selection function
     # Dispatch to samplers; samplers themselves handle debug/outdir visualization and viz_once.
     method_lower = (method or "none").lower()
     if method_lower == "random":

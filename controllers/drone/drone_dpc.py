@@ -27,7 +27,7 @@ import matplotlib.pyplot as plt
 
 # logging imports
 from experiment_logger.logger import ExperimentLogger
-from experiment.custom_logger import CustomLogger as DataLogger
+from experiment.data_logger import CustomLogger as DataLogger
 import logging
 topic = 'drone_dpc' # topic for logger
 

@@ -3,7 +3,7 @@ import logging
 import logging.config
 from pathlib import Path
 
-def configure_logging(topics:list[str],log_root: Path = Path("logs"), level:str = "DEBUG"):
+def configure_logging(topics:list[str], log_root: Path = Path("../experiment_logger/logs"), level:str = "DEBUG"):
     log_root.mkdir(parents=True, exist_ok=True)
     levels_dir = log_root / "levels"
     levels_dir.mkdir(parents=True, exist_ok=True)
@@ -74,7 +74,7 @@ def configure_logging(topics:list[str],log_root: Path = Path("logs"), level:str 
             # Each named logger gets its own handler and also sends to level/aggregate/console
             **{
                 t: {
-                    "level": level,
+                    "level": "DEBUG",
                     "handlers": [f"h_{t}", "h_WARNING_exact", "h_ERROR_exact", "h_CRITICAL_exact", "h_aggregate", "console"],
                     "propagate": False,
                 }
@@ -82,7 +82,7 @@ def configure_logging(topics:list[str],log_root: Path = Path("logs"), level:str 
             },
         },
         "root": {
-            "level": "WARNING",
+            "level": level,
             "handlers": ["console"],
         },
     }
