@@ -7,7 +7,6 @@ import hydra
 from omegaconf import DictConfig, OmegaConf
 
 from experiment.drone_new import AVAILABLE_EXPERIMENTS
-from experiment_logger.logger import stop_logging
 
 
 @hydra.main(config_path="config", config_name="config", version_base=None)
@@ -51,8 +50,6 @@ def main(cfg: DictConfig) -> None:
     if hasattr(experiment, "data_logger") and getattr(experiment, "data_logger") is not None:
         if hasattr(experiment.data_logger, "close"):
             experiment.data_logger.close()
-
-    stop_logging()
 
     root = logging.getLogger()
     for h in list(root.handlers):

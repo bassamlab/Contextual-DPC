@@ -74,7 +74,7 @@ class BaseDroneExperiment:
         self.position_ctrl: Optional[List[DronePositionController]] = None
         self.attitude_ctrl: Optional[List[DroneAttitudeController]] = None
         self.PYB_CLIENT: Optional[Any] = None
-        self.path_function: PathFunction = None
+        self.path_function: Optional = None
         self.INIT_XYZS: Optional[np.ndarray] = None
         self.INIT_RPYS: Optional[np.ndarray] = None
         self.TARGET_POS: Optional[Any] = None
@@ -142,42 +142,24 @@ class BaseDroneExperiment:
     # ------------------ Setup Methods ------------------
     def setup_logger(self) -> None:
         """
-        Create run metadata, initialize centralized logging, and expose a base run logger for experiment
-        and controllers to use. This intentionally exposes a plain logging.Logger instance (no adapter),
-        since run_meta is injected by the central logger filter.
+        setup the data and experiment logger
         """
-        # --- create run metadata and save config snapshot ---
-        run_id = str(uuid.uuid4())
         os.makedirs(self.output_folder, exist_ok=True)
-        try:
-            cfg_path = os.path.join(self.output_folder, "run_config.yaml")
-            with open(cfg_path, "w") as f:
-                f.write(OmegaConf.to_yaml(self.cfg, resolve=True))
-        except Exception:
-            cfg_path = None
 
-        run_meta = {
-            "run_id": run_id,
-            "hydra_run_dir": str(self.output_folder),
-            "config_path": cfg_path,
-            "experiment": getattr(self.cfg, "experiment", None),
-            "seed": getattr(self.cfg, "seed", None),
-        }
+        # --- Experiment logger setup ----
+        logger_config = self.cfg.get("logger", {})
+        log_root = logger_config.get("log_root", 'logs')
+        console_level = logger_config.get("console_level", "INFO")
+        topics = logger_config.get("topics", ['log'])
+        separate_level_logs = logger_config.get("separate_level_logs", None)
+        exp_logger = ExperimentLogger(
+            root_dir=log_root,
+            topics=topics,
+            separate_level_logs=separate_level_logs,
+        )
+        self.log = exp_logger.get_adapter(console_level=console_level)
 
-        # Defensive logging cleanup: attempt to remove previous handlers to avoid accumulation.
-        try:
-            stop_logging()
-        except Exception:
-            pass
-
-        # initialize centralized logging (experiment/central_logger.setup_logging)
-        logging_cfg = getattr(self.cfg, "logging", {})
-        setup_logging(logging_cfg, run_meta, str(self.output_folder))
-
-        # expose a base logger (plain Logger) for experiment to pass into components
-        self.log = get_logger(f"experiment.{self.name}")
-
-        # Keep env CSV/time-series logger separate
+        # --- Data logger setup ---
         self.data_logger = DataLogger(
             logging_freq_hz=self.cfg.experiment.control_freq_hz,
             num_drones=self.cfg.experiment.num_drones,
@@ -560,21 +542,7 @@ class BaseDroneExperiment:
             pass
 
         # Stop centralized logging (flush & close) - this should remove handlers added by setup_logging
-        try:
-            stop_logging()
-        except Exception:
-            # fallback: remove handlers manually
-            try:
-                root = hydralog.getLogger()
-                for h in list(root.handlers):
-                    try:
-                        h.flush()
-                        h.close()
-                    except Exception:
-                        pass
-                root.handlers = []
-            except Exception:
-                pass
+        self.log.shutdown()
 
         # Force a GC pass to free memory now
         try:
