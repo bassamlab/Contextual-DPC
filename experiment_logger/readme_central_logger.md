@@ -8,6 +8,7 @@ A simple, extensible experiment logger built on Python's standard `logging` modu
 - Level-specific log files under a `levels/` subfolder (e.g., `levels/ERROR.log`, `levels/CRITICAL.log`)
 - CLI-configurable console log level
 - Minimal API with rich features inherited from `logging`
+- Dummy logger with warning when `run_experiment(ExperimentLogger().get_adapter())` is created
 
 ## Installation
 

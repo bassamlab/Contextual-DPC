@@ -12,6 +12,19 @@ LOG_LEVELS_MAP = {
     "NOTSET": logging.NOTSET,
 }
 
+class _NoOpAdapter:
+    """
+    A no-op adapter that matches the interface used by ExperimentLogger adapters.
+    It accepts any arguments and does nothing, preventing errors when logging is disabled.
+    """
+
+    def info(self, *args, **kwargs): pass
+    def debug(self, *args, **kwargs): pass
+    def warning(self, *args, **kwargs): pass
+    def error(self, *args, **kwargs): pass
+    def critical(self, *args, **kwargs): pass
+
+
 
 class UnknownTopicError(ValueError):
     def __init__(self, topic: str, known_topics: Iterable[str]):
@@ -116,8 +129,8 @@ class ExperimentLogger:
 
     def __init__(
         self,
-        root_dir: Union[str, Path],
-        topics: Iterable[str],
+        root_dir: Union[str, Path] = None,
+        topics: Iterable[str] = None,
         *,
         base_level: int = logging.DEBUG,
         fmt: str = "[%(asctime)s] [%(levelname)s] [%(topic)s] %(message)s",
@@ -142,6 +155,18 @@ class ExperimentLogger:
                 - exact=False writes level and above (e.g., WARNING and higher)
                 Files are saved under <root_dir>/levels/<LEVEL>.log
         """
+        # Disabled mode when constructed without configuration (Null Object pattern)
+        self._disabled = root_dir is None and topics is None and separate_level_logs is None
+
+        if self._disabled:
+            # One-time warning to alert the user that logging is disabled
+            print("[WARNING] Dummy ExperimentLogger is in use: no logs will be persisted.")
+            self.topics = []
+            self.root_dir = None
+            self.separate_level_logs = None
+            self.get_adapter = lambda: _NoOpAdapter()
+            return
+
         self.root_dir = Path(root_dir)
         self.root_dir.mkdir(parents=True, exist_ok=True)
 

@@ -85,6 +85,15 @@ def main():
     finally:
         exp_logger.shutdown()
 
+    print('testing null adapter')
+    try:
+        run_experiment(ExperimentLogger().get_adapter())
+    except Exception as e:
+        # Show how errors surface when topics are wrong or missing
+        adapter.error(f"Experiment failed: {e}", topic=topics[0], extra={})
+    finally:
+        exp_logger.shutdown()
+
 
 if __name__ == "__main__":
     main()
