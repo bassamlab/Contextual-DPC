@@ -105,7 +105,7 @@ class TrajectoryCollection:
 
             selected_indices = np.sort(selected_indices)
 
-            print(f"[INFO] Selected {len(selected_indices)} from {self.active_trajectory_set.dim} trajectories for initial set")
+            #print(f"[INFO] Selected {len(selected_indices)} from {self.active_trajectory_set.dim} trajectories for initial set")
 
             self.filter(selected_indices)
 

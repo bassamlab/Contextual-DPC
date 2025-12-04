@@ -18,6 +18,7 @@ defaults:
 
 # 2. Global parameters
 data_dir: "data/drone"
+
 logging:
   level: "INFO"
 

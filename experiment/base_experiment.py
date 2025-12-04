@@ -25,7 +25,7 @@ from experiment.paths import select_path, DroneSuperposedPath
 
 # logging
 from experiment.custom_logger import CustomLogger as DataLogger
-from experiment.central_logger import setup_logging, get_logger, stop_logging
+from experiment_logger.logger import ExperimentLogger
 import uuid
 
 # hydra imports

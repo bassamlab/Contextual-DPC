@@ -2,14 +2,12 @@ import importlib
 import inspect
 import logging
 import gc
-import sys
-import os
 
 import hydra
 from omegaconf import DictConfig, OmegaConf
 
 from experiment.drone_new import AVAILABLE_EXPERIMENTS
-from experiment.central_logger import stop_logging
+from experiment_logger.logger import stop_logging
 
 
 @hydra.main(config_path="config", config_name="config", version_base=None)
