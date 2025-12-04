@@ -12,7 +12,6 @@ defaults:
   - controller/default_drone_dpc_controller
   - experiment/base_drone_experiment  # points to your experiment config which overrides the above configuration
   - path/params
-  - logging/default_logging
  # - hydra/SAMPLER_sweep_percentile_and_score
   - _self_  # ensures config.yaml is loaded last (can override previous configs)
 

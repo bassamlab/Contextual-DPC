@@ -94,6 +94,23 @@ def main():
     finally:
         exp_logger.shutdown()
 
+    print('testing crash during log')
+    try:
+        exp_logger = ExperimentLogger(
+            root_dir='crash',
+            topics=topics,
+            separate_level_logs=separate_level_logs or None,
+        )
+        logger_adapter = exp_logger.get_adapter()
+        logger_adapter.info("Initializing model...", topic="train", extra={})
+        time.sleep(0.05)
+        logger_adapter.debug("Model config: layers=4, hidden=256", topic="train", extra={})
+        raise()
+    except Exception as e:
+        # Show how errors surface when topics are wrong or missing
+        adapter.error(f"Experiment failed: {e}", topic=topics[0], extra={})
+    finally:
+        pass
 
 if __name__ == "__main__":
     main()

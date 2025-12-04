@@ -129,7 +129,7 @@ class BaseDroneExperiment:
             # guard: data_logger may not exist
             self.data_logger.stats_log({'[EXP] env_timestep': dt})
         self.end_experiment()
-        self.log.info('Experiment finished')
+        self.log.info('Experiment finished', topic=topic)
 
     # ------------------ Setup Methods ------------------
     def setup_logger(self) -> None:
@@ -141,15 +141,16 @@ class BaseDroneExperiment:
         # --- Experiment logger setup ----
         logger_config = self.cfg.get("logger", {})
         log_root = logger_config.get("log_root", 'logs')
+        root_dir = Path(self.output_folder,log_root)
         console_level = logger_config.get("console_level", "INFO")
         topics = logger_config.get("topics", ['log'])
         separate_level_logs = logger_config.get("separate_level_logs", None)
-        exp_logger = ExperimentLogger(
-            root_dir=log_root,
+        self.exp_logger = ExperimentLogger(
+            root_dir=str(root_dir),
             topics=topics,
             separate_level_logs=separate_level_logs,
         )
-        self.log = exp_logger.get_adapter(console_level=console_level)
+        self.log = self.exp_logger.get_adapter(console_level=console_level)
 
         # --- Data logger setup ---
         self.data_logger = DataLogger(
@@ -520,8 +521,6 @@ class BaseDroneExperiment:
         except Exception:
             pass
 
-        # Stop centralized logging
-        self.log.shutdown()
-
+        self.exp_logger.shutdown()
 
         print("Experiment ended.")
