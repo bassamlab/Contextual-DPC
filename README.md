@@ -5,6 +5,20 @@ Research code for data-driven trajectory-following controllers in simulation. Th
 - Easy onboarding for new students
 - Modular integration with simulation environments (e.g., [F1TENTH Gym](https://github.com/f1tenth/f1tenth_gym))
 
+---
+
+## Table of Contents
+- [Quick Start](#quick-start)
+- [Project Overview](#project-overview)
+- [Hydra Configuration](#hydra-configuration)
+- [Outputs](#outputs)
+- [Preprocessing](#preprocessing)
+- [Modules](#modules)
+- [Dependencies](#dependencies)
+- [License](#License)
+
+---
+
 ## Getting Started
 
 ### Run your first experiment
@@ -65,7 +79,7 @@ trajectory-following-framework/
 ├── README.md
 ├── requirements.txt
 ```
-
+--- 
 ## Hydra Configuration
 
 Hydra controls all experiment settings via layered config files.
@@ -80,7 +94,7 @@ python -m experiment.main --config-dir outputs/single/2025-12-05_11-02-06_/.hydr
 ```
 Note: Rename the run’s `config.yaml` to `overwrite.yaml` (or any name you plan to use with `--config-name`).
 
-Important: Configs are applied top-to-bottom. Later-loaded configs (e.g., via `+experiment=name`) override earlier parameters.
+**Important**: Configs are applied top-to-bottom. Later-loaded configs (e.g., via `+experiment=name`) override earlier parameters.
 
 ### Loading values
 
@@ -200,6 +214,7 @@ Structured run statistics are captured via the custom `DataLogger`. These stats 
   - These summaries are saved with the run artifacts
   - Post-processing scripts read the stats to aggregate results across runs/sweeps
 
+---
 ## Preprocessing
 
 ### Loading and Saving
@@ -242,7 +257,7 @@ Scenario definitions for vehicle experiments (e.g., race tracks).
 
 ---
 
-## 📦 Dependencies
+## Dependencies
 
 Notable:
 - `f1tenth_gym` (installed via pip from GitHub)
@@ -255,6 +270,6 @@ pip install -r requirements.txt
 
 ---
 
-## 📜 License
+## License
 
 Licensed under the MIT License. See [LICENSE](./LICENSE) for details.
