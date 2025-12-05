@@ -9,8 +9,6 @@ from .samplers import (
     path_distance_sampling,
 )
 from .distributions import get_spread_func
-
-from experiment_logger.logger import ExperimentLogger
 import logging
 topic = 'trajectory_sampling'
 
@@ -32,7 +30,6 @@ def select_trajectories(
     reduced_input_matrix_future: NDArray[np.float64],
     reduced_output_matrix_future: NDArray[np.float64],
     cfg: Any,
-    log: ExperimentLogger = logging.getLogger(__name__),
     base_input_matrix_past: Optional[NDArray[np.float64]] = None,
     base_input_matrix_future: Optional[NDArray[np.float64]] = None,
     base_output_matrix_past: Optional[NDArray[np.float64]] = None,
@@ -54,6 +51,7 @@ def select_trajectories(
       3) cfg.controller.path_sampling.debug (if present)
       4) False
     """
+    log = logging.getLogger(topic),
     ctrl = cfg.controller
     debug = ctrl.path_sampling.sampling_debug
     _validate_shapes(

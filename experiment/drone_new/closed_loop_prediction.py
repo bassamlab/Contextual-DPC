@@ -1,6 +1,6 @@
 import copy
 from collections import deque
-from experiment.base_experiment import BaseDroneExperiment
+from experiment.base_drone_experiment import BaseDroneExperiment
 import numpy as np
 
 

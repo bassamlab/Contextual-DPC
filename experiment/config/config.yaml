@@ -24,6 +24,11 @@ logger:
   console_level: "ERROR"
   topics: [datalogger, base_exp, experiment, drone_dpc, dpc, trajectory_sampling, data_loading, pre_processing]
 
+progress_bar:
+  value: true
+  time_interval_s: 20
+  bar_width: 50
+
 # 4. Experiment selection
 experiment:
   name: "ClosedLoopPrediction"  # name of the experiment class to run (e.g. DeePCprediction, CollectData, PreProcess, ClosedLoopPrediction, BaseDroneExperiment)

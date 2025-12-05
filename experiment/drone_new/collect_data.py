@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import Any
 
 import numpy as np
-from experiment.base_experiment import BaseDroneExperiment
+from experiment.base_drone_experiment import BaseDroneExperiment
 from pybullet import applyExternalForce, getEulerFromQuaternion, getQuaternionFromEuler, LINK_FRAME
 from pathlib import Path
 

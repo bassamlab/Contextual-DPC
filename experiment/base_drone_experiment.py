@@ -96,6 +96,9 @@ class BaseDroneExperiment:
         self._crash_time: Optional[float] = None
         self._crash_step: Optional[int] = None
 
+        # CLI updater
+        self.last_progress_time = -1
+
     def run(self) -> None:
         """
         Main experiment loop. Sets up environment, controllers, planner, runs simulation, and handles logging.
@@ -115,8 +118,10 @@ class BaseDroneExperiment:
         obs, reward, terminated, truncated, info = self.env.step(action)
 
         self.log.info('Entering main simulation loop...')
-        for i in range(int(self.cfg.experiment.duration_sec * self.env.CTRL_FREQ)):
+        final_i = int(self.cfg.experiment.duration_sec * self.env.CTRL_FREQ)
+        for i in range(final_i):
             start_time = time.time()
+            self.cli_update(start_time, i, final_i)
             action = self.step_control(i, obs, action)
             obs, reward, terminated, truncated, info = self.env.step(action)
             self.disturbance_step(obs, action)
@@ -130,6 +135,29 @@ class BaseDroneExperiment:
             self.data_logger.stats_log({'[EXP]_env_timestep': dt})
         self.end_experiment()
         self.log.info('Experiment finished')
+
+    # ------------------ Update method ------------------
+    def cli_update(self, start_time, i, final_i):
+        settings = self.cfg.get('progress_bar')
+        if not settings.get('value', False):
+            return
+        if start_time < self.last_progress_time:
+            return
+        self.last_progress_time = start_time
+        frac = i / final_i
+        percent = frac * 100
+        bar_width = settings.get('bar_width', 20)
+
+        # Build the bar
+        filled = int(round(bar_width * frac))
+        bar = "█" * filled + "─" * (bar_width - filled)
+
+        # Compose line; use carriage return for in-place update
+        line = f"\rSimulation progress: |{bar}| {percent:6.2f}% ({i}/{final_i})"
+
+        # Print; newline only at completion
+        end = "\n" if i >= final_i else ""
+        print(line, end=end, flush=True)
 
     # ------------------ Setup Methods ------------------
     def setup_logger(self) -> None:

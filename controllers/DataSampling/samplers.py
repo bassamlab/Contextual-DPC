@@ -316,6 +316,7 @@ def _default_stacked_distance(
 
     Returns an array of non-negative distances of shape (N,).
     """
+    log = logging.getLogger(topic)
     Dp, N = output_matrix_past.shape
     Df, N2 = output_matrix_future.shape
     if N != N2:
@@ -366,7 +367,11 @@ def _default_stacked_distance(
     dists_f_norm = (dists_f - np.mean(dists_f)) / (np.std(dists_f) + 1e-12)
     dists = dists_p_norm + dists_f_norm
 
-    loggin.getlogger(topic).debug("_default_stacked_distance: computed distances:", dists)
+    log.debug(
+        "_default_stacked_distance: N=%d mean=%.4f std=%.4f min=%.4f max=%.4f",
+        dists.size, float(dists.mean()), float(dists.std()),
+        float(dists.min()), float(dists.max())
+    )
 
     return dists
 

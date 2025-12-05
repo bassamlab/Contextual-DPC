@@ -66,7 +66,7 @@ def quadrotor_linearized_matrices(params, Ts=0.02):
 
     return A_d, B_d, C, D
 
-from experiment.base_experiment import BaseDroneExperiment
+from experiment.base_drone_experiment import BaseDroneExperiment
 from controllers.DroneMPC.DroneMPC import DroneMPCplanner
 
 class MPC(BaseDroneExperiment):
