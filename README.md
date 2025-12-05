@@ -82,6 +82,32 @@ Note: Rename the run’s `config.yaml` to `overwrite.yaml` (or any name you plan
 
 Important: Configs are applied top-to-bottom. Later-loaded configs (e.g., via `+experiment=name`) override earlier parameters.
 
+### Loading values
+
+When loading the configuration:
+- The top-level configuration is a standard `dict`.
+- Nested sections are `DictConfig` objects (from OmegaConf).
+
+#### Recommended ways to retrieve values
+
+1. Error if missing (preferred for required values)
+   - Dot access (compact):  
+     `config.key`
+   - Key access (useful in scripts):  
+     `config['key']`
+
+2. Provide a default (for optional values)  
+   `config.get('key', default_value)`
+
+#### Notes
+
+- The configuration is a Hydra/OmegaConf object, similar to a normal dictionary.
+- Some functions may require a plain `dict`. Convert with:
+  ```python
+  from omegaconf import OmegaConf
+  plain_dict = OmegaConf.to_container(cfg)
+  ```
+
 ### Overrides 
 Above we have already used a bit of the overides. But bellow one can see how to add overrides to a run.
 It is very usefull to change a single parameter or a collection within the configuration.
