@@ -18,7 +18,7 @@ def combos(param_grid):
 
 # 2) One evaluation of a combo — all heavy work is inside the process
 def evaluate_one(params):
-    from controllers.drone.configs import drone_dpc_config
+    from controllers.drone_dpc.configs import drone_dpc_config
     # build a fresh config and apply overrides
     cfg = drone_dpc_config()
     cfg.PREDICTION_HORIZON    = params["PREDICTION_HORIZON"]

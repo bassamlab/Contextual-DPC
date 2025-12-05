@@ -48,7 +48,7 @@ from controllers.vehicle.vehicle_data_processing import (
     wrap_heading_angle,
 )
 
-from controllers.DataProcessing.matrix_ops import (
+from controllers.data_processing.matrix_ops import (
     normalize_inputs,
     normalize_outputs,
     denormalize_inputs,

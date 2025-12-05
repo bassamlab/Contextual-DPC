@@ -6,14 +6,14 @@ import numpy as np
 
 # controller
 from controllers.base.dpc import DPC, DPCdata, DPCWeights
-from controllers.DataProcessing.matrix_ops import (
+from controllers.data_processing.matrix_ops import (
     normalize_inputs,
     normalize_outputs,
     denormalize_inputs,
     denormalize_outputs,
     get_nparray_from_matrix,
 )
-from controllers.drone.drone_data_processing import (
+from controllers.drone_dpc.drone_data_processing import (
     align_drone_outputs,
     unalign_drone_outputs,
     align_drone_inputs,
@@ -26,7 +26,7 @@ from matplotlib.lines import Line2D
 import matplotlib.pyplot as plt
 
 # logging imports
-from experiment.data_logger import CustomLogger as DataLogger
+from experiment.drone.drone_data_logger import CustomLogger as DataLogger
 import logging
 topic = 'drone_dpc' # topic for logger
 

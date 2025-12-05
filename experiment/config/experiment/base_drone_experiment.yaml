@@ -28,11 +28,9 @@ save_flight: false # Flight data
 save_stats: true # Custom logging stats
 plot_trajectories: true
 
-output_folder: "results"
-
 #data
 data_dir: "data/drone"
-train_data: "radius1.5"
+train_data: ""
 
 #Trajectory and position
 trajectory_period: 1 #voor collect data origineel is het 10
@@ -43,3 +41,11 @@ minimal_height: 0.2
 
 #path setup
 path_type: "DroneRandomSphericalPath"
+
+#simulation parameters
+NOISE: false
+WIND: false
+position_noise: 0.0005
+orientation_noise: 0.002
+velocity_noise: 0.005
+wind_std: 0.01

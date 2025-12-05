@@ -1,35 +1,18 @@
-# conf/config.yaml
-hydra:
-  run:
-    dir: ./outputs/single/${now:%Y-%m-%d_%H-%M-%S}_${hydra.job.override_dirname}
-  sweep:
-    dir: ./outputs/multirun/${now:%Y-%m-%d_%H-%M-%S}_ #file folder
-    subdir: ${hydra.job.override_dirname}
-
 # 1. Defaults list (order matters; first included configs can be overridden by later ones)
 defaults:
-  - collect_data/default
   - controller/default_drone_dpc_controller
-  - experiment/base_drone_experiment  # points to your experiment config which overrides the above configuration
+  - experiment/base_drone_experiment
+  - hydra/default_hydra
+  - logger/default_logger
   - path/params
- # - hydra/SAMPLER_sweep_percentile_and_score
   - _self_  # ensures config.yaml is loaded last (can override previous configs)
 
-# 2. Global parameters
-data_dir: "data/drone"
+# Experiment selection
+experiment:
+  name: "ClosedLoopPrediction"  # name of the experiment class to run (e.g. DeePCprediction, CollectData, PreProcess, ClosedLoopPrediction, BaseDroneExperiment)
 
-# 3. logger settings
-logger:
-  log_root: logs
-  console_level: "ERROR"
-  topics: [datalogger, base_exp, experiment, drone_dpc, dpc, trajectory_sampling, data_loading, pre_processing]
-
+# Other settings
 progress_bar:
   value: true
   time_interval_s: 20
   bar_width: 50
-
-# 4. Experiment selection
-experiment:
-  name: "ClosedLoopPrediction"  # name of the experiment class to run (e.g. DeePCprediction, CollectData, PreProcess, ClosedLoopPrediction, BaseDroneExperiment)
-

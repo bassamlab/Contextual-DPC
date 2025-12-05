@@ -10,8 +10,8 @@ import matplotlib.pyplot as plt
 import pytest
 from omegaconf import OmegaConf
 
-from controllers.DataProcessing.matrix_ops import normalize_data
-from controllers.DataProcessing import plotting
+from controllers.data_processing.matrix_ops import normalize_data
+from controllers.data_processing import plotting
 
 # Safety caps for number of channels/plots to avoid long-running plotting on large inputs.
 MAX_INPUT_CHANNELS = 8

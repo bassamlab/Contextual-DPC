@@ -8,8 +8,8 @@ matplotlib.use("Agg")
 
 import pytest
 
-from controllers.DataProcessing.matrix_ops import align_drone_data
-from controllers.DataProcessing import plotting
+from controllers.data_processing.matrix_ops import align_drone_data
+from controllers.data_processing import plotting
 
 
 def make_dummy_trajectories(T=5, num_outputs=3, N=2, offsets=None):

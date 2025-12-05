@@ -30,7 +30,7 @@ SEEDS = list(range(10_000, 10_000 + N_RUNS))
 # -----------------------------
 def evaluate_one(num_traj, sampling, fixed_params, seed=None):
     # Build a fresh config
-    from controllers.drone.configs import drone_dpc_config
+    from controllers.drone_dpc.configs import drone_dpc_config
     cfg = drone_dpc_config()
     cfg.PREDICTION_HORIZON     = fixed_params["PREDICTION_HORIZON"]
     cfg.INITIALIZATION_HORIZON = fixed_params["INITIALIZATION_HORIZON"]

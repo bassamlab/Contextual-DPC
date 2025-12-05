@@ -5,14 +5,11 @@ import numpy as np
 
 
 # import DroneDPC explicitly since the experiment will create the planner and pass logger into it
-from controllers.drone.drone_dpc import DroneDPC
-
+from controllers.drone_dpc.drone_dpc import DroneDPC
 topic = 'experiment'
 
 
 class ClosedLoopPrediction(BaseDroneExperiment):
-    name = "closed_loop_prediction"
-
     def setup_data_and_planner(self):
         super().setup_data_and_planner()
 

@@ -8,7 +8,7 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 
 # data loading
-from controllers.DataProcessing.loading import find_compatible_processed_data
+from controllers.data_processing.loading import find_compatible_processed_data
 
 # Simulation environment
 from gym_pybullet_drones.utils.enums import DroneModel, Physics
@@ -16,15 +16,15 @@ from gym_pybullet_drones.envs.CtrlAviary import CtrlAviary
 from gym_pybullet_drones.utils.utils import sync
 
 # DeePC controller
-from controllers.drone.drone_position_controller import DronePositionController
-from controllers.drone.drone_attitude_controller import DroneAttitudeController
+from controllers.drone_dpc.drone_position_controller import DronePositionController
+from controllers.drone_dpc.drone_attitude_controller import DroneAttitudeController
 
 # paths
-from experiment.paths import select_path, DroneSuperposedPath
+from utils.paths import select_path, DroneSuperposedPath
 
 # logging
-from experiment.data_logger import CustomLogger as DataLogger
-from experiment.config_logger import configure_logging
+from experiment.drone.drone_data_logger import CustomLogger as DataLogger
+from utils.config_logger import configure_logging
 import logging
 topic = 'base_exp'
 
@@ -38,8 +38,6 @@ class BaseDroneExperiment:
     Base class for drone experiments. Handles environment setup, controller and planner initialization,
     main experiment loop, logging, and configuration saving.
     """
-    name = "base_drone_experiment"
-
     def __init__(self, cfg: DictConfig, preloaded_data: Optional[np.ndarray] = None):
         """
         Initialize experiment with config.
@@ -53,17 +51,18 @@ class BaseDroneExperiment:
         hydra_cfg = HydraConfig.get()
         mode = hydra_cfg.mode
 
+        print(f"[Base Experiment] Mode: performing experiment run {self.__class__.__name__}")
         # Select output directory depending on mode
         if mode.name == "MULTIRUN":
             # For multirun jobs, each child has its own folder
             self.output_folder = Path(hydra_cfg.runtime.output_dir)
             sweep_parent = Path(hydra_cfg.sweep.dir)  # common parent for all runs
-            print(f"[MULTIRUN] Parent folder: {sweep_parent}")
-            print(f"[MULTIRUN] Current run folder: {self.output_folder}")
+            print(f"[Base Experiment] -MULTIRUN Parent folder: {sweep_parent}")
+            print(f"[Base Experiment] -MULTIRUN Current run folder: {self.output_folder}")
         else:
             # For normal single runs
             self.output_folder = Path(hydra_cfg.runtime.output_dir)
-            print(f"[SINGLE RUN] Output folder: {self.output_folder}")
+            print(f"[Base Experiment] -SINGLE RUN Output folder: {self.output_folder}")
 
         # setting up logger
         self.log: logging.Logger = None
@@ -103,7 +102,7 @@ class BaseDroneExperiment:
         """
         Main experiment loop. Sets up environment, controllers, planner, runs simulation, and handles logging.
         """
-        print("Starting experiment run...") # Only information statement that always gets printed
+        print("[Base Experiment] Starting experiment run...") # Only information statement that always gets printed
         # experiment setup
         self.setup_logger()
         self.log.info('Setting up environment, controller and data...')
@@ -514,7 +513,7 @@ class BaseDroneExperiment:
         if self.cfg.experiment.save_flight:
             try:
                 # If we stopped early due to crash, include that info in the filename or stats already recorded
-                self.data_logger.save_as_csv(self.name)
+                self.data_logger.save_as_csv(self.__class__.__name__)
             except Exception:
                 self.log.exception("Failed to save flight CSV")
 

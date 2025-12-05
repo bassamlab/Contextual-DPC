@@ -10,8 +10,8 @@ from controllers.base. dpc_predictor import DPCPredictor
 from controllers.vehicle.configs import vehicle_dpc_config
 from controllers.vehicle.vehicle_data_processing import align_vehicle_data, normalize_heading_angle, \
     unalign_vehicle_outputs, align_vehicle_outputs
-from controllers.DataProcessing.loading import read_data # Read_data is likey not compatible anymore
-from controllers.DataProcessing.matrix_ops import make_input_output_matrices
+from controllers.data_processing.loading import read_data # Read_data is likey not compatible anymore
+from controllers.data_processing.matrix_ops import make_input_output_matrices
 
 
 def main():

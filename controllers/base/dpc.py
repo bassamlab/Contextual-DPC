@@ -37,7 +37,7 @@ from copy import deepcopy
 import cvxpy
 import numpy as np
 from scipy.sparse import block_diag
-from controllers.DataSampling import sampler_selection
+from controllers.data_sampling import sampler_selection
 
 # Debug imports
 import logging

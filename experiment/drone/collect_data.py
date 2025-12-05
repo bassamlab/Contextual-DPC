@@ -7,11 +7,11 @@ from pybullet import applyExternalForce, getEulerFromQuaternion, getQuaternionFr
 from pathlib import Path
 
 topic = 'experiment'
+
 class CollectData(BaseDroneExperiment):
     """
     Experiment using DSLPIDControl for drone(s) with random spherical reference path.
     """
-    name = "CollectPEData"
     def __init__(self, cfg):
         super().__init__(cfg)
         self.data_rows = [] #aditional tracking variable
@@ -42,17 +42,17 @@ class CollectData(BaseDroneExperiment):
     def disturbance_step(self, obs, action):
         #todo validate if this disturbance is actually working
         for j in range(self.cfg.experiment.num_drones):
-            if self.cfg.collect_data.NOISE:
-                obs[j][0:3] += np.random.normal(0, self.cfg.collect_data.position_noise, 3)
+            if self.cfg.experiment.NOISE:
+                obs[j][0:3] += np.random.normal(0, self.cfg.experiment.position_noise, 3)
                 current_euler = getEulerFromQuaternion(obs[j][3:7])
-                noisy_euler = current_euler + np.random.normal(0, self.cfg.collect_data.orientation_noise, 3)
+                noisy_euler = current_euler + np.random.normal(0, self.cfg.experiment.orientation_noise, 3)
                 obs[j][3:7] = getQuaternionFromEuler(noisy_euler)
-                obs[j][10:13] += np.random.normal(0, self.cfg.collect_data.velocity_noise, 3)
+                obs[j][10:13] += np.random.normal(0, self.cfg.experiment.velocity_noise, 3)
             # Add wind if enabled
-            if self.cfg.collect_data.WIND:
+            if self.cfg.experiment.WIND:
                 drone_uid = self.env.DRONE_IDS[j]
-                Fx = np.random.normal(0, self.cfg.collect_data.wind_std)
-                Fy = np.random.normal(0, self.cfg.collect_data.wind_std)
+                Fx = np.random.normal(0, self.cfg.experiment.wind_std)
+                Fy = np.random.normal(0, self.cfg.experiment.wind_std)
                 applyExternalForce(
                     objectUniqueId=drone_uid,
                     linkIndex=-1,
@@ -80,7 +80,7 @@ class CollectData(BaseDroneExperiment):
             reference_pos = tuple(map(float, self.TARGET_POS[j][self.wp_counters[j]]))
             self.data_logger.log_prediction(predicted=pred, measured=measured, reference=reference_pos, step=i,
                                             drone=j)
-            self.log.debug("Logged measured outputs (to data_logger)", extra={"t": i, "drone": j}, topic=topic)
+            self.log.debug("Logged measured outputs (to data_logger)", extra={"t": i, "drone": j})
 
     def end_experiment(self) -> None:
         folder = Path(self.output_folder)  # Use hydra run dir
@@ -93,7 +93,7 @@ class CollectData(BaseDroneExperiment):
 
         # Save to CSV with headers
         with open(csv_file, "w") as f:
-            f.write(",".join(self.cfg.collect_data.columns) + "\n")
+            f.write(",".join(self.cfg.experiment.save_data_columns) + "\n")
             np.savetxt(f, array, delimiter=",")
 
         # Save fast npy

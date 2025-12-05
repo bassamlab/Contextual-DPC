@@ -1,7 +1,7 @@
 import numpy as np
 from collections import deque
 import copy
-from experiment.drone_new.closed_loop_prediction import get_reference_horizon_segment
+from experiment.drone.closed_loop_prediction import get_reference_horizon_segment
 import numpy as np
 from scipy.linalg import expm
 
@@ -67,7 +67,7 @@ def quadrotor_linearized_matrices(params, Ts=0.02):
     return A_d, B_d, C, D
 
 from experiment.base_drone_experiment import BaseDroneExperiment
-from controllers.DroneMPC.DroneMPC import DroneMPCplanner
+from controllers.drone_mpc.drone_mpc import DroneMPCplanner
 
 class MPC(BaseDroneExperiment):
     name = "MPC"
