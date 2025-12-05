@@ -100,7 +100,7 @@ class ClosedLoopPrediction(BaseDroneExperiment):
                         self.data_logger.log_prediction(predicted=pred, measured=measured, reference=reference_pos, step=i, drone=j)
                     except Exception:
                         # avoid failing experiment when logger fails; still record locally as fallback
-                        self.log.exception("data_logger.log_prediction() failed", extra={"t": i, "drone": j})
+                        self.log.warning("data_logger.log_prediction() failed", extra={"t": i, "drone": j})
                 self.log.debug("Logged measured outputs (to data_logger)", extra={"t": i, "drone": j})
 
     def plot_controller_modes(self):

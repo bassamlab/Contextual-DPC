@@ -72,8 +72,10 @@ class DPC:
         self.data_logger = data_logger
         # Guard the optional data_logger (do not assume it's provided)
         if self.data_logger is not None and hasattr(self.data_logger, "add_tracked_stats"):
-            self.data_logger.add_tracked_stats(['[DPC]_Solution type', '[DPC]_Problem solve time',
-                                                '[DPC]_Online sampling solve-ability', '[DPC]_solve-ability'])
+            self.data_logger.add_tracked_stats(
+                ['[DPC]_Solution type', '[DPC]_Problem solve time',
+                 '[DPC]_Online_sampling_solve-ability', '[DPC]_solve-ability']
+            )
         self.config = config
         self.output_dim = output_dim
         self.weights = weights
@@ -237,7 +239,7 @@ class DPC:
             constraints += ccb
             self.log.debug("Applied constraint callback", extra={"callback_constraints_count": len(ccb)})
         except Exception:
-            self.log.exception("Constraint callback raised an exception")
+            self.log.warning("Constraint callback raised an exception")
             raise
 
         # Setting pre-slicing (persistently exciting)
@@ -403,7 +405,7 @@ class DPC:
                 reference_future=np.matrix.flatten(self.reference_trajectory.value, order="F"),
                 outdir=self.data_logger.OUTPUT_FOLDER
             )
-            DPC_plan_log['[DPC]_Online sampling solve-ability'] = self.diagnostic_assessment()
+            DPC_plan_log['[DPC]_Online_sampling_solve-ability'] = self.diagnostic_assessment()
 
         # Single solve (captures stdout/stderr); verbosity controlled by config
         primary_result = self._solve_with_capture(solver_kwargs={"warm_start": True, "ignore_dpp": True})
@@ -418,7 +420,7 @@ class DPC:
 
         if primary_result["status"] == "exception":
             # If the solver crashed, log the captured text and re-raise the underlying exception.
-            self.log.exception("Exception during DPC solver invocation; captured CVXPY output: %s",
+            self.log.warning("Exception during DPC solver invocation; captured CVXPY output: %s",
                                   primary_result["cvx_text"])
             DPC_plan_log['[DPC]_Solution type'] = 'exception'
             # Re-raise to preserve behavior of the original code

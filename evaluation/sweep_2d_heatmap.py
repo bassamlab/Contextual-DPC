@@ -186,7 +186,7 @@ def build_dataframe(base: Path, xy_param, xy_vals, metric: str, agg_field: Optio
 
         # Retrieving sweep parameters
         run_folder = f.parent.parent
-        config_path = Path(run_folder,'run_config.yaml')
+        config_path = Path(run_folder,'.hydra/config.yaml')
         with config_path.open("r", encoding="utf-8") as config_file:
             config = yaml.safe_load(config_file)
         x = get_by_path(config, xy_param[0])

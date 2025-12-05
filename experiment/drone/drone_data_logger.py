@@ -214,7 +214,7 @@ class CustomLogger(Logger):
             self._stats_log_file.write(json.dumps(event) + "\n")
         except Exception:
             # file write may fail but don't let it interrupt the experiment
-            self.logger.exception("[CustomLogger] Failed to write to stats.log")
+            self.logger.warning("[CustomLogger] Failed to write to stats.log")
 
         if unknown_keys:
             warning_msg = f"[CustomLogger] Warning: Untracked stat keys provided: {unknown_keys}"
@@ -230,7 +230,7 @@ class CustomLogger(Logger):
         try:
             df.to_csv(path, index=False)
         except Exception:
-            self.logger.exception(f"[CustomLogger] Failed to write CSV {path}")
+            self.logger.warning(f"[CustomLogger] Failed to write CSV {path}")
 
     def _compute_prediction_errors(self, px: np.ndarray, py: np.ndarray, pz: np.ndarray,
                                    mx: np.ndarray, my: np.ndarray, mz: np.ndarray):
@@ -416,13 +416,16 @@ class CustomLogger(Logger):
             if values and isinstance(values[0], dict):
                 subkeys = sorted({sk for v in values for sk in v.keys()})
                 csvfile = os.path.join(self.stats_folder, f"{key}-timeseries.csv")
-                with open(csvfile, "w", newline='', encoding="utf-8") as f:
-                    writer = csv.writer(f)
-                    writer.writerow(["step"] + subkeys)
-                    for i, v in enumerate(values):
-                        row = [i]
-                        row += [v.get(sk, "") for sk in subkeys]
-                        writer.writerow(row)
+                try:
+                    with open(csvfile, "w", newline='', encoding="utf-8") as f:
+                        writer = csv.writer(f)
+                        writer.writerow(["step"] + subkeys)
+                        for i, v in enumerate(values):
+                            row = [i]
+                            row += [v.get(sk, "") for sk in subkeys]
+                            writer.writerow(row)
+                except:
+                    self.logger.warning(f"[CustomLogger] Failed to write timeseries CSV for {key}", extra={})
             else:
                 csvfile = os.path.join(self.stats_folder, f"{key}-timeseries.csv")
                 with open(csvfile, "w", newline='', encoding="utf-8") as f:
@@ -434,7 +437,7 @@ class CustomLogger(Logger):
         try:
             self._save_prediction_plots_and_stats()
         except Exception:
-            self.logger.exception("[CustomLogger] Exception while generating prediction plots/stats", extra={})
+            self.logger.warning("[CustomLogger] Exception while generating prediction plots/stats", extra={})
 
         final_summary = {}
         for key, values in self.stats.items():
@@ -454,7 +457,7 @@ class CustomLogger(Logger):
         try:
             self._write_aggregated_summary_csv(final_summary)
         except Exception:
-            self.logger.exception("[CustomLogger] Failed to write aggregated summary CSV", extra={})
+            self.logger.warning("[CustomLogger] Failed to write aggregated summary CSV", extra={})
 
         # Print summary to stdout and to logger
         print("==== Experiment Statistics Summary ====")
@@ -587,7 +590,7 @@ class CustomLogger(Logger):
         try:
             plt.savefig(os.path.join(self.OUTPUT_FOLDER, 'output_figure.png'), dpi=dpi)
         except Exception:
-            self.logger.exception("[CustomLogger] Failed to save main plot")
+            self.logger.warning("[CustomLogger] Failed to save main plot")
         finally:
             try:
                 plt.close(fig)
@@ -719,7 +722,7 @@ class CustomLogger(Logger):
                 fig.savefig(plot_path)
                 self.logger.info(f"[CustomLogger] Saved trace vs reference 3D plot for drone {d} to {plot_path}")
             except Exception:
-                self.logger.exception(f"[CustomLogger] Failed to save trace vs reference 3D plot for drone {d}")
+                self.logger.warning(f"[CustomLogger] Failed to save trace vs reference 3D plot for drone {d}")
             finally:
                 try:
                     plt.close(fig)
@@ -764,7 +767,7 @@ class CustomLogger(Logger):
             fig.savefig(plot_path)
             self.logger.info(f"[CustomLogger] Saved prediction vs measured plot for drone {drone_idx} to {plot_path}")
         except Exception:
-            self.logger.exception(f"[CustomLogger] Failed to save plot for drone {drone_idx}")
+            self.logger.warning(f"[CustomLogger] Failed to save plot for drone {drone_idx}")
         finally:
             # Always close the figure to free memory
             try:

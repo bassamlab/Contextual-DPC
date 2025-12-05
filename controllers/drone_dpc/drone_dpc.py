@@ -210,7 +210,7 @@ class DroneDPC:
                 "sim_time": sim_time,
             })
         except Exception:
-            self.log.exception("Failed to log prediction head")
+            self.log.warning("Failed to log prediction head")
 
         self.data_logger.stats_log(DroneDPC_plan_log) #saving the logged results
         return roll, pitch, yaw, thrust, x, y, z
@@ -291,7 +291,7 @@ class DroneDPC:
             except Exception:
                 # If saving fails, log but don't raise
                 try:
-                    self.log.exception("Failed to save debug plot")
+                    self.log.warning("Failed to save debug plot")
                 except Exception:
                     pass
 

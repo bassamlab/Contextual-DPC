@@ -125,13 +125,13 @@ class BaseDroneExperiment:
             obs, reward, terminated, truncated, info = self.env.step(action)
             self.disturbance_step(obs, action)
             self.log_step(i, obs)
-            if self._stop_due_to_crash:
-                self.log.warning(f"[WARN] Stopping simulation early due to crash detection at step {self._crash_step}, sim_time={self._crash_time:.3f}s")
             self.render_step()
             self.sync_step(i, environment_start_time)
             dt = (time.time() - start_time)
-            # guard: data_logger may not exist
             self.data_logger.stats_log({'[EXP]_env_timestep': dt})
+            if self._stop_due_to_crash:
+                self.log.warning(f"[WARN] Stopping simulation early due to crash detection at step {self._crash_step}, sim_time={self._crash_time:.3f}s")
+                break # stopping simulation loop
         self.end_experiment()
         self.log.info('Experiment finished')
 
@@ -459,7 +459,7 @@ class BaseDroneExperiment:
                     total_squared_position_error += float(err * err)
             except Exception:
                 # continue even if logging one drone fails
-                self.log.exception("data_logger.log() failed", extra={"t": i, "drone": j})
+                self.log.warning("data_logger.log() failed", extra={"t": i, "drone": j})
 
         if (self.crash_error_threshold is not None) and (total_squared_position_error > float(self.crash_error_threshold)):
             # record crash metadata
@@ -473,13 +473,12 @@ class BaseDroneExperiment:
                 extra={"t": i, "total_squared_position_error": total_squared_position_error, "threshold": self.crash_error_threshold},
 
             )
-
             try:
                 if getattr(self, "data_logger", None) is not None:
                     # save crash time & error value to tracked stats so they end up in saved results
                     self.data_logger.stats_log({'[EXP]_crash_time': self._crash_time, '[EXP]_crash_step': self._crash_step, '[EXP]_crash_total_error': total_squared_position_error})
             except Exception:
-                self.log.exception("Failed to write crash info to data_logger.stats_log()")
+                self.log.warning("Failed to write crash info to data_logger.stats_log()")
 
 
     def render_step(self) -> None:
@@ -515,22 +514,19 @@ class BaseDroneExperiment:
                 # If we stopped early due to crash, include that info in the filename or stats already recorded
                 self.data_logger.save_as_csv(self.__class__.__name__)
             except Exception:
-                self.log.exception("Failed to save flight CSV")
+                self.log.warning("Failed to save flight CSV")
 
         if self.cfg.experiment.save_stats:
             try:
-                # Ensure crash metadata is present in final stats if crash occurred and wasn't saved earlier
-                if self._stop_due_to_crash and getattr(self, "data_logger", None) is not None:
-                    self.data_logger.stats_log({'[EXP]_crash_time': self._crash_time, '[EXP]_crash_step': self._crash_step, '[EXP]_crash_triggered': True})
                 self.data_logger.save_stats()  # only save the resulting stats
             except Exception:
-                self.log.exception("Failed to save stats")
+                self.log.warning("Failed to save stats")
 
         if self.cfg.experiment.plot_trajectories:
             try:
                 self.data_logger.plot()
             except Exception:
-                self.log.exception("Failed to plot trajectories")
+                self.log.warning("Failed to plot trajectories")
 
         try:
             self.data_logger.close()
