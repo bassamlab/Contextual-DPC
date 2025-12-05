@@ -1,19 +1,49 @@
+from __future__ import annotations
+
 import copy
 from collections import deque
-from experiment.base_drone_experiment import BaseDroneExperiment
+from typing import Deque, Dict, List, Optional, Tuple
+
 import numpy as np
 
-
-# import DroneDPC explicitly since the experiment will create the planner and pass logger into it
+from experiment.base_drone_experiment import BaseDroneExperiment
 from controllers.drone_dpc.drone_dpc import DroneDPC
+
+import logging
 topic = 'experiment'
 
-
 class ClosedLoopPrediction(BaseDroneExperiment):
+    # ---- Attribute declarations (for static analysis and clarity) ----
+    counter: int
+    pred_x: Optional[np.ndarray]  # shape: (prediction_horizon,)
+    pred_y: Optional[np.ndarray]  # shape: (prediction_horizon,)
+    pred_z: Optional[np.ndarray]  # shape: (prediction_horizon,)
+    roll: Optional[np.ndarray]  # shape: (prediction_horizon,)
+    pitch: Optional[np.ndarray]  # shape: (prediction_horizon,)
+    yaw: Optional[np.ndarray]  # shape: (prediction_horizon,)
+    thrust: Optional[np.ndarray]  # shape: (prediction_horizon,)
+    controller_mode_log: List[str]
+    _last_prediction: Dict[int, Tuple[Optional[float], Optional[float], Optional[float]]]
+
+    # planner is a DroneDPC in this experiment
+    planner: Optional[DroneDPC]
+
+    # initial_outputs/inputs are deques with fixed maxlen = initialization_horizon
+    initial_outputs: List[Deque[float]]
+    initial_inputs: List[Deque[float]]
+
+    experiment_log: logging.Logger
+
+    def __init__(self, cfg):
+        super().__init__(cfg)
+        self.counter = self.cfg.controller.prediction_horizon
+
+    def setup_logger(self) -> None:
+        super().setup_logger()
+        self.experiment_log = logging.getLogger(topic)
+
     def setup_data_and_planner(self):
         super().setup_data_and_planner()
-
-        self.counter = self.cfg.controller.prediction_horizon
         self.pred_x, self.pred_y, self.pred_z = None, None, None
         self.roll = None
         self.pitch = None
@@ -27,12 +57,12 @@ class ClosedLoopPrediction(BaseDroneExperiment):
         self.initial_outputs = [deque(maxlen=self.cfg.controller.initialization_horizon) for _ in range(self.planner.output_dim)]
         if not self.initial_inputs:
             self.initial_inputs = [deque(maxlen=self.cfg.controller.initialization_horizon) for _ in range(self.cfg.controller.num_inputs)]
-        self.log.info("Planner created", extra={"planner": "DroneDPC", "output_dim": getattr(self.planner, "output_dim", None)})
+        self.experiment_log.info("Planner created", extra={"planner": "DroneDPC", "output_dim": getattr(self.planner, "output_dim", None)})
 
     def main_step_control(self, i: int, j: int, obs, action: np.ndarray):
         if len(self.initial_inputs[0]) < self.cfg.controller.initialization_horizon:
             self.controller_mode_log.append("PositionController")
-            self.log.debug("Using PositionController (initialization)", extra={"t": i, "drone": j})
+            self.experiment_log.debug("Using PositionController (initialization)", extra={"t": i, "drone": j})
             target_rpy, target_thrust = self.position_ctrl[j].computeRPYandThrust(
                 control_timestep=self.env.CTRL_TIMESTEP,
                 cur_pos=obs[j][0:3],
@@ -44,12 +74,12 @@ class ClosedLoopPrediction(BaseDroneExperiment):
         elif self.counter < self.cfg.controller.prediction_horizon - 1 and self.roll is not None:
             self.controller_mode_log.append("DeePC_PredictionSequence")
             self.counter += 1
-            self.log.debug("Following DeePC prediction sequence", extra={"t": i, "drone": j, "counter": self.counter})
+            self.experiment_log.debug("Following DeePC prediction sequence", extra={"t": i, "drone": j, "counter": self.counter})
             target_rpy = np.array([self.roll[self.counter], self.pitch[self.counter], self.yaw[self.counter]])
             target_thrust = self.thrust[self.counter]
         else:
             self.controller_mode_log.append("DeePC_PlanCall")
-            self.log.info("Calling planner.plan()", extra={"t": i, "drone": j})
+            self.experiment_log.info("Calling planner.plan()", extra={"t": i, "drone": j})
             inputs_array = deques_to_padded_array(self.initial_inputs)
             outputs_array = deques_to_padded_array(self.initial_outputs)
             reference_traj = get_reference_horizon_segment(
@@ -72,14 +102,14 @@ class ClosedLoopPrediction(BaseDroneExperiment):
             self.counter = 0
 
         if self.pred_x is not None:
-            # record the predicted head for this drone so post_step_control can log it against the measured obs
+            # record the predicted head for this drone so post_step_control can experiment_log it against the measured obs
             pred_triplet = (
                 float(self.pred_x[self.counter]) if hasattr(self.pred_x, "__len__") else None,
                 float(self.pred_y[self.counter]) if hasattr(self.pred_y, "__len__") else None,
                 float(self.pred_z[self.counter]) if hasattr(self.pred_z, "__len__") else None,
             )
             self._last_prediction[j] = pred_triplet
-            self.log.debug("Stored prediction head", extra={"t": i, "drone": j, "pred_x": pred_triplet[0]})
+            self.experiment_log.debug("Stored prediction head", extra={"t": i, "drone": j, "pred_x": pred_triplet[0]})
 
         return target_rpy, target_thrust
 
@@ -100,8 +130,8 @@ class ClosedLoopPrediction(BaseDroneExperiment):
                         self.data_logger.log_prediction(predicted=pred, measured=measured, reference=reference_pos, step=i, drone=j)
                     except Exception:
                         # avoid failing experiment when logger fails; still record locally as fallback
-                        self.log.warning("data_logger.log_prediction() failed", extra={"t": i, "drone": j})
-                self.log.debug("Logged measured outputs (to data_logger)", extra={"t": i, "drone": j})
+                        self.experiment_log.warning("data_logger.log_prediction() failed", extra={"t": i, "drone": j})
+                self.experiment_log.debug("Logged measured outputs (to data_logger)", extra={"t": i, "drone": j})
 
     def plot_controller_modes(self):
         import matplotlib.pyplot as plt
@@ -116,8 +146,12 @@ class ClosedLoopPrediction(BaseDroneExperiment):
         plt.show()
 
 
-def get_reference_horizon_segment(global_path: np.ndarray, start_idx: int, horizon: int,
-                                  num_outputs: int) -> np.ndarray:
+def get_reference_horizon_segment(
+    global_path: np.ndarray,
+    start_idx: int,
+    horizon: int,
+    num_outputs: int
+) -> np.ndarray:
     """
     Returns a reference trajectory segment of shape (num_outputs, horizon) for DeePC.
     """
@@ -137,7 +171,10 @@ def get_reference_horizon_segment(global_path: np.ndarray, start_idx: int, horiz
     return reference_traj
 
 
-def deques_to_padded_array(deques, pad_value=0.0):
+def deques_to_padded_array(
+    deques: List[Deque[float]],
+    pad_value: float = 0.0
+) -> np.ndarray:
     # Find the intended length (horizon) from non-empty deques, or set explicitly
     horizon = max((len(dq) for dq in deques), default=0)
     if horizon == 0:

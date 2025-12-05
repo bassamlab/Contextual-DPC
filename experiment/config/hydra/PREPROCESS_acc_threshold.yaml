@@ -2,5 +2,5 @@
 # The keys are full config keys (as you would pass on the CLI).
 sweeper:
   params:
-    controller.path_sampling.sampling: random,contextual,path
+    controller.path_sampling.sampling: contextual
     controller.preprocess.acceleration_filter.threshold: 0.1,0.2,0.3,0.4,0.5,0.6,0.7,0.8,0.9

@@ -26,9 +26,10 @@ Author: Julius Beerwerth, Julius Tischbein
 Last Modified: 2025-07-04
 """
 
+from __future__ import annotations
+
 from dataclasses import dataclass
-import logging
-from typing import Optional, Tuple
+from typing import Any, Callable, List, Optional, Tuple
 import time
 import io
 import contextlib
@@ -56,15 +57,26 @@ class DPCWeights:
     r_k: np.ndarray
     r_dk: np.ndarray
 
+# Narrow type for the constraint callback
+ConstraintCallback = Callable[
+    [
+        cvxpy.Parameter,  # past_inputs
+        cvxpy.Parameter,  # past_outputs
+        cvxpy.Variable,   # future_inputs
+        cvxpy.Variable,   # future_outputs
+    ],
+    List[cvxpy.constraints.constraint.Constraint]
+]
+
 
 class DPC:
     def __init__(
             self,
-            data,
-            config,
-            output_dim,
-            weights,
-            constraint_callback=None,
+            data: DPCdata,
+            config: Any,
+            output_dim: int,
+            weights: DPCWeights,
+            constraint_callback: Optional[ConstraintCallback] = None,
             data_logger: Optional[logging.Logger] = None
     ):
         # Basic injection
@@ -73,9 +85,13 @@ class DPC:
         # Guard the optional data_logger (do not assume it's provided)
         if self.data_logger is not None and hasattr(self.data_logger, "add_tracked_stats"):
             self.data_logger.add_tracked_stats(
-                ['[DPC]_Solution type', '[DPC]_Problem solve time',
-                 '[DPC]_Online_sampling_solve-ability', '[DPC]_solve-ability']
+                ['[DPC]_solution_type', '[DPC]_problem_solve_time',
+                 '[DPC]_online_sampling_solve-ability', '[DPC]_solve-ability']
             )
+        else:
+            self.log.warning("data_logger is not provided, some stats will not be logged")
+
+        # Loading configurations
         self.config = config
         self.output_dim = output_dim
         self.weights = weights
@@ -132,6 +148,11 @@ class DPC:
         else:
             self.constraint_callback = self.default_constraint_callback
 
+        # loading variables
+        self.selected_trajectory_count = ctrl.num_traj
+        self.base_indices = None
+
+        # initializing DPC problem
         self.log.info("Calling initialize_dpc_problem()")
         self.initialize_dpc_problem()
         self.log.info("initialize_dpc_problem() completed successfully")
@@ -199,7 +220,7 @@ class DPC:
                               "Q_block_shape": getattr(Q_block, "shape", None),
                           })
 
-        #slack weights
+        # slack weights
         trajectory_weight_penalty = ctrl.lambda_g
         output_slack_penalty = ctrl.lambda_sigma
         input_slack_penalty = ctrl.lambda_sigma
@@ -405,7 +426,7 @@ class DPC:
                 reference_future=np.matrix.flatten(self.reference_trajectory.value, order="F"),
                 outdir=self.data_logger.OUTPUT_FOLDER
             )
-            DPC_plan_log['[DPC]_Online_sampling_solve-ability'] = self.diagnostic_assessment()
+            DPC_plan_log['[DPC]_online_sampling_solve-ability'] = self.diagnostic_assessment()
 
         # Single solve (captures stdout/stderr); verbosity controlled by config
         primary_result = self._solve_with_capture(solver_kwargs={"warm_start": True, "ignore_dpp": True})
@@ -416,13 +437,13 @@ class DPC:
                                  "sim_step": sim_step, "sim_time": sim_time,
                                  "elapsed_s": primary_result["elapsed"],
                                  "cvxpy_status": getattr(self.dpc_problem, "status", None)})
-        DPC_plan_log['[DPC]_Problem solve time'] = primary_result["elapsed"]
+        DPC_plan_log['[DPC]_problem_solve_time'] = primary_result["elapsed"]
 
         if primary_result["status"] == "exception":
             # If the solver crashed, log the captured text and re-raise the underlying exception.
             self.log.warning("Exception during DPC solver invocation; captured CVXPY output: %s",
                                   primary_result["cvx_text"])
-            DPC_plan_log['[DPC]_Solution type'] = 'exception'
+            DPC_plan_log['[DPC]_solution_type'] = 'exception'
             # Re-raise to preserve behavior of the original code
             primary_result["exception"]
 
@@ -430,12 +451,12 @@ class DPC:
         if getattr(self.dpc_problem, "status", None) in (cvxpy.OPTIMAL, cvxpy.OPTIMAL_INACCURATE):
             # Successful/usable solution
             future_inputs, future_outputs, trajectory_weights, output_matrix_past, output_matrix_future = self._extract_solution()
-            DPC_plan_log['[DPC]_Solution type'] = 'optimal'
+            DPC_plan_log['[DPC]_solution_type'] = 'optimal'
             self.log.debug("DPC solver returned optimal result",
                               extra={"status": self.dpc_problem.status, "sim_step": sim_step, "sim_time": sim_time})
         else:
             # Non-optimal result -> no retry, return fallback
-            DPC_plan_log['[DPC]_Solution type'] = 'non-optimal'
+            DPC_plan_log['[DPC]_solution_type'] = 'non-optimal'
             self.log.warning("DPC solver status not optimal",
                                 extra={"status": self.dpc_problem.status, "sim_step": sim_step, "sim_time": sim_time})
             # Guard optional data_logger before returning

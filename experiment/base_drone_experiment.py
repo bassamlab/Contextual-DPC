@@ -1,9 +1,10 @@
 import os
 import time
-from collections import deque
-from typing import Any, Optional, Tuple, List
 import numpy as np
+from numpy.typing import NDArray
 from pathlib import Path
+from typing import Any, Optional, Tuple, List, Deque
+
 
 import matplotlib.pyplot as plt
 
@@ -20,7 +21,7 @@ from controllers.drone_dpc.drone_position_controller import DronePositionControl
 from controllers.drone_dpc.drone_attitude_controller import DroneAttitudeController
 
 # paths
-from utils.paths import select_path, DroneSuperposedPath
+from utils.paths import select_path, DroneSuperposedPath, PathFunction
 
 # logging
 from experiment.drone.drone_data_logger import CustomLogger as DataLogger
@@ -38,71 +39,121 @@ class BaseDroneExperiment:
     Base class for drone experiments. Handles environment setup, controller and planner initialization,
     main experiment loop, logging, and configuration saving.
     """
-    def __init__(self, cfg: DictConfig, preloaded_data: Optional[np.ndarray] = None):
+
+    # ---- Attribute declarations for clarity and static analysis ----
+    cfg: DictConfig
+    log: logging.Logger
+
+    # Environment / sim
+    env: Optional[CtrlAviary]
+    PYB_CLIENT: Optional[Any]  # pybullet client handle; library-specific, so Any is acceptable
+    control_step_interval: float
+
+    # Controllers
+    position_ctrl: Optional[List[DronePositionController]]
+    attitude_ctrl: Optional[List[DroneAttitudeController]]
+
+    # Paths and waypoints
+    path_function: Optional[PathFunction]
+    INIT_XYZS: Optional[np.ndarray]   # shape: (num_drones, 3)
+    INIT_RPYS: Optional[np.ndarray]   # shape: (num_drones, 3)
+    TARGET_POS: Optional[List[np.ndarray]]  # per-drone waypoints, each shape: (NUM_WP, 3)
+    wp_counters: Optional[np.ndarray]  # shape: (num_drones,), dtype=int
+    NUM_WP: Optional[int]
+
+    # Data/planner
+    data_logger: Optional[DataLogger]
+    data: Optional[np.ndarray]  # Prefer np.ndarray if data is always numeric arrays; otherwise refine
+    planner: Optional[Any]      # If you have a planner Protocol, use it instead of Any
+
+    # Logged buffers
+    inputs: List[Any]           # If you know the element types, refine (e.g., List[float] or structured)
+    outputs: List[Any]
+    initial_inputs: Optional[List[Deque[float]]]   # typically [roll, pitch, yaw, thrust]
+    initial_outputs: Optional[List[Deque[float]]]  # typically [x, y, z]
+
+    # Crash detection
+    crash_error_threshold: Optional[float]
+    _stop_due_to_crash: bool
+    _crash_time: Optional[float]
+    _crash_step: Optional[int]
+
+    # CLI progress
+    last_progress_time: float
+
+    def __init__(
+        self,
+        cfg: DictConfig,
+    ) -> None:
         """
         Initialize experiment with config.
 
-        New optional parameter:
-        - preloaded_data: an already-loaded numpy array of the dataset (so setup_data_and_planner won't re-read it).
+        Parameters:
+        - cfg: hydra configuration (DictConfig)
+        - preloaded_data: optional preloaded dataset to avoid re-reading disk
         """
-        self.cfg: DictConfig = cfg  # saving the config
 
-        # Retrieve Hydra runtime info
+        self.cfg = cfg
+
+        # hydra runtime info (safe to read; avoids making assumptions about filesystem or heavy sim yet)
         hydra_cfg = HydraConfig.get()
         mode = hydra_cfg.mode
-
         print(f"[Base Experiment] Mode: performing experiment run {self.__class__.__name__}")
+
         # Select output directory depending on mode
         if mode.name == "MULTIRUN":
-            # For multirun jobs, each child has its own folder
             self.output_folder = Path(hydra_cfg.runtime.output_dir)
-            sweep_parent = Path(hydra_cfg.sweep.dir)  # common parent for all runs
+            sweep_parent = Path(hydra_cfg.sweep.dir)
             print(f"[Base Experiment] -MULTIRUN Parent folder: {sweep_parent}")
             print(f"[Base Experiment] -MULTIRUN Current run folder: {self.output_folder}")
         else:
-            # For normal single runs
             self.output_folder = Path(hydra_cfg.runtime.output_dir)
             print(f"[Base Experiment] -SINGLE RUN Output folder: {self.output_folder}")
 
-        # setting up logger
-        self.log: logging.Logger = None
-        # Control environment variables
-        self.env: Optional[CtrlAviary] = None
-        self.data_logger: Optional[DataLogger] = None
-        self.position_ctrl: Optional[List[DronePositionController]] = None
-        self.attitude_ctrl: Optional[List[DroneAttitudeController]] = None
-        self.PYB_CLIENT: Optional[Any] = None
-        self.path_function: Optional = None
-        self.INIT_XYZS: Optional[np.ndarray] = None
-        self.INIT_RPYS: Optional[np.ndarray] = None
-        self.TARGET_POS: Optional[Any] = None
-        self.wp_counters: Optional[Any] = None
-        self.NUM_WP: Optional[Any] = None
-        # self.data may be set from preloaded_data or by reading
-        self.data: Optional[Any] = preloaded_data
-        self.planner: Optional[Any] = None
+        # Initialize light-weight attributes
+        self.log = logging.getLogger(topic)  # will be overridden in setup_logger
+        self.env = None
+        self.data_logger = None
+        self.position_ctrl = None
+        self.attitude_ctrl = None
+        self.PYB_CLIENT = None
 
-        # Standardized data structures for logging and planner inputs
-        self.inputs: List = []
-        self.outputs: List = []
-        self.initial_inputs: Optional[List[deque]] = []
-        self.initial_outputs: Optional[List[deque]] = []
+        # Path variables
+        self.path_function = None
+        self.INIT_XYZS = None
+        self.INIT_RPYS = None
+        self.TARGET_POS = None
+        self.wp_counters = None
+        self.NUM_WP = None
 
+        # Data variables
+        self.data = None
+        self.planner = None
+        self.inputs = []
+        self.outputs = []
+        self.initial_inputs = []    # set to [] for easier “truthiness” checks downstream
+        self.initial_outputs = []
+
+        # Crash handling variables
         self.crash_error_threshold = getattr(self.cfg.experiment, "crash_error_threshold", None)
+        self._stop_due_to_crash = False
+        self._crash_time = None
+        self._crash_step = None
 
-        # Internal crash state
-        self._stop_due_to_crash: bool = False
-        self._crash_time: Optional[float] = None
-        self._crash_step: Optional[int] = None
+        self.last_progress_time = -1.0
 
-        # CLI updater
-        self.last_progress_time = -1
+        # Control targets with concrete types
+        self.target_rpy = np.zeros(3, dtype=float)
+        self.target_thrust = 0.0
+
+        # Reading config variables
+        self.control_step_interval = self.cfg.experiment.control_freq_hz / self.cfg.experiment.planner_freq_hz
 
     def run(self) -> None:
         """
         Main experiment loop. Sets up environment, controllers, planner, runs simulation, and handles logging.
         """
-        print("[Base Experiment] Starting experiment run...") # Only information statement that always gets printed
+        print("[Base Experiment] Starting experiment run...")
         # experiment setup
         self.setup_logger()
         self.log.info('Setting up environment, controller and data...')
@@ -123,7 +174,7 @@ class BaseDroneExperiment:
             self.cli_update(start_time, i, final_i)
             action = self.step_control(i, obs, action)
             obs, reward, terminated, truncated, info = self.env.step(action)
-            self.disturbance_step(obs, action)
+            self.disturbance_step(obs, action) # todo is this implementation of disturbance correct?
             self.log_step(i, obs)
             self.render_step()
             self.sync_step(i, environment_start_time)
@@ -216,7 +267,7 @@ class BaseDroneExperiment:
             user_debug_gui=self.cfg.experiment.user_debug_gui
         )
         self.PYB_CLIENT = self.env.getPyBulletClient()
-        self.control_step_interval = self.cfg.experiment.control_freq_hz / self.cfg.experiment.planner_freq_hz
+
 
     def setup_path_function(self):
         """
@@ -233,13 +284,16 @@ class BaseDroneExperiment:
                 sine_params=sin_params,
                 spherical_params=spherical_params,
                 sine_scale=params.get("sine_scale", 1.0), spherical_scale=params.get("spherical_scale", 1.0))
+            self.log.info(f"Path function {path_type} successfully loaded.")
             return
         else:
             try:
                 params = getattr(self.cfg.path, path_type, {})
                 self.path_function = select_path(path_type, **params)
+                self.log.info(f"Path function {path_type} successfully loaded.")
                 return
             except Exception:
+                self.log.warning(f"Failed to load path function {path_type}. Using DroneCircularPath instead.")
                 raise ValueError(f"Unknown path_type: {path_type}")
 
     def setup_controllers(self) -> None:
@@ -262,9 +316,6 @@ class BaseDroneExperiment:
         H_STEP = self.cfg.experiment.initial_height_step
         R = self.cfg.experiment.initial_radius
         num_drones = self.cfg.experiment.num_drones
-
-        self.target_rpy = np.zeros(3)
-        self.target_thrust = 0.0
 
         xyzs = np.array([
             [R * np.cos((i / 6) * 2 * np.pi + np.pi / 2),
@@ -411,9 +462,8 @@ class BaseDroneExperiment:
                     self.initial_outputs[0].append(obs[j][0])
                     self.initial_outputs[1].append(obs[j][1])
                     self.initial_outputs[2].append(obs[j][2])
-            except Exception:
-                # be defensive: don't fail experiment due to logging buffer problems
-                self.log.warning("post_step_control logging append failed")
+            except:
+                raise self.log.warning("post_step_control logging append failed")
         return
 
     def disturbance_step(self, obs, action):
@@ -469,9 +519,9 @@ class BaseDroneExperiment:
             self._crash_step = int(i)
             # log and attempt to save immediately to stats
             self.log.warning(
-                f"Crash detection triggered: total_squared_position_error={total_squared_position_error:.3f} > threshold={self.crash_error_threshold}",
-                extra={"t": i, "total_squared_position_error": total_squared_position_error, "threshold": self.crash_error_threshold},
-
+                f"Crash detection triggered: total_squared_position_error={total_squared_position_error:.3f} > "
+                f"threshold={self.crash_error_threshold}",
+                extra={"t": i, "total_squared_position_error":total_squared_position_error, "threshold": self.crash_error_threshold},
             )
             try:
                 if getattr(self, "data_logger", None) is not None:
@@ -538,7 +588,5 @@ class BaseDroneExperiment:
             plt.close("all")
         except Exception:
             pass
-
-
 
         print("Experiment ended.")
