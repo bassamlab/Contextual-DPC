@@ -23,9 +23,9 @@ initialization_horizon: 5  # number of past inputs and outputs used for implicit
 
 # Penalty matrices
 r_k:  # input cost matrix, penalty for inputs - [roll, pitch, yaw, thrust]
-  - [0.01, 0.0, 0.0, 0.0]
-  - [0.0, 0.01, 0.0, 0.0]
-  - [0.0, 0.0, 0.01, 0.0]
+  - [0.1, 0.0, 0.0, 0.0]
+  - [0.0, 0.1, 0.0, 0.0]
+  - [0.0, 0.0, 0.1, 0.0]
   - [0.0, 0.0, 0.0, 0.0]
 r_dk:  # input difference cost matrix, penalty for change of inputs
   - [0.1, 0.0, 0.0, 0.0]

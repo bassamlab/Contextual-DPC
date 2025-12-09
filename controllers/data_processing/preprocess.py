@@ -87,11 +87,13 @@ def preprocess_data(
     # ------------------------------------------------------------------------------
     # Hankel matrix initialization and control affine setting
     # ------------------------------------------------------------------------------
+    stride = preprocess_conf.get("stride", 1)
+
     if control_affine:
         output_dim = num_outputs + num_inputs
         log.info("[preprocess_data] Control affine IO matrices.")
         in_mat, out_mat = make_control_affine_input_output_matrices(
-            data, init_horizon, pred_horizon, num_inputs
+            data, init_horizon, pred_horizon, num_inputs, stride=stride
         )
         meta["pipeline"].append("control_affine_io_matrix")
         meta["step_results"].append({
@@ -102,14 +104,13 @@ def preprocess_data(
         output_dim = num_outputs
         log.info("[preprocess_data] Standard IO matrices.")
         in_mat, out_mat = make_input_output_matrices(
-            data, init_horizon, pred_horizon, num_inputs
+            data, init_horizon, pred_horizon, num_inputs, stride=stride
         )
         meta["pipeline"].append("standard_io_matrix")
         meta["step_results"].append({
             "input_matrix_shape": in_mat.shape,
             "output_matrix_shape": out_mat.shape
         })
-
     # ------------------------------------------------------------------------------
     # Alignment
     # ------------------------------------------------------------------------------

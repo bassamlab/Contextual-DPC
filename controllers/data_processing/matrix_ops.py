@@ -1,6 +1,6 @@
 import numpy as np
 
-def make_hankel_matrix(trajectory, subtrajectory_length):
+def make_hankel_matrix(trajectory, subtrajectory_length, stride : int = 1):
     """
     Creates a Hankel matrix from a given trajectory and specified subtrajectory length.
     A Hankel matrix is constructed to represent overlapping windows (subtrajectories) of a fixed size,
@@ -9,25 +9,40 @@ def make_hankel_matrix(trajectory, subtrajectory_length):
     Args:
         trajectory (np.ndarray): Array (trajectory_length, number_of_values_per_timestep)
         subtrajectory_length (int): The length of each subtrajectory
-
+        stride (int): The number of timesteps to move the window each step.
     Returns:
         np.ndarray: A 2D array representing the Hankel matrix
     """
+    if stride < 1:
+        raise ValueError("stride must be >= 1")
+
     trajectory_length = trajectory.shape[0]
-    number_of_values_per_timestep = trajectory.shape[1]
-    number_of_subtrajectories = trajectory_length - subtrajectory_length + 1
+    values_per_timestep = trajectory.shape[1]
+
+    # Last valid start index is trajectory_length - subtrajectory_length
+    max_start = trajectory_length - subtrajectory_length
+    if max_start < 0:
+        raise ValueError(
+            "subtrajectory_length is larger than the trajectory length; no windows can be formed."
+        )
+
+    number_of_subtrajectories = max_start // stride + 1
 
     hankel_matrix = np.zeros(
-        (subtrajectory_length * number_of_values_per_timestep, number_of_subtrajectories)
+        (subtrajectory_length * values_per_timestep, number_of_subtrajectories),
+        dtype=trajectory.dtype,
     )
 
-    for i in range(number_of_subtrajectories):
-        hankel_matrix[:, i] = trajectory[i:i + subtrajectory_length, :].flatten("C")
+    for k in range(number_of_subtrajectories):
+        start = k * stride
+        window = trajectory[start : start + subtrajectory_length, :]
+        hankel_matrix[:, k] = window.flatten("C")
 
     return hankel_matrix
 
 def make_input_output_matrices(
-    data_matrix, estimation_horizon, prediction_horizon, number_of_inputs
+    data_matrix, estimation_horizon, prediction_horizon, number_of_inputs,
+    stride: int = 1,
 ):
     """
     Generates input-output matrices suitable for trajectory-based modeling by converting
@@ -37,12 +52,13 @@ def make_input_output_matrices(
     output_matrix = data_matrix[:, number_of_inputs:]
     subtrajectory_length = estimation_horizon + prediction_horizon
 
-    input_hankel_matrix = make_hankel_matrix(input_matrix, subtrajectory_length)
-    output_hankel_matrix = make_hankel_matrix(output_matrix, subtrajectory_length)
+    input_hankel_matrix = make_hankel_matrix(input_matrix, subtrajectory_length, stride=stride)
+    output_hankel_matrix = make_hankel_matrix(output_matrix, subtrajectory_length, stride=stride)
     return input_hankel_matrix, output_hankel_matrix
 
 def make_control_affine_input_output_matrices(
-    data_matrix, estimation_horizon, prediction_horizon, number_of_inputs
+    data_matrix, estimation_horizon, prediction_horizon, number_of_inputs,
+        stride: int = 1,
 ):
     """
     Converts absolute input/output data to (Δu, [y, u]) format.
@@ -64,10 +80,10 @@ def make_control_affine_input_output_matrices(
     subtrajectory_length = estimation_horizon + prediction_horizon
 
     incremental_input_hankel_matrix = make_hankel_matrix(
-        incremental_input_matrix, subtrajectory_length
+        incremental_input_matrix, subtrajectory_length, stride=stride
     )
     extended_output_hankel_matrix = make_hankel_matrix(
-        extended_output_matrix, subtrajectory_length
+        extended_output_matrix, subtrajectory_length, stride=stride
     )
 
     return incremental_input_hankel_matrix, extended_output_hankel_matrix
