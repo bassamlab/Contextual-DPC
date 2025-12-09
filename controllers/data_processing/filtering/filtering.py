@@ -17,7 +17,7 @@ def filter_data(
     # todo make application be able to perform in given order
     filter_opts = options.get('acceleration_filter', {})
     if filter_opts.get('enabled', False):
-        in_mat, out_mat, meta = acc_filter(in_mat, out_mat, output_dim, filter_opts, log=log)
+        in_mat, out_mat, meta = acc_filter(in_mat, out_mat, output_dim, filter_opts)
 
     filter_metadata = {}
 
@@ -102,9 +102,9 @@ def acc_filter(
 
     kept_indices = np.where(kept_mask)[0]
     removed_indices = np.where(~kept_mask)[0]
-    log.info(f"[acc_filter] metric={metric} threshold_type={threshold_type} keep_extremes={keep_extremes} per_dimension={per_dimension}", topic=topic)
-    print(f"[acc_filter] kept={len(kept_indices)} removed={len(removed_indices)}", topic=topic)
-    print(f"[acc_filter] dvals_summary={dvals_summary}", topic=topic)
+    log.info(f"[acc_filter] metric={metric} threshold_type={threshold_type} keep_extremes={keep_extremes} per_dimension={per_dimension}")
+    log.info(f"[acc_filter] kept={len(kept_indices)} removed={len(removed_indices)}")
+    log.info(f"[acc_filter] dvals_summary={dvals_summary}")
 
     # Apply filtering by columns (each column is a trajectory)
     filtered_in = in_mat[:, kept_indices]

@@ -5,7 +5,7 @@
 controller_configs: ['num_inputs','num_outputs','prediction_horizon','initialization_horizon',
                      'normalization','alignment','control_affine']
 remove_duplicates: false
-filter_data: true
+filter_data: false
 stride: 1       # step size between windows
 
 acceleration_filter:

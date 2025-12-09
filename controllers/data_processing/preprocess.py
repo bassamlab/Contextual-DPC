@@ -154,7 +154,6 @@ def preprocess_data(
             out_mat=out_mat,
             output_dim=output_dim,
             options=preprocess_conf,
-            log=log
         )
         filter_metadata = meta
         meta["pipeline"].append("filter_acceleration_profile")
