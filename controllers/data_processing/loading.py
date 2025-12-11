@@ -16,6 +16,12 @@ from .preprocess_opt_loading import load_controller_options
 import logging
 topic = 'data_loading'
 
+# todo:
+#   - saved data files need to contain original folder name
+#   - saved data files need to be saved in subfolder such that preprocessing results and visualizations are combined
+#   - To save on data storage a script to live visualize the data would be better
+#   - For analysis a comparison notebook would be a more convenient, current solution does help with multiruns
+
 def find_compatible_processed_data(cfg, data_run=None):
     """
     Searches for compatible preprocessed data. If a matching preprocessed file

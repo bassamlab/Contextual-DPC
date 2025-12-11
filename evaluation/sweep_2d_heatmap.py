@@ -182,6 +182,10 @@ def build_dataframe(base: Path, xy_param, xy_vals, metric: str, agg_field: Optio
         # Retrieving Data value
         df = pd.read_csv(f) # read the csv
         data = df.loc[df['metric'] == metric]
+        if data.empty:
+            # handle missing metric
+            raise KeyError(f"Metric '{metric}' not found in dataframe")
+
         value = pd.to_numeric(data[agg_field],errors='coerce').squeeze()
 
         # Retrieving sweep parameters
@@ -191,7 +195,6 @@ def build_dataframe(base: Path, xy_param, xy_vals, metric: str, agg_field: Optio
             config = yaml.safe_load(config_file)
         x = get_by_path(config, xy_param[0])
         y = get_by_path(config, xy_param[1])
-
 
         # writing data
         pivot.loc[y, x] = value
