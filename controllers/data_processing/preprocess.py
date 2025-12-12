@@ -149,13 +149,12 @@ def preprocess_data(
     # ------------------------------------------------------------------------------
     filter_metadata = None
     if preprocess_conf.get("filter_data", False):
-        in_mat, out_mat, meta = filter_data(
+        in_mat, out_mat, filter_metadata = filter_data(
             in_mat=in_mat,
             out_mat=out_mat,
             output_dim=output_dim,
             options=preprocess_conf,
         )
-        filter_metadata = meta
         meta["pipeline"].append("filter_acceleration_profile")
         meta["step_results"].append(
             {"filter_acceleration_profile": _compact_filter_summary(meta, include_kept_indices=False)})

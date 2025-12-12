@@ -1,7 +1,3 @@
-"""
-Note: New helpers intended to be imported by external batch scripts that orchestrate
-saving heatmaps for many multirun runs.
-"""
 from __future__ import annotations
 import argparse
 import json
@@ -244,9 +240,40 @@ def format_metric_label(metric: str, scale: float) -> str:
             metric_for_label = f"{metric_for_label} (×{scale:g})"
     return metric_for_label
 
-def _out_path_handler(args, xy_name: list[str], overrides: List[str], run_path: Path):
-    """"
-    Creates a name for the plot based on the metric, sweep parameter and overrides
+def _sanitize_filename(s: str) -> str:
+    """Make a string safe for filenames."""
+    s = str(s)
+    s = s.replace(" ", "_")
+    s = s.replace("/", "_")
+    s = s.replace("\\", "_")
+    s = s.replace(":", "-")
+    s = s.replace(";", "_")
+    s = s.replace(",", "_")
+    s = s.replace("'", "")
+    s = s.replace('"', '')
+    s = s.replace("(", "_")
+    s = s.replace(")", "_")
+    s = re.sub(r'[^A-Za-z0-9_\-\.=]', '_', s)
+    return s
+
+def _overrides_to_str(overrides: List[str]) -> str:
+    """Turn list of override strings into a compact filename-safe representation."""
+    if not overrides:
+        return "default"
+    parts = []
+    for ov in overrides:
+        # keep key=value if present, otherwise just the flag
+        if "=" in ov:
+            k, v = ov.split("=", 1)
+            parts.append(f"{k}={v}")
+        else:
+            parts.append(ov)
+    return "__".join(_sanitize_filename(p) for p in parts)
+
+def _out_path_handler(args, xy_name: list[str], overrides: List[str], run_path: Path) -> Optional[Path]:
+    """"Creates a name for the plot based on the metric, sweep parameter and overrides.
+
+    Returns the path to the PNG file (or None).
     """
     if args.save_plot:
         # using given output name
@@ -254,7 +281,8 @@ def _out_path_handler(args, xy_name: list[str], overrides: List[str], run_path: 
             return Path(run_path, args.save_name)
         else:
             metric = clean_after_last_dot(args.metric)
-            name = f'{xy_name[0]}-{xy_name[1]}-{metric}-{overrides[0:]}.png'
+            ov = _overrides_to_str(overrides)
+            name = f'{xy_name[0]}-{xy_name[1]}-{metric}-{ov}.png'
             return Path(run_path, name)
     else:
         return None
@@ -423,8 +451,24 @@ def build_arg_parser():
     # Other
     p.add_argument("--file", choices=["jsonl", "csv"], default="jsonl", help="Which summary file type to prefer.")
     p.add_argument("--list", action="store_true", help="List candidate multirun dirs, detected sweep parameters and available metric keys.")
+    p.add_argument("--save_table", default=True, action="store_true", help="Save long-form table (CSV + XLSX) alongside the image.")
 
     return p
+
+def _parse_overrides_to_dict(overrides: List[str]) -> Dict[str, Any]:
+    """Parse list of override strings into a dict {key: value}.
+
+    - If override contains '=', split into key/value.
+    - Otherwise treat the whole string as a flag with value True.
+    """
+    d: Dict[str, Any] = {}
+    for ov in overrides:
+        if "=" in ov:
+            k, v = ov.split("=", 1)
+            d[k] = v
+        else:
+            d[ov] = True
+    return d
 
 def main():
     p = build_arg_parser()
@@ -473,6 +517,14 @@ def main():
     # -----------------------
     pivot = build_dataframe(selected, xy_param, xy_vals, args.metric, agg_field=agg_field)
 
+    # apply scale (before any averaging/plotting)
+    if args.scale != 1.0:
+        try:
+            pivot = pivot.astype(float) * float(args.scale)
+            print(f"Applied scale factor {args.scale} to metric values.")
+        except Exception as e:
+            print(f"Warning: failed to apply scale {args.scale} to pivot: {e}")
+
     # Plotting
     if getattr(args, "area_avg", False):
         pivot = area_averaged_heatmap(pivot)
@@ -481,10 +533,48 @@ def main():
     out_path = _out_path_handler(args, xy_name, overrides, selected)
     sci_limits_tuple = (args.sci_limits[0], args.sci_limits[1])
 
-    metric = clean_after_last_dot(args.metric)
-    plot_heatmap(pivot, xy_name[0], xy_name[1], metric,
+    metric_label = clean_after_last_dot(args.metric)
+    plot_heatmap(pivot, xy_name[0], xy_name[1], metric_label,
                  out=out_path, log_color=args.log_color,
                  sci=args.sci, sci_sig=args.sci_sig, sci_limits=sci_limits_tuple,)
+
+    # -----------------------
+    # Save table (CSV + XLSX) if requested (or if saving plot, save next to it)
+    # -----------------------
+    save_table = getattr(args, "save_table", True)
+    if save_table:
+        # Convert pivot to long form: param_x, param_y, metric
+        try:
+            # pivot.index -> param_y values, pivot.columns -> param_x values
+            df_long = pivot.stack(dropna=False).reset_index()
+            df_long.columns = [xy_name[1], xy_name[0], metric_label]
+            # parse overrides and add as columns
+            ov_dict = _parse_overrides_to_dict(overrides)
+            for k, v in ov_dict.items():
+                # sanitized column names
+                colname = _sanitize_filename(k)
+                df_long[colname] = v
+
+            # determine output paths
+            if out_path is not None:
+                xlsx_path = out_path.with_suffix(".xlsx")
+            else:
+                # create default names in run folder
+                ov = _overrides_to_str(overrides)
+                base_name = f"{xy_name[0]}-{xy_name[1]}-{metric_label}-{ov}"
+                xlsx_path = Path(selected, _sanitize_filename(base_name) + ".xlsx")
+
+            # ensure directories exist
+            xlsx_path.parent.mkdir(parents=True, exist_ok=True)
+            # save XLSX (if pandas supports it)
+            try:
+                df_long.to_excel(xlsx_path, index=False)
+                print(f"Saved Excel table to {xlsx_path}")
+            except Exception as e:
+                print(f"Failed to save Excel to {xlsx_path}: {e}")
+
+        except Exception as e:
+            print(f"Failed to build and save table: {e}")
 
     # The best-run reporting / filename injection has been removed as requested.
 

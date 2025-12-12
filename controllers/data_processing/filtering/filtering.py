@@ -12,7 +12,6 @@ def filter_data(
     output_dim: int,
     options: Dict[str, Any],
 )-> Tuple[np.ndarray, np.ndarray, Dict[str, Any]]:
-    log = logging.getLogger(topic)
     # applies various filtering functions
     # todo make application be able to perform in given order
     filter_opts = options.get('acceleration_filter', {})
@@ -32,7 +31,7 @@ def acc_filter(
     """"
     Computes the maximum acceleration within each given trajectories and subjects them to the threshold
     """
-    log = logging.getLogger(topic),
+    log = logging.getLogger(topic)
 
     # Retrieving settings
     metric = options.get('metric', 'max')
