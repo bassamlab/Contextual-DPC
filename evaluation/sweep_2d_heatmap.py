@@ -180,9 +180,11 @@ def build_dataframe(base: Path, xy_param, xy_vals, metric: str, agg_field: Optio
         data = df.loc[df['metric'] == metric]
         if data.empty:
             # handle missing metric
-            raise KeyError(f"Metric '{metric}' not found in dataframe")
-
-        value = pd.to_numeric(data[agg_field],errors='coerce').squeeze()
+            #raise KeyError(f"Metric '{metric}' not found in dataframe")
+            print(f"Metric '{metric}' not found in dataframe")
+            value = np.nan
+        else:
+            value = pd.to_numeric(data[agg_field],errors='coerce').squeeze()
 
         # Retrieving sweep parameters
         run_folder = f.parent.parent
@@ -305,7 +307,7 @@ def plot_heatmap(pivot: pd.DataFrame, param_x: str, param_y: str, metric: str,
     # ----------------------
     # Start plotting
     # ----------------------
-    fig, ax = plt.subplots(figsize=(16, 14))
+    fig, ax = plt.subplots(figsize=(8, 6))
     data = pivot.values.astype(float)
     x_vals = [str(c) for c in pivot.columns]
     y_vals = [str(r) for r in pivot.index]
@@ -407,7 +409,7 @@ def plot_heatmap(pivot: pd.DataFrame, param_x: str, param_y: str, metric: str,
             out_parent = Path(out).parent
             if not out_parent.exists():
                 out_parent.mkdir(parents=True, exist_ok=True)
-            fig.savefig(str(out), dpi=200)
+            fig.savefig(str(out), dpi=400)
             print(f"Saved heatmap to {out}")
         except Exception as e:
             print(f"Failed to save heatmap to {out}: {e}")

@@ -338,7 +338,10 @@ class CustomLogger(Logger):
             position_error = abs_err
 
             # plot and save
-            self._plot_prediction_drone(px, py, pz, mx, my, mz, position_error, d)
+            try:
+                self._plot_prediction_drone(px, py, pz, mx, my, mz, position_error, d)
+            except:
+                self.logger.warning(f"[CustomLogger] Failed to plot prediction for drone {d}", extra={})
 
             self._save_tracking_csv(d)
 
@@ -436,8 +439,8 @@ class CustomLogger(Logger):
 
         try:
             self._save_prediction_plots_and_stats()
-        except Exception:
-            self.logger.warning("[CustomLogger] Exception while generating prediction plots/stats", extra={})
+        except Exception as e:
+            self.logger.warning("[CustomLogger] Exception while generating prediction plots/stats", extra={e})
 
         final_summary = {}
         for key, values in self.stats.items():

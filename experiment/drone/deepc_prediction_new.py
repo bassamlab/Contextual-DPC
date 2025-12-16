@@ -36,7 +36,7 @@ class DeePCprediction(BaseDroneExperiment):
         self.data_logger.save_stats()
 
     def save_training_matrices(self):
-        self.log.info("Saving training matrices to disk... ", topic=topic)
+        self.log.info("Saving training matrices to disk... ")
         td = self.data
         np.save(os.path.join(self.output_folder, "training_input_matrix.npy"), td["input_matrix"])
         np.save(os.path.join(self.output_folder, "training_output_matrix.npy"), td["output_matrix"])
@@ -55,7 +55,7 @@ class DeePCprediction(BaseDroneExperiment):
             raise ValueError("No test_data specified in config")
         test_raw = self.find_compatible_raw_data(test_data_name)
         test_raw = test_raw[:,2:] #slicing of first two columns
-        self.log.info(f"Loaded raw test data from '{test_data_name}', shape: {test_raw.shape}", topic=topic)
+        self.log.info(f"Loaded raw test data from '{test_data_name}', shape: {test_raw.shape}")
         # Compatibility check
         self._check_raw_test_data_compatible(test_raw)
         return test_raw

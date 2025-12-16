@@ -86,12 +86,15 @@ def find_compatible_processed_data(cfg, data_run=None):
         # iterating of preprocess files
         for cfile in npy_files:
             debug_log.append(f"Examining candidate raw/preprocessed base file: {cfile.name}")
-            cfg_file = cfile.parent / "run_config.yaml"
+            cfg_file = cfile.parent / ".hydra/config.yaml"
 
             # Checking for existence configuration
             if not cfg_file.exists():
-                debug_log.append(f"Missing run_config.yaml in {cfile.parent}")
-                continue
+                # attempting folder structure
+                cfg_file = cfile.parent / "run_config.yaml"
+                if not cfg_file.exists():
+                    debug_log.append(f"Missing run_config.yaml in {cfile.parent}")
+                    continue
 
             # Loading configuration
             try:

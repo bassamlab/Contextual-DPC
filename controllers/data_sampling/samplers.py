@@ -28,6 +28,8 @@ from numpy.typing import NDArray
 import logging
 topic = 'trajectory_sampling'
 
+# todo refscore is an redundant option with scale, remove refscore to lower parameters
+
 def _vstack_if_needed(
     *matrices: Optional[NDArray[np.float64]],
 ) -> NDArray[np.float64]:
@@ -629,7 +631,7 @@ def path_distance_sampling(
         weight_matrix,
         debug=debug,
     )
-
+    dists = dists - min(dists) # Adjusting such that the lowest point is equal to 0
     if debug:
         print("path_distance_sampling: raw dists:", dists)
 
