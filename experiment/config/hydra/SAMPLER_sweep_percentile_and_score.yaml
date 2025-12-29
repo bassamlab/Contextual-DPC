@@ -1,0 +1,6 @@
+# This file stores the default sweep values that you want to run by default.
+# The keys are full config keys (as you would pass on the CLI).
+sweeper:
+  params:
+    controller.path_sampling.distribution.params.reference_score: 1e-9,1e-8,1e-7,1e-6,1e-5,1e-4,1e-3,1e-2,1e-1
+    controller.path_sampling.percentile_scale: 0.1,1,5,10

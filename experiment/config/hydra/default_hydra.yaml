@@ -1,0 +1,6 @@
+# settings for naming convention run folders 
+run:
+  dir: ./outputs/single/${now:%Y-%m-%d_%H-%M-%S}_${hydra.job.override_dirname}
+sweep:
+  dir: ./outputs/multirun/${now:%Y-%m-%d_%H-%M-%S}_ #file folder
+  subdir: ${hydra.job.override_dirname}

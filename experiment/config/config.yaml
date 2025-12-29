@@ -1,0 +1,18 @@
+# 1. Defaults list (order matters; first included configs can be overridden by later ones)
+defaults:
+  - controller/default_drone_dpc_controller
+  - experiment/base_drone_experiment
+  - hydra/default_hydra
+  - logger/default_logger
+  - path/params
+  - _self_  # ensures config.yaml is loaded last (can override previous configs)
+
+# Experiment selection
+experiment:
+  name: "ClosedLoopPrediction"  # name of the experiment class to run (e.g. DeePCprediction, CollectData, PreProcess, ClosedLoopPrediction, BaseDroneExperiment)
+
+# Other settings
+progress_bar:
+  value: true
+  time_interval_s: 20
+  bar_width: 50

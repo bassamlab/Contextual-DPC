@@ -1,0 +1,49 @@
+
+DroneRandomSineSuperpositionPath:
+  center: [0.0, 0.0, 0.6]
+  R_xy: [0.6, 0.6]
+  R_z: 0.15
+  base_period: 4.0
+  num_harmonics: 5
+  harm_gain: 0.18
+  harm_decay: 2.0
+  detune_xy_range: [0.01, 0.04]
+  rotate_xy_deg: 20.0
+  z_period_mult: 0.45
+  z_harmonics: 2
+  z_slowdown: 0.6
+  target_speed: 0.7
+  seed: 1234
+
+DroneRandomSphericalPath:
+  center: [0.0, 0, 0.6]
+  radius: 0.40
+  surf_speed: 1
+  tau: 1.0
+  sigma: 0.2
+  z_min: 0.1
+  z_max: null
+  seed: 1234
+
+DroneCircularPath:
+  radius: 0.8
+  period: 2
+
+DroneSuperposedPath:
+  sine_scale: 0.5
+  spherical_scale: 1
+
+DronePerlinPath:
+  center: [0, 0, 0.6]
+  max_radius: 2
+  seed: 105
+  omega_speed_noise_freq: 0.1
+  # Default axis omega min-max values
+  omega_min: .01
+  omega_max: 5
+  # axis specific overrides
+  # omega_r_range: [0.1, 0.5]
+  # omega_theta_range: [0.1, 0.5]
+  # omega_phi_range: [0.1, 0.5]
+
+  noise_mode: 'cartesian'

@@ -1,0 +1,6 @@
+# This file stores the default sweep values that you want to run by default.
+# The keys are full config keys (as you would pass on the CLI).
+sweeper:
+  params:
+    experiment.train_data:  radius0.1,radius0.8,radius1.5
+    controller.lambda_sigma: 1,2,4,6,8,10,20,50
