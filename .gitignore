@@ -30,6 +30,8 @@ venv/
 *.npy
 *.npz
 data/
+results/
+outputs/
 !data/.gitkeep  # keep data folder structure, optional
 
 # OS
@@ -38,3 +40,5 @@ Thumbs.db
 
 # Submodule metadata (safe to ignore if not using them)
 *.swp
+/experiment_logger/showcase/
+/experiment_logger/logs/

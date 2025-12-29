@@ -1,0 +1,18 @@
+# Manditory options for the preprocessing pipeline
+# During loading these values will be checking such that they are matched
+
+# Mandatory controller configurations
+controller_configs: ['num_inputs','num_outputs','prediction_horizon','initialization_horizon',
+                     'normalization','alignment','control_affine']
+remove_duplicates: false
+filter_data: false
+stride: 1       # step size between windows
+
+acceleration_filter:
+  enabled: true
+  threshold: 0.5 # fractional threshold
+  metric: max
+  threshold_type: lower
+  keep_extremes: false
+  per_dimension: false
+

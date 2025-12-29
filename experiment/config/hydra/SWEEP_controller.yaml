@@ -1,0 +1,6 @@
+# This file stores the default sweep values that you want to run by default.
+# The keys are full config keys (as you would pass on the CLI).
+sweeper:
+  params:
+    controller.sampling: random,contextual,path
+    controller.num_traj: 50,60,70,80,90,100,110,120

@@ -4,7 +4,7 @@ import numpy as np
 import matplotlib.pyplot as plt
 
 
-def plot_plan(planner, initial_outputs=None, reference_outputs=None, predicted_outputs=None, g=None,
+def plot_plan(initial_outputs, reference_outputs, predicted_outputs, g=None,
               output_matrix=None):
     """
     Plots the planned trajectory, training trajectory, and other related data using matplotlib.
@@ -49,12 +49,6 @@ def plot_plan(planner, initial_outputs=None, reference_outputs=None, predicted_o
 
     plt.tight_layout()  # Improve spacing
 
-    initial_outputs = initial_outputs if initial_outputs is not None else planner.initial_outputs_plot
-    reference_outputs = reference_outputs if reference_outputs is not None else planner.reference_trajectory_plot
-    predicted_outputs = predicted_outputs if predicted_outputs is not None else planner.predicted_outputs_plot
-    g = g if g is not None else planner.g_plot
-    output_matrix = output_matrix if output_matrix is not None else planner.output_matrix_plot
-
     # Check if any input is None - fixed to avoid numpy truth value error
     if (initial_outputs is None or reference_outputs is None or
             predicted_outputs is None or g is None or output_matrix is None):
@@ -90,16 +84,17 @@ def plot_plan(planner, initial_outputs=None, reference_outputs=None, predicted_o
             ax.add_collection(line_collection)
 
     # Batch plotting for key trajectories
-    ax.plot(initial_outputs[0, :], -initial_outputs[1, :], label="Initial Outputs", color="tab:green",
+
+    ax.plot(initial_outputs[0], -initial_outputs[1], label="Initial Outputs", color="tab:green",
             linewidth=1.5)
 
     # Only plot predicted outputs if they exist
     has_predictions = predicted_outputs is not None and np.size(predicted_outputs) > 0
     if has_predictions:
-        ax.plot(predicted_outputs[:, 0], -predicted_outputs[:, 1], label="Predicted Outputs", color="tab:purple",
+        ax.plot(predicted_outputs[0], -predicted_outputs[1], label="Predicted Outputs", color="tab:purple",
                 linewidth=1.5)
 
-    ax.plot(reference_outputs[0, :], -reference_outputs[1, :], label="Reference", color="black", linestyle="dashed",
+    ax.plot(reference_outputs[0], -reference_outputs[1], label="Reference", color="black", linestyle="dashed",
             linewidth=1.5)
 
     # Vectorized quiver calls using NumPy operations
@@ -113,14 +108,15 @@ def plot_plan(planner, initial_outputs=None, reference_outputs=None, predicted_o
         )
 
     # Apply quiver plots only when data is available
-    plot_quiver(initial_outputs[0, :], -initial_outputs[1, :], -initial_outputs[3, :], 'tab:green')
-    plot_quiver(reference_outputs[0, :], -reference_outputs[1, :], -reference_outputs[3, :], 'black')
+    plot_quiver(initial_outputs[0], -initial_outputs[1], -initial_outputs[3], 'tab:green')
+    plot_quiver(reference_outputs[0], -reference_outputs[1], -reference_outputs[3], 'black')
 
     if has_predictions:
-        plot_quiver(predicted_outputs[:, 0], -predicted_outputs[:, 1], -predicted_outputs[:, 3], 'tab:purple')
+        plot_quiver(predicted_outputs[0], -predicted_outputs[1], -predicted_outputs[3], 'tab:purple')
 
     ax.legend(loc="upper left")
     fig.canvas.draw_idle()  # More efficient than full redraw
+    plt.show()
 
     return fig, ax  # Return figure and axes for potential further use
 
@@ -274,5 +270,5 @@ def render_mpc_sol(planner, e):
             method to draw lines on the rendering surface.
 
     """
-    if planner.deepc_x is not None and planner.deepc_y is not None:
-        e.render_lines(np.array([planner.deepc_x, planner.deepc_y]).T, color=(0, 0, 128), size=2)
+    if planner.predicted_x is not None and planner.predicted_y is not None:
+        e.render_lines(np.array([planner.predicted_x, planner.predicted_y]).T, color=(0, 0, 128), size=2)

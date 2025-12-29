@@ -1,0 +1,104 @@
+from datetime import datetime
+from typing import Any
+
+import numpy as np
+from experiment.base_drone_experiment import BaseDroneExperiment
+from pybullet import applyExternalForce, getEulerFromQuaternion, getQuaternionFromEuler, LINK_FRAME
+from pathlib import Path
+
+topic = 'experiment'
+
+class CollectData(BaseDroneExperiment):
+    """
+    Experiment using DSLPIDControl for drone(s) with random spherical reference path.
+    """
+    def __init__(self, cfg):
+        super().__init__(cfg)
+        self.data_rows = [] #aditional tracking variable
+
+    def setup_data_and_planner(self):
+        """
+        Function is not necessary as this function is used to generate data
+        """
+        #creating empty storage variables
+        self.initial_inputs = [[] for _ in range(4)]
+        self.initial_outputs = [[] for _ in range(3)]
+
+
+    def main_step_control(self, i: int, j: int, obs: Any, action: np.ndarray) -> None:
+        # Use position controller for initialization, or direct reference position
+        target_rpy, target_thrust = self.position_ctrl[j].computeRPYandThrust(
+            control_timestep=self.env.CTRL_TIMESTEP,
+            cur_pos=obs[j][0:3],
+            cur_quat=obs[j][3:7],
+            cur_vel=obs[j][10:13],
+            target_pos=self.TARGET_POS[j][self.wp_counters[j], :],
+            target_rpy=self.INIT_RPYS[j, :]
+        )
+
+        return target_rpy, target_thrust
+
+
+    def disturbance_step(self, obs, action):
+        #todo validate if this disturbance is actually working
+        for j in range(self.cfg.experiment.num_drones):
+            if self.cfg.experiment.NOISE:
+                obs[j][0:3] += np.random.normal(0, self.cfg.experiment.position_noise, 3)
+                current_euler = getEulerFromQuaternion(obs[j][3:7])
+                noisy_euler = current_euler + np.random.normal(0, self.cfg.experiment.orientation_noise, 3)
+                obs[j][3:7] = getQuaternionFromEuler(noisy_euler)
+                obs[j][10:13] += np.random.normal(0, self.cfg.experiment.velocity_noise, 3)
+            # Add wind if enabled
+            if self.cfg.experiment.WIND:
+                drone_uid = self.env.DRONE_IDS[j]
+                Fx = np.random.normal(0, self.cfg.experiment.wind_std)
+                Fy = np.random.normal(0, self.cfg.experiment.wind_std)
+                applyExternalForce(
+                    objectUniqueId=drone_uid,
+                    linkIndex=-1,
+                    forceObj=[Fx, Fy, 0.0],
+                    posObj=[0, 0, 0],
+                    flags=LINK_FRAME,
+                    physicsClientId=self.PYB_CLIENT
+                )
+
+    def post_step_control(self, i: int, j: int, obs: Any, action: np.ndarray) -> None:
+        super().post_step_control(i, j, obs, action)
+
+        # Writing data to storage format
+        timestamp = i * self.env.CTRL_TIMESTEP
+        drone_index = j
+        input_row = list(map(float, self.target_rpy)) + [float(self.target_thrust)]
+        output_row = list(map(float, obs[j][0:3]))
+        row = [timestamp, drone_index] + input_row + output_row
+        self.data_rows.append(row)
+
+        # Saving tracking performance
+        if i % self.control_step_interval == 0:
+            measured = (float(obs[j][0]), float(obs[j][1]), float(obs[j][2]))
+            pred = [0, 0, 0]  # empty prediction
+            reference_pos = tuple(map(float, self.TARGET_POS[j][self.wp_counters[j]]))
+            self.data_logger.log_prediction(predicted=pred, measured=measured, reference=reference_pos, step=i,
+                                            drone=j)
+            self.log.debug("Logged measured outputs (to data_logger)", extra={"t": i, "drone": j})
+
+    def end_experiment(self) -> None:
+        folder = Path(self.output_folder)  # Use hydra run dir
+        folder.mkdir(parents=True, exist_ok=True)
+        base_filename = "inputs_outputs"
+        now_str = datetime.now().strftime("%Y-%m-%dT%H-%M-%S")
+        csv_file = folder / f"{base_filename}_{now_str}.csv"
+        npy_file = folder / f"{base_filename}_{now_str}.npy"
+        array = np.array(self.data_rows, dtype=np.float64)  # Use 64 bit
+
+        # Save to CSV with headers
+        with open(csv_file, "w") as f:
+            f.write(",".join(self.cfg.experiment.save_data_columns) + "\n")
+            np.savetxt(f, array, delimiter=",")
+
+        # Save fast npy
+        np.save(npy_file, array)
+        print(f"Saved data to {csv_file} and {npy_file}.")
+
+        self.data_logger.plot()
+        self.data_logger.save_stats()

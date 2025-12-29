@@ -1,0 +1,28 @@
+# Collect Data settings, these will override values for base_drone_experiment for collecting data
+num_drones: 1
+name: CollectData
+
+#simulation configurations
+duration_sec: 50
+obstacles: false
+
+#plotting & results
+gui: false
+record_video: false
+user_debug_gui: false
+colab: false
+plot: true
+
+#path setup
+path_type: DroneRandomSphericalPath
+
+save_data_columns:
+  - "timestamp"
+  - "drone_index"
+  - "target_roll"
+  - "target_pitch"
+  - "target_yaw"
+  - "target_thrust"
+  - "pos_x"
+  - "pos_y"
+  - "pos_z"

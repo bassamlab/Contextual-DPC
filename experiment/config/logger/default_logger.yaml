@@ -1,0 +1,3 @@
+log_root: logs
+console_level: "ERROR"
+topics: [datalogger, base_exp, experiment, drone_dpc, dpc, trajectory_sampling, data_loading, pre_processing]

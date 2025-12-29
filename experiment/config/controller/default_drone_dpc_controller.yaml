@@ -1,0 +1,59 @@
+  # --- Controller settings ----
+
+defaults:
+  - preprocess/preprocess_default
+  - preprocess_options/preprocess_options_default
+  - path_sampling/sampling_default
+# --- DPC settings ---
+num_trajectories: 1 #TODO what does this variable do? cause confusion with num_traj?
+num_traj: 75 # number of trajectories to sample from the data matrix
+#minimal trajectories is prediction_horizon * num_outputs
+
+#regulazation weighst
+lambda_g: 1  # Regularization weight for g
+lambda_sigma: 10 # Regularization weight for slack sigma
+
+#system definition
+num_outputs: 3  # length of kinematic state vector: z = [x, y, v, yaw]
+num_inputs: 4  # length of input vector: u = = [steering speed, acceleration]
+
+#prediction definition
+prediction_horizon: 10 # finite time horizon length kinematic
+initialization_horizon: 5  # number of past inputs and outputs used for implicit state estimation
+
+# Penalty matrices
+r_k:  # input cost matrix, penalty for inputs - [roll, pitch, yaw, thrust]
+  - [0.1, 0.0, 0.0, 0.0]
+  - [0.0, 0.1, 0.0, 0.0]
+  - [0.0, 0.0, 0.1, 0.0]
+  - [0.0, 0.0, 0.0, 0.0]
+r_dk:  # input difference cost matrix, penalty for change of inputs
+  - [0.1, 0.0, 0.0, 0.0]
+  - [0.0, 0.1, 0.0, 0.0]
+  - [0.0, 0.0, 0.1, 0.0]
+  - [0.0, 0.0, 0.0, 0.0]
+q_k:  # state error cost matrix, for the next (T) prediction time steps [x, y, z]
+  - [1, 0, 0]
+  - [0, 1, 0]
+  - [0, 0, 1]
+q_fk:  # final state error matrix, penalty for the final state constraints: [x, y, z]
+  - [1, 0, 0]
+  - [0, 1, 0]
+  - [0, 0, 1]
+
+# --- Pre-processing / sampling settings ----
+# These values are shared by preprocessing and sampling
+normalization: true  # Normalize data if True
+alignment: true
+alignment_conf:
+  type: drone
+  set_origin: [0, 0, 1]
+  plot: true
+control_affine: false
+persistently_exciting: false #wierd setting
+
+# --- debug flags ---
+plot_selected_trajectories: true
+debug_LQR: false
+debug_matrix_rank: false
+debug_plot_mae: true
