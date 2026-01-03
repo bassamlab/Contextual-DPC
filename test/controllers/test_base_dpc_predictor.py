@@ -1,6 +1,6 @@
 import numpy as np
 import pytest
-from controllers.base.dpc_predictor import DPCPredictor, DeepcData,DPCConfig
+from controller.base.dpc_predictor import DPCPredictor, DeepcData,DPCConfig
 
 
 class DummyConfig(DPCConfig):

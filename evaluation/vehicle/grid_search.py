@@ -2,7 +2,7 @@ import numpy as np
 from itertools import product
 from concurrent.futures import ProcessPoolExecutor, as_completed
 
-from controller.vehicle.configs import VehicleDPCConfig
+from controller.vehicle_dpc.configs import VehicleDPCConfig
 from evaluation.vehicle.run import run
 import copy
 

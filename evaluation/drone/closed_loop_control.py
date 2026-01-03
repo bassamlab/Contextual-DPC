@@ -12,11 +12,11 @@ from gym_pybullet_drones.utils.Logger import Logger
 from gym_pybullet_drones.utils.enums import DroneModel, Physics
 from gym_pybullet_drones.utils.utils import sync, str2bool
 
-from controllers.data_processing.loading import read_data
-from controllers.drone_dpc.configs import drone_dpc_config
-from controllers.drone_dpc.drone_attitude_controller import DroneAttitudeController
-from controllers.drone_dpc.drone_dpc import DroneDPC
-from controllers.drone_dpc.drone_position_controller import DronePositionController
+from controller.data_processing.loading import read_data
+from controller.drone_dpc import drone_dpc_config
+from controller.drone_dpc import DroneAttitudeController
+from controller.drone_dpc import DroneDPC
+from controller.drone_dpc import DronePositionController
 
 DEFAULT_DRONES = DroneModel("cf2x")
 DEFAULT_NUM_DRONES = 1

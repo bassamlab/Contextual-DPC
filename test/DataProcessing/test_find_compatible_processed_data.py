@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from omegaconf import OmegaConf
 
-from controllers.data_processing.loading import find_compatible_processed_data
+from controller.data_processing.loading import find_compatible_processed_data
 
 
 def make_cfg(data_dir: Path, simulation_freq_hz=1000, control_freq_hz=250, preprocess=None):

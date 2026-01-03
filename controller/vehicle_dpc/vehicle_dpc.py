@@ -2,22 +2,24 @@
 from copy import deepcopy
 from typing import Optional, Tuple
 import os
+
+import cvxpy
 import numpy as np
 
 # controller
-from controllers.base.dpc import DPC, DPCdata, DPCWeights
-from controllers.data_processing.matrix_ops import (
+from controller.base.dpc import DPC, DPCdata, DPCWeights
+from controller.data_processing.matrix_ops import (
     normalize_inputs,
     normalize_outputs,
     denormalize_inputs,
     denormalize_outputs,
     get_nparray_from_matrix,
 )
-from controllers.drone_dpc.drone_data_processing import (
-    align_drone_outputs,
-    unalign_drone_outputs,
-    align_drone_inputs,
-    unalign_drone_inputs,
+from controller.vehicle_dpc.vehicle_data_processing import (
+    align_vehicle_outputs,
+    unalign_vehicle_outputs,
+    align_vehicle_inputs,
+    unalign_vehicle_inputs,
 )
 
 # plot imports
@@ -26,11 +28,11 @@ from matplotlib.lines import Line2D
 import matplotlib.pyplot as plt
 
 # logging imports
-from experiment.drone.drone_data_logger import CustomLogger as DataLogger
+from experiment.vehicle.vehicle_data_logger import CustomVehicleLogger as DataLogger
 import logging
-topic = 'drone_dpc' # topic for logger
+topic = 'vehicle_dpc' # topic for logger
 
-class DroneDPC:
+class VehicleDPC:
     def __init__(self, data: np.ndarray, cfg,
                  data_logger: Optional[DataLogger] = None
                  ):
@@ -38,7 +40,7 @@ class DroneDPC:
         self.ctrl = self.cfg.controller
         self.log = logging.getLogger(topic)
         self.data_logger = data_logger
-        self.data_logger.add_tracked_stat('[DroneDPC]_solver_result') #adding tracking variables to datalogger
+        self.data_logger.add_tracked_stat('[VehicleDPC]_solver_result') #adding tracking variables to datalogger
         self.total_loops = 0
         self.ref_time_s = 0.0
         self.ref_path = None
@@ -77,16 +79,33 @@ class DroneDPC:
             self.output_mean = stats["output_mean"]
             self.output_std = stats["output_std"]
 
+        if self.ctrl.normalization:
+            self.config.MAX_SPEED = (
+                                            self.config.MAX_SPEED - self.output_mean[2]
+                                    ) / self.output_std[2]
+            self.config.MIN_SPEED = (
+                                            self.config.MIN_SPEED - self.output_mean[2]
+                                    ) / self.output_std[2]
+            self.config.MAX_ACCEL = (
+                                            self.config.MAX_ACCEL - self.input_mean[0]
+                                    ) / self.input_std[0]
+            self.config.MAX_STEER = (
+                                            self.config.MAX_STEER - self.input_mean[1]
+                                    ) / self.input_std[1]
+            self.config.MAX_DSTEER = (
+                                             self.config.MAX_DSTEER - self.input_mean[1]
+                                     ) / self.input_std[1]
+
         # Pass the logger into the DPC implementation so it logs to the run-scoped file
         self.dpc = DPC(
             data=data_matrix,
             config=self.cfg,
             output_dim=self.output_dim,
             weights=self.dpc_weights,
-            constraint_callback=self.drone_constraints,
+            constraint_callback=self.vehicle_constraints,
             data_logger=self.data_logger,
         )
-        self.log.debug("DroneDPC created and DPC instance initialized")
+        self.log.debug("VehicleDPC created and DPC instance initialized")
 
     @staticmethod
     def pad_reference_trajectory(reference_trajectory: np.ndarray, num_outputs: int) -> np.ndarray:
@@ -109,7 +128,7 @@ class DroneDPC:
         """
         Added optional sim_step and sim_time which will be forwarded to DPC.solve_dpc_problem and included in logs.
         """
-        DroneDPC_plan_log = {} #creating empty log for data_logger()
+        VehicleDPC_plan_log = {} #creating empty log for data_logger()
         reference_trajectory = self.pad_reference_trajectory(reference_trajectory, self.output_dim)
         self.ref_path = deepcopy(reference_trajectory)
 
@@ -125,9 +144,9 @@ class DroneDPC:
         if self.ctrl.alignment:
             u0 = initial_inputs[:, -1].copy()
             x0 = initial_outputs[:, -1].copy()
-            initial_inputs = align_drone_inputs(initial_inputs, u0, x0)
-            initial_outputs = align_drone_outputs(initial_outputs, u0, x0, self.output_dim)
-            reference_trajectory = align_drone_outputs(reference_trajectory, u0, x0, self.output_dim)
+            initial_inputs = align_vehicle_inputs(initial_inputs, u0, x0)
+            initial_outputs = align_vehicle_outputs(initial_outputs, u0, x0, self.output_dim)
+            reference_trajectory = align_vehicle_outputs(reference_trajectory, u0, x0, self.output_dim)
             self.log.debug("Aligned initial inputs/outputs/reference", extra={"u0_shape": getattr(u0, "shape", None), "x0_shape": getattr(x0, "shape", None)})
 
         if self.ctrl.normalization:
@@ -184,36 +203,32 @@ class DroneDPC:
             inputs = denormalize_inputs(inputs, self.input_mean, self.input_std, self.ctrl.num_inputs)
             outputs = denormalize_outputs(outputs, self.output_mean, self.output_std, self.output_dim)
         if self.ctrl.alignment:
-            inputs = unalign_drone_inputs(inputs, u0, x0)
-            outputs = unalign_drone_outputs(outputs, u0, x0, self.output_dim)
+            inputs = unalign_vehicle_inputs(inputs, u0, x0)
+            outputs = unalign_vehicle_outputs(outputs, u0, x0, self.output_dim)
         if self.ctrl.control_affine:
-            roll = get_nparray_from_matrix(outputs[3, :])
-            pitch = get_nparray_from_matrix(outputs[4, :])
-            yaw = get_nparray_from_matrix(outputs[5, :])
-            thrust = get_nparray_from_matrix(outputs[6, :])
+            accl = get_nparray_from_matrix(outputs[4, :])
+            steer = get_nparray_from_matrix(outputs[5, :])
         else:
-            roll = get_nparray_from_matrix(inputs[0, :])
-            pitch = get_nparray_from_matrix(inputs[1, :])
-            yaw = get_nparray_from_matrix(inputs[2, :])
-            thrust = get_nparray_from_matrix(inputs[3, :])
+            accl = get_nparray_from_matrix(inputs[0, :])
+            steer = get_nparray_from_matrix(inputs[1, :])
 
         x = get_nparray_from_matrix(outputs[0, :])
         y = get_nparray_from_matrix(outputs[1, :])
-        z = get_nparray_from_matrix(outputs[2, :])
+        v = get_nparray_from_matrix(outputs[2, :])
+        yaw = get_nparray_from_matrix(outputs[3, :])
 
         try:
             self.log.info("Planner returned prediction heads", extra={
-                "roll_head": roll[:5].tolist() if hasattr(roll, "__len__") else None,
-                "pitch_head": pitch[:5].tolist() if hasattr(pitch, "__len__") else None,
-                "yaw_head": yaw[:5].tolist() if hasattr(yaw, "__len__") else None,
+                "accl": accl[:5].tolist() if hasattr(accl, "__len__") else None,
+                "steer": steer[:5].tolist() if hasattr(steer, "__len__") else None,
                 "sim_step": ctrl_step,
                 "sim_time": sim_time,
             })
         except Exception:
             self.log.warning("Failed to log prediction head")
 
-        self.data_logger.stats_log(DroneDPC_plan_log) #saving the logged results
-        return roll, pitch, yaw, thrust, x, y, z
+        self.data_logger.stats_log(VehicleDPC_plan_log) #saving the logged results
+        return accl, steer, x, y, v,yaw
 
     def deques_to_padded_array(deques, pad_value=0.0):
         horizon = max((len(dq) for dq in deques), default=0)
@@ -227,11 +242,25 @@ class DroneDPC:
             out.append(lst)
         return np.array(out)
 
-    def drone_constraints(self, initial_incremental_inputs, initial_extended_outputs, inputs, outputs):
+    def vehicle_constraints(self, initial_incremental_inputs, initial_extended_outputs, inputs, outputs):
+        """
+        Default constraints if no system-specific constraints function is passed.
+        This can be as strict or relaxed as needed.
+        """
         constraints = []
-        horizon = inputs.shape[1]
-        num_inputs = inputs.shape[0]
-        num_outputs = outputs.shape[0] - num_inputs
+
+        # Constraint 2: Steering speed limit
+        constraints += [
+            cvxpy.abs(cvxpy.diff(inputs[1, :]))
+            <= self.config.MAX_DSTEER * self.config.DTK
+        ]
+
+        # Constraint 3: State and control input bounds
+        constraints += [outputs[2, :] <= self.config.MAX_SPEED]
+        constraints += [outputs[2, :] >= self.config.MIN_SPEED]
+        constraints += [cvxpy.abs(inputs[0, :]) <= self.config.MAX_ACCEL]
+        constraints += [cvxpy.abs(inputs[1, :]) <= self.config.MAX_STEER]
+
         return constraints
 
     def debug_plot(

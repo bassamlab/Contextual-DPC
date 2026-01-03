@@ -1,5 +1,8 @@
 import numpy as np
 
+from controller.vehicle_dpc.vehicle_data_processing import wrap_angle_pi, _plot_vehicle_trajectories_xy
+
+
 def make_hankel_matrix(trajectory, subtrajectory_length, stride : int = 1):
     """
     Creates a Hankel matrix from a given trajectory and specified subtrajectory length.
@@ -217,9 +220,102 @@ def align_drone_data(
         traj[2::num_outputs] -= dz
         output_matrix[:, trajidx] = traj
     if plot:
-        from .plotting import plot_trajectories
-        plot_trajectories(output_matrix, num_outputs, output_dir)
+        from .plotting import plot_drone_trajectories
+        plot_drone_trajectories(output_matrix, num_outputs, output_dir)
     return input_matrix, output_matrix
+
+def align_vehicle_data(
+    input_matrix: np.ndarray,
+    output_matrix: np.ndarray,
+    init_horizon: int,
+    num_outputs: int,
+    set_origin: np.ndarray = np.array([0.0, 0.0]),
+    set_orientation: float = 0.0,
+    plot: bool = False,
+    output_dir: str = "outputs",
+):
+    """
+    Align stacked vehicle trajectories (Hankel-like layout) by applying a per-trajectory
+    rigid transform (rotation + translation) such that the pose at the end of the
+    initialization horizon matches a desired pose.
+
+    After alignment, for each trajectory (column):
+      - position at t = init_horizon - 1 is set to `set_origin`  (x0, y0)
+      - yaw at t = init_horizon - 1 is set to `set_orientation`
+      - all (x, y) samples are rotated/translated accordingly
+
+    Stacked layout assumptions:
+      - output_matrix shape: (num_outputs * T, N)
+      - channel k over time is output_matrix[k::num_outputs, :]
+      - outputs expected (by default): [x, y, v, yaw] -> yaw channel index 3
+
+    Returns:
+      (input_matrix, aligned_output_matrix)  (inputs unchanged)
+    """
+    if init_horizon < 1:
+        raise ValueError("init_horizon must be >= 1")
+
+    aligned_output_matrix = output_matrix.copy()  # don't mutate caller
+
+    num_trajectories = aligned_output_matrix.shape[1]
+    time_steps = aligned_output_matrix.shape[0] // num_outputs
+    if time_steps * num_outputs != aligned_output_matrix.shape[0]:
+        raise ValueError("output_matrix first dimension must be divisible by num_outputs")
+
+    # Extract channels as (T, N)
+    x_channel = aligned_output_matrix[0::num_outputs, :]
+    y_channel = aligned_output_matrix[1::num_outputs, :]
+    yaw_channel = aligned_output_matrix[3::num_outputs, :] if num_outputs > 3 else None
+
+    t_ref = init_horizon - 1
+    if t_ref >= time_steps:
+        raise ValueError(f"init_horizon-1={t_ref} exceeds available T={time_steps}")
+
+    # Reference pose (per trajectory) at t_ref
+    x_ref = x_channel[t_ref, :].copy()  # shape (N,)
+    y_ref = y_channel[t_ref, :].copy()  # shape (N,)
+
+    # Desired target pose
+    target_x = float(set_origin[0])
+    target_y = float(set_origin[1])
+    target_yaw = float(set_orientation)
+
+    # Translate points so ref position becomes origin in a local frame
+    dx = x_channel - x_ref[None, :]
+    dy = y_channel - y_ref[None, :]
+
+    if yaw_channel is not None:
+        yaw_ref = wrap_angle_pi(yaw_channel[t_ref, :].copy())  # shape (N,)
+
+        # Rotation that maps yaw_ref -> target_yaw:
+        # yaw' = yaw - yaw_ref + target_yaw
+        rotation_angle = wrap_angle_pi(target_yaw - yaw_ref)  # shape (N,)
+
+        c = np.cos(rotation_angle)[None, :]
+        s = np.sin(rotation_angle)[None, :]
+
+        # Rotate translated positions and then shift to target origin
+        x_aligned = c * dx - s * dy + target_x
+        y_aligned = s * dx + c * dy + target_y
+
+        x_channel[:, :] = x_aligned
+        y_channel[:, :] = y_aligned
+        yaw_channel[:, :] = wrap_angle_pi(yaw_channel - yaw_ref[None, :] + target_yaw)
+
+    else:
+        # Without yaw we can only translate position (no orientation alignment possible)
+        x_channel[:, :] = dx + target_x
+        y_channel[:, :] = dy + target_y
+
+    if plot:
+        _plot_vehicle_trajectories_xy(
+            aligned_output_matrix,
+            num_outputs=num_outputs,
+            output_dir=output_dir,
+            title="Aligned vehicle trajectories",
+        )
+
+    return input_matrix, aligned_output_matrix
 
 def get_nparray_from_matrix(x):
     return np.array(x).flatten()

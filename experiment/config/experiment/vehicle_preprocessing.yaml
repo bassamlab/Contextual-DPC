@@ -1,0 +1,6 @@
+name: VehiclePreProcess
+
+# data collection
+dataset_root: data/vehicle/new_data
+save_format: npy     # npy recommended
+log_every_n_steps: 10  # dataset sample every 0.1s (0.01*10)

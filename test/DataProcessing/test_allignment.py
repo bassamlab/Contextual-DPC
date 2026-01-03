@@ -1,15 +1,10 @@
-import os
 import numpy as np
-from pathlib import Path
 
 import matplotlib
 # Use non-interactive backend for CI / headless environments
 matplotlib.use("Agg")
 
-import pytest
-
-from controllers.data_processing.matrix_ops import align_drone_data
-from controllers.data_processing import plotting
+from controller.data_processing import align_drone_data, plotting
 
 
 def make_dummy_trajectories(T=5, num_outputs=3, N=2, offsets=None):
@@ -58,7 +53,7 @@ def test_align_drone_data_with_plots(tmp_path):
     out_before = out_mat.copy()
 
     # Plot before alignment (visual proof)
-    plotting.plot_trajectories(out_before, num_outputs, str(plot_dir), fname="trajectories_before.png")
+    plotting.plot_drone_trajectories(out_before, num_outputs, str(plot_dir), fname="trajectories_before.png")
 
     # Choose a set_origin different from current initials to demonstrate translation
     set_origin = np.array([0.0, 0.0, 1.0])

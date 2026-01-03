@@ -10,6 +10,7 @@ from .matrix_ops import (
     normalize_data,
     normalize_affine_data,
     align_drone_data,
+    align_vehicle_data,
 )
 from .filtering import filter_data
 
@@ -23,6 +24,7 @@ from .directional_diagnostics import run_directional_diagnostics
 
 # logger imports
 import logging
+
 topic = 'pre_processing'
 
 # todo remove this feature, as the metadata returned from filtering should be compact
@@ -65,6 +67,7 @@ def preprocess_data(
     init_horizon = int(controller["initialization_horizon"])
     normalization = bool(controller.get("normalization", False))
     alignment = bool(controller.get("alignment", False))
+    type = controller.get("alignment_conf", {}).get("type")
     control_affine = bool(controller.get("control_affine", False))
 
     meta = {
@@ -115,9 +118,15 @@ def preprocess_data(
     # Alignment
     # ------------------------------------------------------------------------------
     if alignment:
-        in_mat, out_mat = align_drone_data(
-            in_mat, out_mat, init_horizon, output_dim
-        )
+        match type:
+            case "drone":
+                in_mat, out_mat = align_drone_data(
+                    in_mat, out_mat, init_horizon, output_dim
+                )
+            case "vehicle":
+                in_mat, out_mat = align_vehicle_data(
+                    in_mat, out_mat, init_horizon, output_dim
+                )
         meta["pipeline"].append("alignment")
 
     # ------------------------------------------------------------------------------

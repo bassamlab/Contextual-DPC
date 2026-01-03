@@ -1,0 +1,45 @@
+name: VehicleCollectData
+
+# runtime
+duration_sec: 300.0
+timestep: 0.01
+
+control_freq_hz: 100.0
+planner_freq_hz: 10.0   # update random target every 0.1s like before
+
+# env
+track: SaoPaolo
+render_mode: null
+control_input: accl
+observation_config:
+  type: dynamic_state
+
+# data collection
+dataset_root: data/vehicle/new_data
+save_format: npy     # npy recommended
+log_every_n_steps: 10  # dataset sample every 0.1s (0.01*10)
+
+measurement_noise: true
+noise:
+  position_std: 0.05
+  velocity_std: 0.05
+  heading_std: 0.01
+
+# random driving distribution
+random_policy:
+  update_every_n_planner_steps: 10   # change mean targets every 1s (old: i%100)
+  steer_mean_range: [-0.4189, 0.4189]
+  vel_mean_range: [4.0, 9.0]
+  steer_sigma: 0.1
+  vel_sigma: 1.0
+  max_accl: 3.0
+  max_steerv: 3.14159
+
+# disable training data loading
+load_data: false
+allow_no_data: true
+
+# outputs
+save_flight: true
+save_stats: true
+plot_trajectories: true

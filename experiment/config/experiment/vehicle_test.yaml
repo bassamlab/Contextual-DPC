@@ -1,0 +1,37 @@
+# Minimal vehicle smoke test: run short, no planner, just exercise env + logger + saving
+
+# this should match your registry key / class name usage
+name: VehicleSmokeTest
+
+# runtime
+duration_sec: 2.0
+timestep: 0.01
+
+# cadence (used only for plan_every_n_steps)
+control_freq_hz: 100.0
+planner_freq_hz: 10.0
+
+# environment
+track: SaoPaolo
+control_input: accl
+observation_config:
+  type: dynamic_state
+
+# rendering: use render_mode only
+render_mode: null   # set to "human_fast" if you want a window
+
+# outputs
+save_flight: true
+save_stats: true
+plot_trajectories: true
+
+# logger plot options (your CustomVehicleLogger args)
+plot_yaw_arrows: false
+yaw_arrow_stride: 25
+yaw_arrow_length: 0.4
+
+# disable crash stop for smoke test
+crash_error_threshold: null
+
+load_data: false
+train_data: null

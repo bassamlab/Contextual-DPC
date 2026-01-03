@@ -9,7 +9,7 @@ import csv
 import numpy as np
 import matplotlib.pyplot as plt
 
-from controller.vehicle.configs import VehicleDPCConfig
+from controller.vehicle_dpc.configs import VehicleDPCConfig
 from evaluation.vehicle.run import run
 from simulation.vehicle.roboracer_config import RoboRacerConfig
 

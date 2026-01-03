@@ -10,7 +10,6 @@
 # furnished to do so, subject to the following conditions:
 
 # The above copyright notice and this permission notice shall be included in
-all
 # copies or substantial portions of the Software.
 
 # THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
@@ -48,7 +47,7 @@ from controllers.vehicle.vehicle_data_processing import (
     wrap_heading_angle,
 )
 
-from controllers.data_processing.matrix_ops import (
+from controller.data_processing import (
     normalize_inputs,
     normalize_outputs,
     denormalize_inputs,

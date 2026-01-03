@@ -14,9 +14,9 @@ import imageio  # NEW: for writing MP4
 import pygame   # NEW: to grab frames from the Pygame surface (human/human_fast)
 
 from controller.base.dpc import dpc_data
-from controller.vehicle.configs import VehicleDPCConfig
-from controller.vehicle.vehicle_dpc import VehicleDPC
-from controller.vehicle.kinematic_mpc import KineamticMPCPlanner
+from controller.vehicle_dpc.configs import VehicleDPCConfig
+from controller.vehicle_dpc.vehicle_dpc import VehicleDPC
+from controller.vehicle_dpc.kinematic_mpc import KineamticMPCPlanner
 from controller.data_processing import read_data, make_input_output_matrices
 from scenario.vehicle.sao_paolo import SaoPaolo
 from simulation.vehicle.roboracer_config import RoboRacerConfig

@@ -1,11 +1,11 @@
 import os
 import numpy as np
 from experiment.base_drone_experiment import BaseDroneExperiment
-from controllers.data_processing.matrix_ops import (
+from controller.data_processing.matrix_ops import (
     make_input_output_matrices,
     make_control_affine_input_output_matrices,
 )
-from controllers.drone_dpc.drone_dpc import DroneDPC
+from controller.drone_dpc.drone_dpc import DroneDPC
 
 class DeePCprediction(BaseDroneExperiment):
     def __init__(self, cfg, preloaded_data=None):

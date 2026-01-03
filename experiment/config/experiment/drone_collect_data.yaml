@@ -1,6 +1,6 @@
 # Collect Data settings, these will override values for base_drone_experiment for collecting data
 num_drones: 1
-name: CollectData
+name: DroneCollectData
 
 #simulation configurations
 duration_sec: 50

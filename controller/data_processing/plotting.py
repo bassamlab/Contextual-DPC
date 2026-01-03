@@ -158,7 +158,7 @@ def save_hist_with_crops(
 # ---------------------------
 # Trajectoriy plotting
 # ---------------------------
-def plot_trajectories(matrix, num_outputs, output_dir, fname="trajectories_aligned.png", alignment_index: Optional[int] = None, zoom_radius: Optional[float] = None):
+def plot_drone_trajectories(matrix, num_outputs, output_dir, fname="trajectories_aligned.png", alignment_index: Optional[int] = None, zoom_radius: Optional[float] = None):
     """
     Plot aligned trajectories in 3D (or 2D fallback).
     Use a rainbow gradient over trajectory index for color and a more transparent alpha.
@@ -626,7 +626,7 @@ def plot_visualizations(
     # Plotting trajectories
     # ------------------------------------------------------------------------------------------------
     try:
-        plot_trajectories(out_mat, output_dim, str(viz_root), fname=f"trajectories_aligned_{now_str}.png", alignment_index=alignment_index)
+        plot_drone_trajectories(out_mat, output_dim, str(viz_root), fname=f"trajectories_aligned_{now_str}.png", alignment_index=alignment_index)
         plot_preprocessing_distribution(out_mat, output_dim, str(viz_root), fname=f"endpoint_distribution_{now_str}.png", log_color=True)
     except Exception as e:
         if verbose: print(f"[plotting] Warning: failed saving canonical plots: {e}")

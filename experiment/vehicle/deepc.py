@@ -10,7 +10,7 @@ from f1tenth_gym.envs import F110Env
 from controllers.vehicle.configs import vehicle_dpc_config
 from controllers.vehicle.vehicle_dpc import VehicleDPC
 from controllers.vehicle.kinematic_mpc import KineamticMPCPlanner
-from controllers.data_processing.loading import read_data # readdata is likely not compatible anymore
+from controller.data_processing.loading import read_data # readdata is likely not compatible anymore
 from scenarios.vehicle.sao_paolo import SaoPaolo
 from utils.visualize import render_waypoints, render_local_plan, render_mpc_sol
 

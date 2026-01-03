@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from controllers.base.dpc import DPC, DPCdata
+from controller.base.dpc import DPC, DPCdata
 
 
 # Fake config for testing

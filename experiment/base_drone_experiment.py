@@ -1,7 +1,6 @@
 import os
 import time
 import numpy as np
-from numpy.typing import NDArray
 from pathlib import Path
 from typing import Any, Optional, Tuple, List, Deque
 
@@ -9,7 +8,7 @@ from typing import Any, Optional, Tuple, List, Deque
 import matplotlib.pyplot as plt
 
 # data loading
-from controllers.data_processing.loading import find_compatible_processed_data
+from controller.data_processing.loading import find_compatible_processed_data
 
 # Simulation environment
 from gym_pybullet_drones.utils.enums import DroneModel, Physics
@@ -17,15 +16,15 @@ from gym_pybullet_drones.envs.CtrlAviary import CtrlAviary
 from gym_pybullet_drones.utils.utils import sync
 
 # DeePC controller
-from controllers.drone_dpc.drone_position_controller import DronePositionController
-from controllers.drone_dpc.drone_attitude_controller import DroneAttitudeController
+from controller.drone_dpc.drone_position_controller import DronePositionController
+from controller.drone_dpc.drone_attitude_controller import DroneAttitudeController
 
 # paths
-from utils.paths import select_path, DroneSuperposedPath, PathFunction
+from util.paths import select_path, DroneSuperposedPath, PathFunction
 
 # logging
 from experiment.drone.drone_data_logger import CustomLogger as DataLogger
-from utils.config_logger import configure_logging
+from util.config_logger import configure_logging
 import logging
 topic = 'base_exp'
 
@@ -572,7 +571,7 @@ class BaseDroneExperiment:
             except Exception:
                 self.log.warning("Failed to save stats")
 
-        if self.cfg.experiment.plot_trajectories:
+        if self.cfg.experiment.plot_drone_trajectories:
             try:
                 self.data_logger.plot()
             except Exception:

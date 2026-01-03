@@ -7,7 +7,7 @@ from typing import Deque, Dict, List, Optional, Tuple
 import numpy as np
 
 from experiment.base_drone_experiment import BaseDroneExperiment
-from controllers.drone_dpc.drone_dpc import DroneDPC
+from controller.drone_dpc.drone_dpc import DroneDPC
 
 import logging
 topic = 'experiment'

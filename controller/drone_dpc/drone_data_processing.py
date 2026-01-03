@@ -5,10 +5,6 @@ from matplotlib import pyplot as plt
 from typing import Tuple
 
 
-<<<<<<<< HEAD:controller/drone/drone_data_processing.py
-def align_drone_data(input_matrix, output_matrix, init_horizon, num_outputs):
-    #plot_drone_trajectories(output_matrix, num_outputs)
-========
 def align_drone_data(
     input_matrix: np.ndarray,
     output_matrix: np.ndarray,
@@ -31,7 +27,6 @@ def align_drone_data(
     Side effects:
         Plots the aligned trajectories for visualization.
     """
->>>>>>>> origin/main:controllers/drone_dpc/drone_data_processing.py
     for trajectory in output_matrix.T:
         # === Step 1: Translate so p[Tini] = [0, 0, 1] ===
         init_pos = trajectory[(init_horizon - 1) * num_outputs:(init_horizon) * num_outputs]
@@ -39,11 +34,7 @@ def align_drone_data(
         trajectory[1::num_outputs] -= init_pos[1]  # y
         trajectory[2::num_outputs] -= init_pos[2] - 1  # z
 
-<<<<<<<< HEAD:controller/drone/drone_data_processing.py
-    #plot_drone_trajectories(output_matrix, num_outputs)
-========
     plot_drone_trajectories(output_matrix, num_outputs, output_dir)
->>>>>>>> origin/main:controllers/drone_dpc/drone_data_processing.py
     return input_matrix, output_matrix
 
 

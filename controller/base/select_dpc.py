@@ -45,7 +45,7 @@ from controller.data_processing import (
     probabilistic_contextual_sampling
 )
 from external.select_deepc.select_deepc.deepc_controller import *
-from controller.vehicle.configs import VehicleDPCConfig
+from controller.vehicle_dpc.configs import VehicleDPCConfig
 
 
 @dataclass
