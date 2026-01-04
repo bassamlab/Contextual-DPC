@@ -7,6 +7,7 @@ from .drone.data_pre_process import PreProcess as DronePreProcess
 from .vehicle.test import VehicleTest
 from .vehicle.data_pre_process import PreProcess as VehiclePreProcess
 from experiment.vehicle.collect_data import VehicleCollectData
+from experiment.vehicle.vehicle_dpc_eval import VehicleDPCEval
 
 
 __al__ = ['ClosedLoopPrediction',
@@ -30,4 +31,5 @@ AVAILABLE_EXPERIMENTS = {
     "VehicleTest": VehicleTest,
     "VehicleCollectData": VehicleCollectData,
     "VehiclePreProcess": VehiclePreProcess,
+    "VehicleDPCEval": VehicleDPCEval,
 }

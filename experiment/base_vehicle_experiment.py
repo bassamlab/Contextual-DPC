@@ -73,10 +73,11 @@ class BaseVehicleExperiment:
         self._steerv = 0.0
         self._accl = 0.0
 
-        # planning cadence: plan_every_n_steps = control_freq / planner_freq
-        control_freq_hz = float(getattr(self.cfg.experiment, "control_freq_hz", 100.0))
-        planner_freq_hz = float(getattr(self.cfg.experiment, "planner_freq_hz", 10.0))
-        self.plan_every_n_steps = max(1, int(round(control_freq_hz / planner_freq_hz)))
+        sim_freq_hz = float(getattr(self.cfg.experiment, "simulation_freq_hz", 100.0))
+        control_freq_hz = float(getattr(self.cfg.experiment, "control_freq_hz", 10.0))
+
+        self.control_every_n_steps = max(1, int(round(sim_freq_hz / control_freq_hz)))
+
 
     # ------------------ Main loop ------------------
 
@@ -84,10 +85,11 @@ class BaseVehicleExperiment:
         print("[BaseVehicleExperiment] Starting experiment run...")
 
         self.setup_logger()
-        self.log.info("Setting up environment, controllers, data/planner...")
         self.setup_environment()
         self.setup_controllers()
         self.setup_data_and_planner()
+        self.register_render_callbacks()
+
 
         obs, info = self.env.reset(options={"poses": self.make_initial_pose()})
         environment_start_time = time.time()
@@ -96,34 +98,39 @@ class BaseVehicleExperiment:
         dt = float(getattr(self.cfg.experiment, "timestep", 0.01))
         final_i = int(duration_sec / dt)
 
-        self.log.info(f"Entering main simulation loop: steps={final_i}, dt={dt}, plan_every={self.plan_every_n_steps}")
-
         for i in range(final_i):
             start_time = time.time()
             self.cli_update(start_time, i, final_i)
 
-            action = self.step_control(i, obs)
+            # --- compute control only every control step ---
+            if i % self.control_every_n_steps == 0:
+                action = self.step_control(i, obs)  # returns [[steerv, accl]]
+            # else: hold last action
+            else:
+                action = np.array([[self._steerv, self._accl]], dtype=float)
+
             true_obs, reward, terminated, truncated, info = self.env.step(action)
             obs = deepcopy(true_obs)
 
             self.disturbance_step(i, obs, action)
-            self.log_step(i, obs, action, reward, terminated, truncated, info)
+
+            # --- log only at control rate (10 Hz) ---
+            if i % self.control_every_n_steps == 0:
+                agent_obs = obs.get("agent_0", obs)
+                self.log_step(i, agent_obs, action)
+
             self.render_step()
             self.sync_step(i, environment_start_time, dt)
 
-            self.data_logger.stats_log({"[EXP]_env_timestep": time.time() - start_time})
+            if self.data_logger is not None:
+                self.data_logger.stats_log({"[EXP]_env_timestep": time.time() - start_time})
 
             if self._stop_due_to_crash:
-                self.log.warning(
-                    f"Stopping early due to crash detection at step {self._crash_step}, t={self._crash_time}"
-                )
                 break
-
             if bool(terminated) or bool(truncated):
                 break
 
         self.end_experiment()
-        self.log.info("Experiment finished")
 
     # ------------------ CLI Progress ------------------
 
@@ -213,7 +220,6 @@ class BaseVehicleExperiment:
         self.env.unwrapped._check_done = lambda: (False, [])
 
         # optional callbacks (keep same hook style as drone)
-        self.register_render_callbacks()
 
     def register_render_callbacks(self) -> None:
         """Override in subclasses if you want to attach visual overlays."""
@@ -262,14 +268,18 @@ class BaseVehicleExperiment:
         self.pre_step_control(i, obs)
 
         # plan only at planner cadence, hold last action otherwise (drone-like)
-        if i % self.plan_every_n_steps == 0:
-            steerpos, accl = self.main_step_control(i, obs)
-            agent = obs.get("agent_0", obs)
-            delta = float(agent.get("delta", 0.0))
-            max_steerv = float(self.cfg.experiment.random_policy.max_steerv)
-            dt_plan = self.plan_every_n_steps * float(getattr(self.cfg.experiment, "timestep", 0.01))
-            steerv = np.clip((steerpos - delta) / dt_plan, -max_steerv, max_steerv)
-            self._steerv, self._accl = float(steerv), float(accl)
+        steerpos, accl = self.main_step_control(i, obs)
+        agent = obs.get("agent_0", obs)
+        delta = float(agent.get("delta", 0.0))
+
+        if hasattr(self.cfg, "controller") and hasattr(self.cfg.controller, "action_interface"):
+            max_steerv = float(getattr(self.cfg.controller.action_interface, "steerv_max", 1.0))
+        else:
+            max_steerv = float(getattr(self.cfg.experiment.random_policy, "max_steerv", 1.0))
+
+        dt_plan = self.control_every_n_steps * float(getattr(self.cfg.experiment, "timestep", 0.01))
+        steerv = np.clip((steerpos - delta) / dt_plan, -max_steerv, max_steerv)
+        self._steerv, self._accl = float(steerv), float(accl)
 
 
         self.post_step_control(i, obs)
@@ -300,28 +310,37 @@ class BaseVehicleExperiment:
 
     # ------------------ Logging / render / sync ------------------
 
-    def log_step(
-        self,
-        i: int,
-        obs: Dict[str, Any],
-        action: np.ndarray,
-        reward: float,
-        terminated: bool,
-        truncated: bool,
-        info: Dict[str, Any],
-    ) -> None:
+    def log_step(self, i: int, obs: Dict[str, Any], action: np.ndarray) -> None:
         """
-        Default vehicle logging (single agent). Subclasses can override/add metrics.
+        Log one vehicle timestep.
         """
-        agent = obs.get("agent_0", obs)
 
+        # --- timestamp ---
+        control_step = i // self.control_every_n_steps
+        timestamp_s = control_step / float(self.cfg.experiment.control_freq_hz)
+
+        # --- state (from env observation dict) ---
+        x = float(obs["pose_x"])
+        y = float(obs["pose_y"])
+        v = float(obs["linear_vel_x"])
+        yaw = float(obs["pose_theta"])
+
+        state = np.array([x, y, v, yaw], dtype=float)
+
+        # --- control (commanded) ---
+        action = np.asarray(action, dtype=float).reshape(-1)
+        steering = float(action[0])
+        accel = float(action[1])
+
+        control = np.array([steering, accel], dtype=float)
+
+        # --- log ---
         self.data_logger.log(
-            step=i,
-            obs=agent,
-            action=action.reshape(-1),  # [steerv, accl]
-            reference=None,
-            extra_data=None,  # optional: put per-step tracked stats here if you want
-            timestep_s=float(getattr(self.cfg.experiment, "timestep", 0.01)),
+            agent_index=0,
+            timestamp_s=timestamp_s,
+            state=state,
+            control=control,
+            extra_data=None,
         )
 
     def render_step(self) -> None:

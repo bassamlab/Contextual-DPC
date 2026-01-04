@@ -26,7 +26,7 @@ from matplotlib.lines import Line2D
 import matplotlib.pyplot as plt
 
 # logging imports
-from experiment.drone.drone_data_logger import CustomLogger as DataLogger
+from experiment.drone.drone_data_logger import CustomDroneLogger as DataLogger
 import logging
 topic = 'drone_dpc' # topic for logger
 

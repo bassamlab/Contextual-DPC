@@ -220,6 +220,92 @@ def plot_drone_trajectories(matrix, num_outputs, output_dir, fname="trajectories
             # if zoom fails, silently continue
             pass
 
+def plot_vehicle_trajectories(
+    output_matrix: np.ndarray,
+    num_outputs: int,
+    output_dir: str,
+    fname: str = "vehicle_trajectories_aligned.png",
+    alignment_index: Optional[int] = None,
+    zoom_radius: Optional[float] = None,
+    x_index: int = 0,
+    y_index: int = 1,
+):
+    """
+    Plot (aligned) vehicle trajectories in 2D (x-y).
+
+    Assumes stacked layout:
+      - output_matrix shape: (num_outputs * T, N)
+      - trajectory i is output_matrix[:, i].reshape((T, num_outputs))
+      - x,y channels are at x_index,y_index (defaults 0,1)
+
+    If zoom_radius and alignment_index are provided, also saves a zoomed plot centered
+    at the mean (x,y) position at alignment_index across trajectories with ±zoom_radius bounds.
+    """
+    if output_matrix is None or output_matrix.size == 0:
+        return
+
+    N = output_matrix.shape[1]
+    T = output_matrix.shape[0] // num_outputs
+    if T * num_outputs != output_matrix.shape[0]:
+        raise ValueError("output_matrix first dimension must be divisible by num_outputs")
+
+    os.makedirs(output_dir, exist_ok=True)
+
+    cmap = cm.get_cmap("rainbow")
+
+    # --- full plot ---
+    fig = plt.figure(figsize=(8, 6))
+    ax = fig.add_subplot(111)
+
+    for i in range(N):
+        traj = output_matrix[:, i].reshape((T, num_outputs))
+        color = cmap(float(i) / max(1, N - 1))
+        ax.plot(traj[:, x_index], traj[:, y_index], color=color, alpha=0.45)
+
+    ax.set_xlabel("X (m)")
+    ax.set_ylabel("Y (m)")
+    ax.set_title("Aligned Vehicle Trajectories (X-Y, full)")
+    ax.set_aspect("equal", adjustable="box")
+    plt.tight_layout()
+    save_path = os.path.join(output_dir, fname)
+    plt.savefig(save_path, dpi=150)
+    plt.close(fig)
+
+    # --- zoomed version ---
+    if zoom_radius is not None and alignment_index is not None:
+        try:
+            centers = np.stack(
+                [
+                    output_matrix[:, i].reshape((T, num_outputs))[alignment_index, [x_index, y_index]]
+                    for i in range(N)
+                ],
+                axis=0,
+            )
+            mean_center = np.nanmean(centers, axis=0)
+
+            fig2 = plt.figure(figsize=(8, 6))
+            ax2 = fig2.add_subplot(111)
+
+            for i in range(N):
+                traj = output_matrix[:, i].reshape((T, num_outputs))
+                color = cmap(float(i) / max(1, N - 1))
+                ax2.plot(traj[:, x_index], traj[:, y_index], color=color, alpha=0.45)
+
+            ax2.set_xlim(mean_center[0] - zoom_radius, mean_center[0] + zoom_radius)
+            ax2.set_ylim(mean_center[1] - zoom_radius, mean_center[1] + zoom_radius)
+            ax2.set_title(f"Aligned Vehicle Trajectories (zoom ±{zoom_radius} m at alignment index)")
+            ax2.set_xlabel("X (m)")
+            ax2.set_ylabel("Y (m)")
+            ax2.set_aspect("equal", adjustable="box")
+            plt.tight_layout()
+
+            base = fname[:-4] if fname.lower().endswith(".png") else fname
+            save_path2 = os.path.join(output_dir, f"{base}_zoom_{zoom_radius}.png")
+            plt.savefig(save_path2, dpi=150)
+            plt.close(fig2)
+        except Exception:
+            pass
+
 def plot_preprocessing_distribution(matrix, num_outputs, output_dir, fname="endpoint_distribution.png", log_color: bool = True, crop_bound: float = 5.0):
     """
     Legacy individual endpoint distribution plot. Kept for backward compatibility but
@@ -626,8 +712,14 @@ def plot_visualizations(
     # Plotting trajectories
     # ------------------------------------------------------------------------------------------------
     try:
-        plot_drone_trajectories(out_mat, output_dim, str(viz_root), fname=f"trajectories_aligned_{now_str}.png", alignment_index=alignment_index)
+        plot_drone_trajectories(out_mat, output_dim, str(viz_root), fname=f"drone_trajectories_aligned_{now_str}.png", alignment_index=alignment_index)
         plot_preprocessing_distribution(out_mat, output_dim, str(viz_root), fname=f"endpoint_distribution_{now_str}.png", log_color=True)
+    except Exception as e:
+        if verbose: print(f"[plotting] Warning: failed saving canonical plots: {e}")
+
+    try:
+        plot_vehicle_trajectories(out_mat, output_dim, str(viz_root), fname=f"vehicle_trajectories_aligned_{now_str}.png",
+                                alignment_index=alignment_index)
     except Exception as e:
         if verbose: print(f"[plotting] Warning: failed saving canonical plots: {e}")
 

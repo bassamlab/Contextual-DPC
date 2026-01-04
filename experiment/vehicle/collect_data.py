@@ -1,3 +1,4 @@
+from datetime import datetime
 import os
 import time
 import yaml
@@ -29,7 +30,7 @@ class VehicleCollectData(BaseVehicleExperiment):
     def __init__(self, cfg):
         super().__init__(cfg)
         self._rp = RandomPolicyState()
-        self._dataset_rows = []  # list of lists
+        self.data_rows = []  # list of lists
         self._start_wall = None
 
     # ------------------ control policy ------------------
@@ -38,20 +39,16 @@ class VehicleCollectData(BaseVehicleExperiment):
         agent = obs.get("agent_0", obs)
 
         # how often we refresh the random "means"
-        planner_steps_per_update = int(getattr(self.cfg.experiment.random_policy, "update_every_n_planner_steps", 10))
         # i is env step; update means every (plan_every_n_steps * planner_steps_per_update) env steps
-        update_every_env_steps = self.plan_every_n_steps * planner_steps_per_update
 
-        if i % update_every_env_steps == 0:
-            lo, hi = self.cfg.experiment.random_policy.steer_mean_range
-            self._rp.steer_mean = float(np.random.uniform(lo, hi))
-            lo, hi = self.cfg.experiment.random_policy.vel_mean_range
-            self._rp.vel_mean = float(np.random.uniform(lo, hi))
+        lo, hi = self.cfg.experiment.random_policy.steer_mean_range
+        self._rp.steer_mean = float(np.random.uniform(lo, hi))
+        lo, hi = self.cfg.experiment.random_policy.vel_mean_range
+        self._rp.vel_mean = float(np.random.uniform(lo, hi))
 
         steer_sigma = float(self.cfg.experiment.random_policy.steer_sigma)
         vel_sigma   = float(self.cfg.experiment.random_policy.vel_sigma)
         max_accl    = float(self.cfg.experiment.random_policy.max_accl)
-        max_steerv  = float(self.cfg.experiment.random_policy.max_steerv)
 
         # sample desired steering position + desired speed
         steerpos = float(np.random.normal(self._rp.steer_mean, steer_sigma))
@@ -61,11 +58,8 @@ class VehicleCollectData(BaseVehicleExperiment):
         delta  = float(agent.get("delta", 0.0))
 
         # same logic as before:
-        accl = np.clip(v_des - v_meas, -max_accl, max_accl)
-        # steering speed to reach steerpos in 0.1s (planner period)
-        dt_plan = self.plan_every_n_steps * float(getattr(self.cfg.experiment, "timestep", 0.01))
-        if dt_plan <= 0:
-            dt_plan = 0.1
+        dt_ctrl = self.control_every_n_steps * float(getattr(self.cfg.experiment, "timestep", 0.01))
+        accl = np.clip((v_des - v_meas), -max_accl, max_accl)
 
         return float(steerpos), float(accl)
 
@@ -97,60 +91,27 @@ class VehicleCollectData(BaseVehicleExperiment):
         # map to [-pi, pi]
         return float((theta + np.pi) % (2 * np.pi) - np.pi)
 
-    def log_step(
-        self,
-        i: int,
-        obs: Dict[str, Any],
-        action: np.ndarray,
-        reward: float,
-        terminated: bool,
-        truncated: bool,
-        info: Dict[str, Any],
-    ) -> None:
-        super().log_step(i, obs, action, reward, terminated, truncated, info)
-
-        log_every = int(getattr(self.cfg.experiment, "log_every_n_steps", 10))
-        if i % log_every != 0:
-            return
-
-        agent = obs.get("agent_0", obs)
-
-        # dataset input uses [accl, delta] like old script
-        accl  = float(action.reshape(-1)[1])
-        delta = float(agent.get("delta", np.nan))
-
-        x = float(agent.get("pose_x", np.nan))
-        y = float(agent.get("pose_y", np.nan))
-        v = float(agent.get("linear_vel_x", np.nan))
-        yaw = self._wrap_pi(float(agent.get("pose_theta", np.nan)))
-
-        self._dataset_rows.append([accl, delta, x, y, v, yaw])
-
     # ------------------ saving ------------------
-
     def end_experiment(self) -> None:
-        # first run base end (env close, logger save/plot)
+        # Keep this only if your vehicle base class needs cleanup
         super().end_experiment()
 
-        # now save dataset
-        dataset_root = Path(getattr(self.cfg.experiment, "dataset_root", "data/vehicle/new_data"))
-        dataset_root.mkdir(parents=True, exist_ok=True)
+        folder = Path(self.output_folder)  # Use hydra run dir
+        folder.mkdir(parents=True, exist_ok=True)
+        base_filename = "inputs_outputs"
+        now_str = datetime.now().strftime("%Y-%m-%dT%H-%M-%S")
+        csv_file = folder / f"{base_filename}_{now_str}.csv"
+        npy_file = folder / f"{base_filename}_{now_str}.npy"
+        array = self.data_logger.to_inputs_outputs_array()
 
-        ts = time.strftime("%Y-%m-%dT%H-%M-%S")
-        arr = np.asarray(self._dataset_rows, dtype=float)
+        # Save to CSV with headers
+        with open(csv_file, "w") as f:
+            f.write(",".join(self.cfg.experiment.save_data_columns) + "\n")
+            np.savetxt(f, array, delimiter=",")
 
-        npy_path = dataset_root / f"inputs_outputs_{ts}.npy"
-        np.save(npy_path, arr)
+        # Save fast npy
+        np.save(npy_file, array)
+        print(f"Saved data to {csv_file} and {npy_file}.")
 
-        # save run config so your loader can validate compatibility
-        run_cfg = {
-            "domain": "vehicle",
-            "timestep": float(getattr(self.cfg.experiment, "timestep", 0.01)),
-            "control_freq_hz": float(getattr(self.cfg.experiment, "control_freq_hz", 100.0)),
-            "planner_freq_hz": float(getattr(self.cfg.experiment, "planner_freq_hz", 10.0)),
-            "log_every_n_steps": int(getattr(self.cfg.experiment, "log_every_n_steps", 10)),
-        }
-        with open(dataset_root / "run_config.yaml", "w") as f:
-            yaml.safe_dump(run_cfg, f)
-
-        print(f"[VehicleCollectData] Saved dataset: {npy_path}  shape={arr.shape}")
+        self.data_logger.plot()
+        self.data_logger.save_stats()

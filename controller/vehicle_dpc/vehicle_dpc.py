@@ -44,6 +44,9 @@ class VehicleDPC:
         self.total_loops = 0
         self.ref_time_s = 0.0
         self.ref_path = None
+        self.predicted_x = None
+        self.predicted_y = None
+        self.waypoints = None
 
         # Building weight matrices
         if self.ctrl.control_affine:
@@ -79,22 +82,32 @@ class VehicleDPC:
             self.output_mean = stats["output_mean"]
             self.output_std = stats["output_std"]
 
+        # ---- bounds for constraints (always derived from controller config) ----
+        u_min = np.asarray(self.ctrl.u_min, dtype=float)  # [accl, delta]
+        u_max = np.asarray(self.ctrl.u_max, dtype=float)
+        y_min = np.asarray(self.ctrl.y_min, dtype=float)  # [x, y, v, yaw] (or longer if you extend outputs)
+        y_max = np.asarray(self.ctrl.y_max, dtype=float)
+
+        # delta rate bound: env acts on steering *velocity*, but DPC uses steering *angle* (delta)
+        action_dt = float(getattr(getattr(self.ctrl, "action_interface", {}), "dt", 0.1))
+        steerv_max = float(getattr(getattr(self.ctrl, "action_interface", {}), "steerv_max", 3.141592653589793))
+        max_delta_step = steerv_max * action_dt  # |delta_k - delta_{k-1}| per control step
+
         if self.ctrl.normalization:
-            self.config.MAX_SPEED = (
-                                            self.config.MAX_SPEED - self.output_mean[2]
-                                    ) / self.output_std[2]
-            self.config.MIN_SPEED = (
-                                            self.config.MIN_SPEED - self.output_mean[2]
-                                    ) / self.output_std[2]
-            self.config.MAX_ACCEL = (
-                                            self.config.MAX_ACCEL - self.input_mean[0]
-                                    ) / self.input_std[0]
-            self.config.MAX_STEER = (
-                                            self.config.MAX_STEER - self.input_mean[1]
-                                    ) / self.input_std[1]
-            self.config.MAX_DSTEER = (
-                                             self.config.MAX_DSTEER - self.input_mean[1]
-                                     ) / self.input_std[1]
+            # normalize bounds into the same units as normalized inputs/outputs
+            self.u_min = (u_min - self.input_mean[: self.ctrl.num_inputs]) / self.input_std[: self.ctrl.num_inputs]
+            self.u_max = (u_max - self.input_mean[: self.ctrl.num_inputs]) / self.input_std[: self.ctrl.num_inputs]
+            self.y_min = (y_min[: self.output_dim] - self.output_mean[: self.output_dim]) / self.output_std[
+                : self.output_dim]
+            self.y_max = (y_max[: self.output_dim] - self.output_mean[: self.output_dim]) / self.output_std[
+                : self.output_dim]
+            self.max_delta_step = max_delta_step / float(self.input_std[1])  # delta is input index 1
+        else:
+            self.u_min = u_min
+            self.u_max = u_max
+            self.y_min = y_min[: self.output_dim]
+            self.y_max = y_max[: self.output_dim]
+            self.max_delta_step = max_delta_step
 
         # Pass the logger into the DPC implementation so it logs to the run-scoped file
         self.dpc = DPC(
@@ -145,8 +158,8 @@ class VehicleDPC:
             u0 = initial_inputs[:, -1].copy()
             x0 = initial_outputs[:, -1].copy()
             initial_inputs = align_vehicle_inputs(initial_inputs, u0, x0)
-            initial_outputs = align_vehicle_outputs(initial_outputs, u0, x0, self.output_dim)
-            reference_trajectory = align_vehicle_outputs(reference_trajectory, u0, x0, self.output_dim)
+            initial_outputs = align_vehicle_outputs(initial_outputs, x0)
+            reference_trajectory = align_vehicle_outputs(reference_trajectory, x0)
             self.log.debug("Aligned initial inputs/outputs/reference", extra={"u0_shape": getattr(u0, "shape", None), "x0_shape": getattr(x0, "shape", None)})
 
         if self.ctrl.normalization:
@@ -188,7 +201,7 @@ class VehicleDPC:
             (inputs, outputs, trajectory_weights, output_matrix_past, output_matrix_future) = result
 
         #debug plot
-        if self.ctrl.plot_selected_trajectories:
+        if self.ctrl.debug_plot:
             try:
                 # forward sim metadata to plotting for filename and logging
                 self.debug_plot(reference_trajectory, initial_inputs, initial_outputs,
@@ -204,7 +217,7 @@ class VehicleDPC:
             outputs = denormalize_outputs(outputs, self.output_mean, self.output_std, self.output_dim)
         if self.ctrl.alignment:
             inputs = unalign_vehicle_inputs(inputs, u0, x0)
-            outputs = unalign_vehicle_outputs(outputs, u0, x0, self.output_dim)
+            outputs = unalign_vehicle_outputs(outputs, x0)
         if self.ctrl.control_affine:
             accl = get_nparray_from_matrix(outputs[4, :])
             steer = get_nparray_from_matrix(outputs[5, :])
@@ -216,6 +229,9 @@ class VehicleDPC:
         y = get_nparray_from_matrix(outputs[1, :])
         v = get_nparray_from_matrix(outputs[2, :])
         yaw = get_nparray_from_matrix(outputs[3, :])
+
+        self.predicted_x = x
+        self.predicted_y = y
 
         try:
             self.log.info("Planner returned prediction heads", extra={
@@ -244,22 +260,26 @@ class VehicleDPC:
 
     def vehicle_constraints(self, initial_incremental_inputs, initial_extended_outputs, inputs, outputs):
         """
-        Default constraints if no system-specific constraints function is passed.
-        This can be as strict or relaxed as needed.
+        Constraints in the SAME coordinate system as `inputs/outputs` entering the solver:
+          - if normalization=True -> bounds already normalized in __init__
+          - else -> physical bounds
         """
         constraints = []
 
-        # Constraint 2: Steering speed limit
-        constraints += [
-            cvxpy.abs(cvxpy.diff(inputs[1, :]))
-            <= self.config.MAX_DSTEER * self.config.DTK
-        ]
+        # inputs = [accl, delta]
+        accl = inputs[0, :]
+        delta = inputs[1, :]
 
-        # Constraint 3: State and control input bounds
-        constraints += [outputs[2, :] <= self.config.MAX_SPEED]
-        constraints += [outputs[2, :] >= self.config.MIN_SPEED]
-        constraints += [cvxpy.abs(inputs[0, :]) <= self.config.MAX_ACCEL]
-        constraints += [cvxpy.abs(inputs[1, :]) <= self.config.MAX_STEER]
+        # 1) steering angle rate constraint in "delta per control step"
+        constraints += [cvxpy.abs(cvxpy.diff(delta)) <= self.max_delta_step]
+
+        # 2) input bounds
+        constraints += [accl >= self.u_min[0], accl <= self.u_max[0]]
+        constraints += [delta >= self.u_min[1], delta <= self.u_max[1]]
+
+        # 3) output bounds (x,y,v,yaw) according to y_min/y_max
+        for k in range(self.output_dim):
+            constraints += [outputs[k, :] >= self.y_min[k], outputs[k, :] <= self.y_max[k]]
 
         return constraints
 

@@ -30,7 +30,7 @@ class TrackingEntry:
 import logging
 topic = 'datalogger'
 
-class CustomLogger(Logger):
+class CustomDroneLogger(Logger):
     def __init__(self, logging_freq_hz, output_folder="results", num_drones=1, duration_sec=0,
                  colab=False, tracked_stats=None
                  ):
@@ -75,9 +75,9 @@ class CustomLogger(Logger):
     def _to_python(val):
         # Recursively convert numpy scalars and arrays to Python types
         if isinstance(val, dict):
-            return {k: CustomLogger._to_python(v) for k, v in val.items()}
+            return {k: CustomDroneLogger._to_python(v) for k, v in val.items()}
         if isinstance(val, list):
-            return [CustomLogger._to_python(v) for v in val]
+            return [CustomDroneLogger._to_python(v) for v in val]
         if isinstance(val, np.ndarray):
             return val.tolist()
         if hasattr(val, "item"):
@@ -151,7 +151,7 @@ class CustomLogger(Logger):
         for k, v in d.items():
             new_key = f"{parent_key}{sep}{k}" if parent_key else k
             if isinstance(v, dict):
-                items.update(CustomLogger._flatten_dict(v, new_key, sep=sep))
+                items.update(CustomDroneLogger._flatten_dict(v, new_key, sep=sep))
             else:
                 items[new_key] = v
         return items

@@ -1,15 +1,15 @@
 # Minimal vehicle smoke test: run short, no planner, just exercise env + logger + saving
 
 # this should match your registry key / class name usage
-name: VehicleSmokeTest
+name: VehicleTest
 
 # runtime
 duration_sec: 2.0
 timestep: 0.01
 
 # cadence (used only for plan_every_n_steps)
-control_freq_hz: 100.0
-planner_freq_hz: 10.0
+simulation_freq_hz: 100.0
+control_freq_hz: 10.0
 
 # environment
 track: SaoPaolo

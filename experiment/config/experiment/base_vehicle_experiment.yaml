@@ -1,0 +1,87 @@
+#Base_drone_experiment
+#These configuration parameters will override the dataclass inside the experiment script
+num_vehicles: 1
+
+#simulation configurations
+duration_sec: 10
+obstacles: false
+crash_error_threshold: 1.5
+
+#Controller parameters
+simulation_freq_hz: 100
+control_freq_hz: 10
+
+#plotting & results
+#runtime
+render: false
+gui: false
+record_video: false
+user_debug_gui: false
+colab: false
+plot: true
+
+#data
+data_dir: "data/vehicle"
+train_data: ""
+
+#Trajectory and position
+trajectory_period: 1 #voor collect data origineel is het 10
+initial_height: 0.6
+initial_height_step: 0.05
+initial_radius: 0.3
+minimal_height: 0.2
+
+
+#simulation parameters
+NOISE: false
+position_noise: 0.0005
+orientation_noise: 0.002
+velocity_noise: 0.005
+
+# env
+track: SaoPaolo
+render_mode: null
+control_input: accl
+observation_config:
+  type: dynamic_state
+
+# data collection
+dataset_root: data/vehicle/new_data
+save_format: npy     # npy recommended
+log_every_n_steps: 10  # dataset sample every 0.1s (0.01*10)
+logging_freq_hz: 10
+
+measurement_noise: true
+noise:
+  position_std: 0.05
+  velocity_std: 0.05
+  heading_std: 0.01
+
+# random driving distribution
+random_policy:
+  update_every_n_planner_steps: 10   # change mean targets every 1s (old: i%100)
+  steer_mean_range: [-0.4189, 0.4189]
+  vel_mean_range: [4.0, 9.0]
+  steer_sigma: 0.1
+  vel_sigma: 1.0
+  max_accl: 3.0
+  max_steerv: 3.14159
+
+# disable training data loading
+load_data: true
+allow_no_data: false
+
+# outputs
+save_flight: true
+save_stats: true
+plot_trajectories: true
+
+save_data_columns:
+  - t
+  - agent id
+  - accel
+  - steering
+  - x
+  - y
+  - v
+  - yaw

@@ -23,7 +23,7 @@ from controller.drone_dpc.drone_attitude_controller import DroneAttitudeControll
 from util.paths import select_path, DroneSuperposedPath, PathFunction
 
 # logging
-from experiment.drone.drone_data_logger import CustomLogger as DataLogger
+from experiment.drone.drone_data_logger import CustomDroneLogger as DataLogger
 from util.config_logger import configure_logging
 import logging
 topic = 'base_exp'

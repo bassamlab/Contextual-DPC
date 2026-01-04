@@ -236,7 +236,7 @@ def render_waypoints(planner, e):
             the environment to have a method 'render_closed_lines' for
             rendering.
     """
-    points = np.array(planner.waypoints).T[:, :2]
+    points = np.array(planner.waypoints)
     e.render_closed_lines(points, color=(128, 0, 0), size=1)
 
 

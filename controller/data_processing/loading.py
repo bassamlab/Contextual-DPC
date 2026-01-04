@@ -53,12 +53,15 @@ def find_compatible_processed_data(cfg, data_run=None):
         candidate_dirs = [data_dir / data_run]
         log.info(f"Restricting search to provided data_run: {data_run}")
     else:
-        try:
-            candidate_dirs = sorted([p for p in data_dir.iterdir() if p.is_dir()])
-            log.info(f"Found {len(candidate_dirs)} candidate run folders under {data_dir}")
-        except Exception as e:
-            candidate_dirs = []
-            log.ERROR(f"Failed to list data_dir {data_dir}: {e!r}")
+        # NEW: find actual run folders that contain inputs_outputs*.npy (skip preprocessed)
+        run_dirs = set()
+        for npy in data_dir.rglob("inputs_outputs*.npy"):
+            if "preprocessed" in npy.parts:
+                continue
+            run_dirs.add(npy.parent)
+
+        candidate_dirs = sorted(run_dirs)
+        log.info(f"Found {len(candidate_dirs)} candidate run folders under {data_dir} (recursive scan)")
 
     log.info(f"[Data Loading] Candidate run folders: {candidate_dirs}")
 

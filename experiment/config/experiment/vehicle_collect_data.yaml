@@ -4,8 +4,8 @@ name: VehicleCollectData
 duration_sec: 300.0
 timestep: 0.01
 
-control_freq_hz: 100.0
-planner_freq_hz: 10.0   # update random target every 0.1s like before
+control_freq_hz: 10.0
+simulation_freq_hz: 100.0
 
 # env
 track: SaoPaolo
@@ -18,6 +18,7 @@ observation_config:
 dataset_root: data/vehicle/new_data
 save_format: npy     # npy recommended
 log_every_n_steps: 10  # dataset sample every 0.1s (0.01*10)
+logging_freq_hz: 10
 
 measurement_noise: true
 noise:
@@ -43,3 +44,13 @@ allow_no_data: true
 save_flight: true
 save_stats: true
 plot_trajectories: true
+
+save_data_columns:
+  - t
+  - agent id
+  - steering
+  - accel
+  - x
+  - y
+  - v
+  - yaw

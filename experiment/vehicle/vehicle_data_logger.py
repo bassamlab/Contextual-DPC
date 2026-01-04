@@ -71,6 +71,7 @@ class CustomVehicleLogger:
         # ---- time series buffers ----
         self.steps: List[int] = []
         self.timestamps: List[float] = []
+        self.agent_index: List[float] = []
 
         self.pose_x: List[float] = []
         self.pose_y: List[float] = []
@@ -172,56 +173,71 @@ class CustomVehicleLogger:
         self._deferred_summary.update(flat)
 
     def log(
-        self,
-        step: int,
-        obs: Dict[str, Any],
-        action: np.ndarray,
-        reference: Optional[Tuple[float, float, float, float]] = None,
-        extra_data: Optional[Dict[str, Any]] = None,
-        timestep_s: Optional[float] = None,
+            self,
+            agent_index: int,
+            timestamp_s: float,
+            state: np.ndarray,
+            control: np.ndarray = np.zeros(2),
+            extra_data: Optional[Dict[str, Any]] = None,
     ) -> None:
         """
-        Main per-step logger call.
+        Per-step logger call (single, consistent API).
 
-        obs: obs["agent_0"] dict with keys:
-            pose_x, pose_y, pose_theta, linear_vel_x
-        action: [steerv, accl] (shape (2,) or (1,2) or list/tuple)
-        reference: optional (ref_x, ref_y, ref_yaw, ref_v)
+        Expected:
+          state   = [x, y, v, yaw]  (shape (4,) or more; first 4 are used)
+          control = [steering, accel] (shape (2,) or more; first 2 are used)
+
+        This intentionally mirrors the structure of the drone logger:
+          - record the core signals
+          - then forward extra_data to stats_log()
         """
-        self.steps.append(int(step))
-        if timestep_s is not None:
-            self.timestamps.append(float(step) * float(timestep_s))
-        else:
-            # still keep a monotonic-ish time axis if not provided
-            self.timestamps.append(float(step) / self.LOGGING_FREQ_HZ)
 
-        self.pose_x.append(float(obs.get("pose_x", np.nan)))
-        self.pose_y.append(float(obs.get("pose_y", np.nan)))
-        self.pose_yaw.append(float(obs.get("pose_theta", np.nan)))
-        self.linear_vel_x.append(float(obs.get("linear_vel_x", np.nan)))
+        # --- step/time bookkeeping (keep both, because your plots/stats use them) ---
+        self.steps.append(int(len(self.steps)))
+        self.timestamps.append(float(timestamp_s))
 
-        a = np.asarray(action, dtype=float).reshape(-1)
-        sv = float(a[0]) if a.size > 0 else np.nan
-        ac = float(a[1]) if a.size > 1 else np.nan
-        self.steerv.append(sv)
-        self.accl.append(ac)
+        # --- unpack state ---
+        state_array = np.asarray(state, dtype=float).reshape(-1)
+        pos_x = float(state_array[0]) if state_array.size > 0 else np.nan
+        pos_y = float(state_array[1]) if state_array.size > 1 else np.nan
+        speed = float(state_array[2]) if state_array.size > 2 else np.nan
+        yaw = float(state_array[3]) if state_array.size > 3 else np.nan
 
-        if reference is not None:
-            rx, ry, ryaw, rv = reference
-            self.ref_x.append(float(rx))
-            self.ref_y.append(float(ry))
-            self.ref_yaw.append(float(ryaw))
-            self.ref_v.append(float(rv))
-        else:
-            # keep arrays aligned if you sometimes provide ref
-            if self.ref_x or self.ref_y or self.ref_yaw or self.ref_v:
-                self.ref_x.append(np.nan)
-                self.ref_y.append(np.nan)
-                self.ref_yaw.append(np.nan)
-                self.ref_v.append(np.nan)
+        self.pose_x.append(pos_x)
+        self.pose_y.append(pos_y)
+        self.pose_yaw.append(yaw)
+        self.linear_vel_x.append(speed)
 
+        # --- unpack control ---
+        control_array = np.asarray(control, dtype=float).reshape(-1)
+        steering = float(control_array[0]) if control_array.size > 0 else np.nan
+        accel = float(control_array[1]) if control_array.size > 1 else np.nan
+
+        self.steerv.append(steering)
+        self.accl.append(accel)
+
+        # --- keep agent index if you want multi-agent later (otherwise harmless) ---
+        if hasattr(self, "agent_index"):
+            self.agent_index.append(int(agent_index))
+
+        # --- match drone logger behavior: extra_data goes to stats_log ---
         if extra_data:
             self.stats_log(extra_data)
+
+    def to_inputs_outputs_array(self) -> np.ndarray:
+        """
+        Returns rows in the exact order: [t, x, y, v, yaw, steering, accel]
+        """
+        return np.column_stack([
+            np.asarray(self.timestamps, dtype=np.float64),
+            np.asarray(self.agent_index, dtype=np.int32),
+            np.asarray(self.accl, dtype=np.float64),
+            np.asarray(self.steerv, dtype=np.float64),
+            np.asarray(self.pose_x, dtype=np.float64),
+            np.asarray(self.pose_y, dtype=np.float64),
+            np.asarray(self.linear_vel_x, dtype=np.float64),
+            np.asarray(self.pose_yaw, dtype=np.float64),
+        ])
 
     # ---------------- saving ----------------
 
