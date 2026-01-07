@@ -284,10 +284,10 @@ def _save_diagnostics(outdir: Optional[str], prefix: str, arrays: dict, viz_once
     base = _next_numbered_base(viz_dir, prefix, width=4)
 
     # Save plots (global + zoom + by-distance)
-    try:
-        _save_plots(base, arrays, prefix)
-    except Exception as e:
-        print(f"Warning: failed to save plots for {base}: {e}")
+    #try:
+    #    _save_plots(base, arrays, prefix)
+    #except Exception as e:
+    #    print(f"Warning: failed to save plots for {base}: {e}")
 
     # create sentinel if requested
     try:

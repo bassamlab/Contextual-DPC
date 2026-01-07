@@ -17,10 +17,9 @@ observation_config:
 # data collection
 dataset_root: data/vehicle/new_data
 save_format: npy     # npy recommended
-log_every_n_steps: 10  # dataset sample every 0.1s (0.01*10)
-logging_freq_hz: 10
+log_freq_hz: 10
 
-measurement_noise: true
+measurement_noise: false
 noise:
   position_std: 0.05
   velocity_std: 0.05
@@ -28,11 +27,11 @@ noise:
 
 # random driving distribution
 random_policy:
-  update_every_n_planner_steps: 10   # change mean targets every 1s (old: i%100)
+  update_every_n_steps: 100   # change mean targets every 1s (old: i%100)
   steer_mean_range: [-0.4189, 0.4189]
-  vel_mean_range: [4.0, 9.0]
-  steer_sigma: 0.1
-  vel_sigma: 1.0
+  vel_mean_range: [3.0, 9.0]
+  steer_sigma: 0.00001
+  vel_sigma: 0.00001
   max_accl: 3.0
   max_steerv: 3.14159
 
@@ -48,8 +47,8 @@ plot_trajectories: true
 save_data_columns:
   - t
   - agent id
-  - steering
   - accel
+  - steering
   - x
   - y
   - v

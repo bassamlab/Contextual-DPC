@@ -10,7 +10,7 @@ defaults:
 
 # ---------- DPC core ----------
 num_traj: 200            # like old script: NUM_TRAJ
-lambda_g: 10.1            # like old script: LAMBDA_G
+lambda_g: 1.0            # like old script: LAMBDA_G
 lambda_sigma: 100.0      # like old script: LAMBDA_SIGMA
 sampling: contextual     # like old script: SAMPLING (contextual / leverage / mpc)
 
@@ -21,25 +21,25 @@ prediction_horizon: 10
 # ---------- Cost matrices ----------
 # num_inputs = 2  (steering, accel)
 r_k:
-  - [0.1, 0.0]
-  - [0.0, 0.1]
+  - [0.01, 0.0]
+  - [0.0, 1.0]
 
 r_dk:
-  - [0.1, 0.0]
-  - [0.0, 0.1]
+  - [0.01, 0.0]
+  - [0.0, 10.0]
 
 # num_outputs = 4 (x, y, v, yaw)
 q_k:
   - [1.0, 0.0, 0.0, 0.0]
   - [0.0, 1.0, 0.0, 0.0]
   - [0.0, 0.0, 0.1, 0.0]
-  - [0.0, 0.0, 0.0, 0.1]
+  - [0.0, 0.0, 0.0, 1.0]
 
 q_fk:
   - [1.0, 0.0, 0.0, 0.0]
   - [0.0, 1.0, 0.0, 0.0]
   - [0.0, 0.0, 0.1, 0.0]
-  - [0.0, 0.0, 0.0, 0.1]
+  - [0.0, 0.0, 0.0, 1.0]
 
 # ---------- Vehicle I/O definition ----------
 # Old dataset format:
@@ -58,7 +58,7 @@ u_max: [ 3.0,   0.4189]
 
 # broad, safe defaults; tighten later
 y_min: [-1.0e9, -1.0e9, -5.0, -3.141592653589793]
-y_max: [ 1.0e9,  1.0e9, 20.0,  3.141592653589793]
+y_max: [ 1.0e9,  1.0e9, 10.0,  3.141592653589793]
 
 # ---------- Action interface to the env ----------
 # Keep old script conversion:
@@ -78,12 +78,14 @@ alignment_conf:
   type: vehicle
   set_origin: [0, 0]
   set_orientation: 0
-  plot: true
+  plot: false
 control_affine: false
 persistently_exciting: false #wierd setting
 
 # --- debug flags ---
-debug_plot: true
+debug_plot:
+  enabled: false
+  blocking: false
 debug_LQR: false
 debug_matrix_rank: false
-debug_plot_mae: true
+debug_plot_mae: false

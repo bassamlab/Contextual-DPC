@@ -166,8 +166,8 @@ def unalign_vehicle_outputs(
     c = np.cos(yaw0)
     s = np.sin(yaw0)
 
-    x = traj[0, :]
-    y = traj[1, :]
+    x = traj[0, :].copy()
+    y = traj[1, :].copy()
 
     traj[0, :] = c * x - s * y + x0
     traj[1, :] = s * x + c * y + y0

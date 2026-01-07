@@ -278,7 +278,7 @@ def align_vehicle_data(
     # Desired target pose
     target_x = float(set_origin[0])
     target_y = float(set_origin[1])
-    target_yaw = float(set_orientation)
+    target_yaw = wrap_angle_pi(float(set_orientation))
 
     # Translate points so ref position becomes origin in a local frame
     dx = x_channel - x_ref[None, :]

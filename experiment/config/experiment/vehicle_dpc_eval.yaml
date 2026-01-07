@@ -5,7 +5,7 @@ name: VehicleDPCEval
 num_vehicles: 1
 
 #simulation configurations
-duration_sec: 10
+duration_sec: 60
 obstacles: false
 crash_error_threshold: 1.5
 
@@ -15,18 +15,19 @@ control_freq_hz: 10
 
 #plotting & results
 #runtime
-render: true
-gui: true
+render: false
+gui: false
 record_video: false
 user_debug_gui: false
 colab: false
-plot: true
+plot: false
 
 #data
 data_dir: "data/vehicle"
 train_data: ""
 
 #Trajectory and position
+dlk: 0.2
 trajectory_period: 1 #voor collect data origineel is het 10
 initial_height: 0.6
 initial_height_step: 0.05
@@ -53,7 +54,7 @@ save_format: npy     # npy recommended
 log_every_n_steps: 10  # dataset sample every 0.1s (0.01*10)
 logging_freq_hz: 10
 
-measurement_noise: true
+measurement_noise: false
 noise:
   position_std: 0.05
   velocity_std: 0.05
@@ -64,8 +65,8 @@ load_data: true
 allow_no_data: false
 
 # outputs
-save_stats: true
-plot_trajectories: true
+save_stats: false
+plot_trajectories: false
 
 save_data_columns:
   - t

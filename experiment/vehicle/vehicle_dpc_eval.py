@@ -35,7 +35,7 @@ class VehicleDPCEval(BaseVehicleExperiment):
         self._ref_yaw = None
         self._ref_speed = None
         self._ref_xy = None
-        self._dlk = None  # average spacing
+        self._dlk = self.cfg.experiment.dlk  # average spacing
 
     def setup_data_and_planner(self) -> None:
         super().setup_data_and_planner()
@@ -66,7 +66,7 @@ class VehicleDPCEval(BaseVehicleExperiment):
 
         diffs = np.diff(self._ref_xy, axis=0)
         seglens = np.sqrt(np.sum(diffs * diffs, axis=1))
-        self._dlk = float(np.nanmean(seglens)) if seglens.size else 1.0
+        #self._dlk = float(np.nanmean(seglens)) if seglens.size else 1.0
 
     # ------------------ DPC policy lives here ------------------
 
@@ -115,7 +115,7 @@ class VehicleDPCEval(BaseVehicleExperiment):
 
         delta_des = float(np.asarray(delta_seq).reshape(-1)[0])
         accl_des = float(np.asarray(accl_seq).reshape(-1)[0])
-        return delta_des, accl_des
+        return accl_des, delta_des
 
     # ------------------ Buffer building happens here ------------------
 

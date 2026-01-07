@@ -40,11 +40,11 @@ class VehicleCollectData(BaseVehicleExperiment):
 
         # how often we refresh the random "means"
         # i is env step; update means every (plan_every_n_steps * planner_steps_per_update) env steps
-
-        lo, hi = self.cfg.experiment.random_policy.steer_mean_range
-        self._rp.steer_mean = float(np.random.uniform(lo, hi))
-        lo, hi = self.cfg.experiment.random_policy.vel_mean_range
-        self._rp.vel_mean = float(np.random.uniform(lo, hi))
+        if i % self.cfg.experiment.random_policy.update_every_n_steps == 0:
+            lo, hi = self.cfg.experiment.random_policy.steer_mean_range
+            self._rp.steer_mean = float(np.random.uniform(lo, hi))
+            lo, hi = self.cfg.experiment.random_policy.vel_mean_range
+            self._rp.vel_mean = float(np.random.uniform(lo, hi))
 
         steer_sigma = float(self.cfg.experiment.random_policy.steer_sigma)
         vel_sigma   = float(self.cfg.experiment.random_policy.vel_sigma)
@@ -61,7 +61,7 @@ class VehicleCollectData(BaseVehicleExperiment):
         dt_ctrl = self.control_every_n_steps * float(getattr(self.cfg.experiment, "timestep", 0.01))
         accl = np.clip((v_des - v_meas), -max_accl, max_accl)
 
-        return float(steerpos), float(accl)
+        return float(accl), float(steerpos)
 
     # ------------------ disturbance / noise ------------------
 

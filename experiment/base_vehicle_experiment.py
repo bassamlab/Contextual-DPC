@@ -75,8 +75,10 @@ class BaseVehicleExperiment:
 
         sim_freq_hz = float(getattr(self.cfg.experiment, "simulation_freq_hz", 100.0))
         control_freq_hz = float(getattr(self.cfg.experiment, "control_freq_hz", 10.0))
+        log_freq_hz = float(getattr(self.cfg.experiment, "log_freq_hz", 10.0))
 
         self.control_every_n_steps = max(1, int(round(sim_freq_hz / control_freq_hz)))
+        self.log_every_n_steps = max(1, int(round(sim_freq_hz / log_freq_hz)))
 
 
     # ------------------ Main loop ------------------
@@ -115,7 +117,7 @@ class BaseVehicleExperiment:
             self.disturbance_step(i, obs, action)
 
             # --- log only at control rate (10 Hz) ---
-            if i % self.control_every_n_steps == 0:
+            if i % self.log_every_n_steps == 0:
                 agent_obs = obs.get("agent_0", obs)
                 self.log_step(i, agent_obs, action)
 
@@ -268,7 +270,7 @@ class BaseVehicleExperiment:
         self.pre_step_control(i, obs)
 
         # plan only at planner cadence, hold last action otherwise (drone-like)
-        steerpos, accl = self.main_step_control(i, obs)
+        accl, steerpos = self.main_step_control(i, obs)
         agent = obs.get("agent_0", obs)
         delta = float(agent.get("delta", 0.0))
 
@@ -329,7 +331,7 @@ class BaseVehicleExperiment:
 
         # --- control (commanded) ---
         action = np.asarray(action, dtype=float).reshape(-1)
-        steering = float(action[0])
+        steering = float(obs["delta"])
         accel = float(action[1])
 
         control = np.array([steering, accel], dtype=float)

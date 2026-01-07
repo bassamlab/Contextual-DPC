@@ -48,6 +48,45 @@ class VehicleDPC:
         self.predicted_y = None
         self.waypoints = None
 
+        # existing (aligned/normalized)
+        if self.ctrl.debug_plot.enabled:
+            plt.ion()
+            self._debug_fig, self._debug_ax = plt.subplots(figsize=(8, 6))
+            self._debug_artists = {}
+            ax = self._debug_ax
+            ax.set_title("Vehicle DPC debug (XY) - aligned/normalized")
+            ax.set_xlabel("x")
+            ax.set_ylabel("y")
+            ax.axis("equal")
+            ax.grid(True)
+
+            (self._debug_artists["init"],) = ax.plot([], [], "o", label="init (Y0)")
+            (self._debug_artists["ref"],) = ax.plot([], [], label="ref")
+            (self._debug_artists["pred"],) = ax.plot([], [], label="pred")
+            self._debug_artists["past"] = []
+            self._debug_artists["fut"] = []
+            ax.legend(loc="best")
+
+            # NEW (raw: unaligned/denormalized)
+            self._debug_fig_raw, self._debug_ax_raw = plt.subplots(figsize=(8, 6))
+            self._debug_artists_raw = {}
+            axr = self._debug_ax_raw
+            axr.set_title("Vehicle DPC debug (XY) - raw (unaligned/denormalized)")
+            axr.set_xlabel("x")
+            axr.set_ylabel("y")
+            axr.axis("equal")
+            axr.grid(True)
+
+            (self._debug_artists_raw["init"],) = axr.plot([], [], "o", label="init (raw)")
+            (self._debug_artists_raw["ref"],) = axr.plot([], [], label="ref (raw)")
+            (self._debug_artists_raw["pred"],) = axr.plot([], [], label="pred (raw)")
+            self._debug_artists_raw["past"] = []
+            self._debug_artists_raw["fut"] = []
+            axr.legend(loc="best")
+        else:
+            self._debug_fig = self._debug_ax = self._debug_artists = None
+            self._debug_fig_raw = self._debug_ax_raw = self._debug_artists_raw = None
+
         # Building weight matrices
         if self.ctrl.control_affine:
             self.output_dim = self.ctrl.num_outputs + self.ctrl.num_inputs
@@ -74,13 +113,6 @@ class VehicleDPC:
             output_matrix=data["output_matrix"],
         )
 
-        # Loading normalization stats
-        if 'normalization_stats' in data:
-            stats = data['normalization_stats']
-            self.input_mean = stats["input_mean"]
-            self.input_std = stats["input_std"]
-            self.output_mean = stats["output_mean"]
-            self.output_std = stats["output_std"]
 
         # ---- bounds for constraints (always derived from controller config) ----
         u_min = np.asarray(self.ctrl.u_min, dtype=float)  # [accl, delta]
@@ -94,6 +126,11 @@ class VehicleDPC:
         max_delta_step = steerv_max * action_dt  # |delta_k - delta_{k-1}| per control step
 
         if self.ctrl.normalization:
+            stats = data['normalization_stats']
+            self.input_mean = stats["input_mean"]
+            self.input_std = stats["input_std"]
+            self.output_mean = stats["output_mean"]
+            self.output_std = stats["output_std"]
             # normalize bounds into the same units as normalized inputs/outputs
             self.u_min = (u_min - self.input_mean[: self.ctrl.num_inputs]) / self.input_std[: self.ctrl.num_inputs]
             self.u_max = (u_max - self.input_mean[: self.ctrl.num_inputs]) / self.input_std[: self.ctrl.num_inputs]
@@ -155,8 +192,8 @@ class VehicleDPC:
         })
 
         if self.ctrl.alignment:
-            u0 = initial_inputs[:, -1].copy()
-            x0 = initial_outputs[:, -1].copy()
+            u0 = deepcopy(initial_inputs[:, -1])
+            x0 = deepcopy(initial_outputs[:, -1])
             initial_inputs = align_vehicle_inputs(initial_inputs, u0, x0)
             initial_outputs = align_vehicle_outputs(initial_outputs, x0)
             reference_trajectory = align_vehicle_outputs(reference_trajectory, x0)
@@ -200,22 +237,23 @@ class VehicleDPC:
         else:
             (inputs, outputs, trajectory_weights, output_matrix_past, output_matrix_future) = result
 
-        #debug plot
-        if self.ctrl.debug_plot:
-            try:
-                # forward sim metadata to plotting for filename and logging
-                self.debug_plot(reference_trajectory, initial_inputs, initial_outputs,
-                                inputs, outputs, self.output_dim, output_matrix_past, output_matrix_future,
-                                sim_step=ctrl_step, sim_time=sim_time)
-            except Exception:
-                self.log.debug("debug_plot raised an exception; continuing without plot")
+        if self.ctrl.debug_plot.enabled:
+
+            # forward sim metadata to plotting for filename and logging
+            self.debug_plot(reference_trajectory, initial_inputs, initial_outputs,
+                            inputs, outputs, self.output_dim, output_matrix_past, output_matrix_future,
+                            sim_step=ctrl_step, sim_time=sim_time)
 
         #input, output handling based on settings
         #todo notably we do not denormalize self, figure out if this affects the result
         if self.ctrl.normalization:
+            # initial_inputs = denormalize_inputs(initial_inputs, self.input_mean, self.input_std, self.output_dim)
+            initial_outputs = denormalize_outputs(initial_outputs, self.output_mean, self.output_std, self.output_dim)
             inputs = denormalize_inputs(inputs, self.input_mean, self.input_std, self.ctrl.num_inputs)
             outputs = denormalize_outputs(outputs, self.output_mean, self.output_std, self.output_dim)
         if self.ctrl.alignment:
+            # initial_inputs = unalign_vehicle_inputs(initial_inputs, u0, x0)
+            initial_outputs = unalign_vehicle_outputs(initial_outputs, x0)
             inputs = unalign_vehicle_inputs(inputs, u0, x0)
             outputs = unalign_vehicle_outputs(outputs, x0)
         if self.ctrl.control_affine:
@@ -242,6 +280,15 @@ class VehicleDPC:
             })
         except Exception:
             self.log.warning("Failed to log prediction head")
+
+        #debug plot
+        if self.ctrl.debug_plot.enabled:
+            self._debug_plot_update_raw(
+                self.ref_path,
+                initial_outputs,
+                outputs,  # <- this is now denormalized + unaligned (raw predicted)
+                num_outputs=self.output_dim,
+            )
 
         self.data_logger.stats_log(VehicleDPC_plan_log) #saving the logged results
         return accl, steer, x, y, v,yaw
@@ -299,151 +346,114 @@ class VehicleDPC:
             sim_time: Optional[float] = None,
     ):
         """
-        Here comes are short explenetation
+        Simple live XY debug plot for vehicle DPC.
         """
-        # Convert to arrays
-        ref = np.array(reference_trajectory)
-        ini = np.array(initial_outputs)
-        out = np.array(outputs)
+        if self._debug_fig is None:
+            return
 
-        # Helper for saving
-        def _save_fig(fig_obj):
-            try:
-                output_root = getattr(self.data_logger, "OUTPUT_FOLDER", None)
-                if not output_root:
-                    # If no data_logger path, fallback to current working directory
-                    output_root = os.getcwd()
-                    try:
-                        self.log.debug("data_logger has no OUTPUT_FOLDER; falling back to cwd",
-                                          extra={"cwd": output_root})
-                    except Exception:
-                        pass
-                subdir = os.path.join(output_root, "trajectory_debug")
-                os.makedirs(subdir, exist_ok=True)
-                if sim_step is not None:
-                    fname = f"trajectory_debug_step_{sim_step}.png"
-                elif sim_time is not None:
-                    try:
-                        fname = f"trajectory_debug_time_{float(sim_time):.3f}.png"
-                    except Exception:
-                        fname = f"trajectory_debug_time_{sim_time}.png"
-                else:
-                    fname = "trajectory_debug.png"
-                fullpath = os.path.join(subdir, fname)
-                fig_obj.savefig(fullpath, dpi=200)
-                plt.close(fig_obj)
-                try:
-                    self.log.info("Saved debug plot",
-                                     extra={"path": fullpath, "sim_step": sim_step, "sim_time": sim_time})
-                except Exception:
-                    pass
-            except Exception:
-                # If saving fails, log but don't raise
-                try:
-                    self.log.warning("Failed to save debug plot")
-                except Exception:
-                    pass
+        ax = self._debug_ax
+        artists = self._debug_artists
 
-        fig = plt.figure(figsize=(11, 8))
-        ax = fig.add_subplot(111, projection="3d")
+        # --- convert to arrays ---
+        ref = np.asarray(reference_trajectory)
+        ini = np.asarray(initial_outputs)
+        out = np.asarray(outputs)
 
-        # compute T_ini and T_out
-        T_ini = ini.shape[1]
-        T_out = out.shape[1]
+        # assume shape (num_outputs, T)
+        ini_xy = ini[0:2, :].T
+        out_xy = out[0:2, :].T
+        ref_xy = ref[0:2, :].T
 
-        # Colormaps for initial vs predicted/out
-        cmap = cm.get_cmap("plasma", max(4, T_ini + T_out))
-        colors_ini = cmap(np.linspace(0.0, 0.45, max(1, T_ini)))
-        colors_out = cmap(np.linspace(0.55, 1.0, max(1, T_out)))
-        colors_ref = cmap(np.linspace(0.0, 0.25, max(1, T_out)))
+        # --- update main trajectories ---
+        artists["init"].set_data(ini_xy[:, 0], ini_xy[:, 1])
+        artists["ref"].set_data(ref_xy[:, 0], ref_xy[:, 1])
+        artists["pred"].set_data(out_xy[:, 0], out_xy[:, 1])
 
-        # --- plotting initial trajectory, predicted output, reference trajectory ---
-        _plot_path(ax, ini, colors_ini)
-        _plot_path(ax, out, colors_out)
-        _plot_path(ax, ref, colors_ref)
+        # --- clear old sample lines ---
+        for ln in artists["past"]:
+            ln.remove()
+        for ln in artists["fut"]:
+            ln.remove()
+        artists["past"].clear()
+        artists["fut"].clear()
 
-        # --- plotting sample matrices ----
-        _plot_matrix_paths(ax, output_matrix_past, 'gray', num_outputs)
-        _plot_matrix_paths(ax, output_matrix_future, 'skyblue', num_outputs)
+        # --- plot sample matrices if provided ---
+        if output_matrix_past is not None:
+            mat = np.asarray(output_matrix_past)
+            T = mat.shape[0] // num_outputs
+            x = mat[0::num_outputs, :]
+            y = mat[1::num_outputs, :]
+            for k in range(x.shape[1]):
+                ln, = ax.plot(x[:, k], y[:, k], color="gray", alpha=0.25)
+                artists["past"].append(ln)
 
-        # Annotations for points: sparsify to avoid overlap
-        if annotate_points:
-            def sparse_indices(length, max_labels_allowed):
-                if length <= max_labels_allowed:
-                    return list(range(length))
-                step = max(1, int(np.ceil(length / max_labels_allowed)))
-                return list(range(0, length, step))
+        if output_matrix_future is not None:
+            mat = np.asarray(output_matrix_future)
+            T = mat.shape[0] // num_outputs
+            x = mat[0::num_outputs, :]
+            y = mat[1::num_outputs, :]
+            for k in range(x.shape[1]):
+                ln, = ax.plot(x[:, k], y[:, k], color="skyblue", alpha=0.25)
+                artists["fut"].append(ln)
 
-            if T_ini > 0:
-                idxs = sparse_indices(T_ini, max_point_labels // 2)
-                for i in idxs:
-                    x, y, z = ini[:, i]
-                    ax.text(x, y, z + 0.02, f"I{i}", color="black", fontsize=8)
+        # --- title ---
+        title = "Vehicle DPC debug"
+        if sim_step is not None:
+            title += f" | step={sim_step}"
+        if sim_time is not None:
+            title += f" | t={sim_time:.2f}s"
+        ax.set_title(title)
 
-            if T_out > 0:
-                idxs = sparse_indices(T_out, max_point_labels)
-                for i in idxs:
-                    x, y, z = out[:, i]
-                    ax.text(x, y, z + 0.02, f"P{i}", color="black", fontsize=8)
+        ax.relim()
+        ax.autoscale_view()
 
-            if T_ini > 0:
-                s = ini[:, 0]
-                ax.scatter(s[0], s[1], s[2], color="green", s=60, marker="o", label="Start")
-                ax.text(s[0], s[1], s[2] + 0.04, "Start", color="green", fontsize=9)
+        self._debug_fig.canvas.draw_idle()
 
-            if T_out > 0:
-                e = out[:, -1]
-                ax.scatter(e[0], e[1], e[2], color="red", s=60, marker="s", label="Predicted End")
-                ax.text(e[0], e[1], e[2] + 0.04, "Pred End", color="red", fontsize=9)
+        plt.show(block=False)
+        plt.pause(0.1)
 
-        # Labels, title, legend
-        ax.set_xlabel("X")
-        ax.set_ylabel("Y")
-        ax.set_zlabel("Z")
-        ax.set_title("Trajectory: initial -> predicted (with sample matrices)")
+        # --- block or not ---
+        #if bool(getattr(self.ctrl.debug_plot, "blocking", False)):
+        #    plt.show()
+        #else:
+        #    plt.show(block=False)
+        #    plt.pause(0.1)
 
-        # Build legend elements explicitly to avoid duplicates and ensure good labels
-        try:
-            rep_color = colors_out[len(colors_out) // 2]
-        except Exception:
-            rep_color = cm.viridis(0.8)
+    def _debug_plot_update_raw(
+            self,
+            reference_trajectory: np.ndarray,
+            initial_outputs: np.ndarray,
+            outputs: np.ndarray,
+            num_outputs: int,
+    ) -> None:
+        if self._debug_fig_raw is None:
+            return
 
-        legend_elements = [
-            Line2D([0], [0], color="black", lw=1.2, linestyle="--", label="Reference Path"),
-            Line2D([0], [0], color="green", marker="o", linestyle="None", label="Start"),
-            Line2D([0], [0], color="red", marker="s", linestyle="None", label="Predicted End"),
-            Line2D([0], [0], color="gray", lw=2, label="Past Samples"),
-            Line2D([0], [0], color="skyblue", lw=2, label="Future Samples"),
-            Line2D([0], [0], color=rep_color, lw=3, label="Predicted Trajectory"),
-        ]
-        ax.legend(handles=legend_elements, loc="upper left", bbox_to_anchor=(0.0, 1.0))
+        ax = self._debug_ax_raw
+        artists = self._debug_artists_raw
 
-        plt.tight_layout()
-        # save and close instead of plt.show()
-        _save_fig(fig)
+        ref = np.asarray(reference_trajectory)
+        ini = np.asarray(initial_outputs)
+        out = np.asarray(outputs)
 
-def _plot_path(ax, path, colors):
-    rep_color = colors[len(colors) // 2]
-    ax.plot(path[0, :], path[1, :], path[2, :],
-            color=rep_color, linewidth=2.0, alpha=0.9, label="Predicted Trajectory")
+        ini_xy = ini[0:2, :].T
+        out_xy = out[0:2, :].T
+        ref_xy = ref[0:2, :].T
 
-    # scatter predicted points
-    ax.scatter(path[0, :], path[1, :], path[2, :],
-        color=colors, s=40, marker="o", alpha=0.95, edgecolor="k", linewidth=0.2)
+        artists["init"].set_data(ini_xy[:, 0], ini_xy[:, 1])
+        artists["ref"].set_data(ref_xy[:, 0], ref_xy[:, 1])
+        artists["pred"].set_data(out_xy[:, 0], out_xy[:, 1])
 
-def _plot_matrix_paths(ax, matrix, color, dim):
-    # Plot samples from output_matrix_past (if provided) as thin polylines that follow the whole sample trajectory
-    T = int(matrix.shape[0] // dim)
+        # clear old sample lines if you ever add them for raw too
+        for ln in artists["past"]:
+            ln.remove()
+        for ln in artists["fut"]:
+            ln.remove()
+        artists["past"].clear()
+        artists["fut"].clear()
 
-    for i in range(matrix.shape[1]):
-        try:
-            traj = matrix[:, i].reshape(T, dim)
-        except Exception:
-            # skip malformed column
-            continue
-        # plot entire polyline (trajectory over time)
-        ax.plot(traj[:, 0], traj[:, 1], traj[:, 2],
-                color=color, alpha=0.35, linewidth=0.8,
-                label="_nolegend_" if i > 0 else "Past Samples")
-        ax.scatter(traj[0, 0], traj[0, 1], traj[0, 2], color=color, s=10, alpha=0.6)
-        ax.scatter(traj[-1, 0], traj[-1, 1], traj[-1, 2], color=color, s=10, alpha=0.6)
+        ax.relim()
+        ax.autoscale_view()
+        self._debug_fig_raw.canvas.draw_idle()
+        plt.show(block=False)
+        plt.pause(1.1)
