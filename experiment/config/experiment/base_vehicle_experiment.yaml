@@ -1,5 +1,7 @@
 #Base_drone_experiment
 #These configuration parameters will override the dataclass inside the experiment script
+_target_: experiment.base_vehicle_experiment.BaseVehicleExperiment
+name: BaseVehicleExperiment
 num_vehicles: 1
 
 #simulation configurations

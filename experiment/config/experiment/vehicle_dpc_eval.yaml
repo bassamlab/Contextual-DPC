@@ -1,3 +1,4 @@
+_target_: experiment.vehicle.vehicle_dpc_eval.VehicleDPCEval
 name: VehicleDPCEval
 
 #Base_drone_experiment
@@ -5,7 +6,7 @@ name: VehicleDPCEval
 num_vehicles: 1
 
 #simulation configurations
-duration_sec: 60
+duration_sec: 10
 obstacles: false
 crash_error_threshold: 1.5
 
@@ -43,7 +44,7 @@ velocity_noise: 0.005
 
 # env
 track: SaoPaolo
-render_mode: "human"
+render_mode: None
 control_input: accl
 observation_config:
   type: dynamic_state

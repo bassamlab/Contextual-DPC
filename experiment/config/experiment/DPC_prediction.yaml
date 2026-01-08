@@ -1,3 +1,44 @@
+_target_: experiment.drone.closed_loop_prediction.ClosedLoopPrediction
+name: ClosedLoopPrediction
+
+
+#These configuration parameters will override the dataclass inside the experiment script
+drone: "cf2x"
+physics: "pyb"
+
+#simulation configurations
+duration_sec: 10
+obstacles: false
+crash_error_threshold: 1.5
+
+#plotting & results
+#runtime
+render: false
+
+#post
+save_flight: false # Flight data
+save_stats: true # Custom logging stats
+plot_trajectories: true
+
+
+#Trajectory and position
+trajectory_period: 1 #voor collect data origineel is het 10
+initial_height: 0.6
+initial_height_step: 0.05
+initial_radius: 0.3
+minimal_height: 0.2
+
+#path setup
+path_type: "DroneRandomSphericalPath"
+
+#simulation parameters
+NOISE: false
+WIND: false
+position_noise: 0.0005
+orientation_noise: 0.002
+velocity_noise: 0.005
+wind_std: 0.01
+
 #Controller parameters
 simulation_freq_hz: 1000
 control_freq_hz: 250

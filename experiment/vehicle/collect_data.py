@@ -86,11 +86,6 @@ class VehicleCollectData(BaseVehicleExperiment):
 
     # ------------------ dataset logging ------------------
 
-    @staticmethod
-    def _wrap_pi(theta: float) -> float:
-        # map to [-pi, pi]
-        return float((theta + np.pi) % (2 * np.pi) - np.pi)
-
     # ------------------ saving ------------------
     def end_experiment(self) -> None:
         # Keep this only if your vehicle base class needs cleanup

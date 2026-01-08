@@ -1,4 +1,5 @@
 name: VehicleCollectData
+_target_: experiment.vehicle.collect_data.VehicleCollectData
 
 # runtime
 duration_sec: 300.0
@@ -30,8 +31,8 @@ random_policy:
   update_every_n_steps: 100   # change mean targets every 1s (old: i%100)
   steer_mean_range: [-0.4189, 0.4189]
   vel_mean_range: [3.0, 9.0]
-  steer_sigma: 0.00001
-  vel_sigma: 0.00001
+  steer_sigma: 0.01
+  vel_sigma: 0.01
   max_accl: 3.0
   max_steerv: 3.14159
 

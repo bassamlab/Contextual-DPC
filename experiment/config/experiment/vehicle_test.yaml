@@ -1,6 +1,7 @@
 # Minimal vehicle smoke test: run short, no planner, just exercise env + logger + saving
 
 # this should match your registry key / class name usage
+_target_: experiment.vehicle.test.VehicleTest
 name: VehicleTest
 
 # runtime

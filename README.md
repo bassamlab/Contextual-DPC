@@ -24,10 +24,10 @@ Research code for data-driven trajectory-following controllers in simulation. Th
 ### Run your first experiment
 1. Collect data:
    ```bash
-   python -m experiment.main +experiment=collect_data
+   python -m experiment.main +experiment=collect_vehicle_data
    ```
    This configuration will:
-   - Run for 50 seconds
+   - Run for 300 seconds
    - Create column names for collected data
    - Apply default data collection settings
 
@@ -39,12 +39,12 @@ Research code for data-driven trajectory-following controllers in simulation. Th
 2. Promote a run to the data directory:
    - If the run looks acceptable, move it to `data` (configured via `experiment.data_dir`) and give it a descriptive name:
      ```
-     data/drone/your_run
+     data/vehicle/your_run
      ```
 
 3. Train/run a DPC experiment:
    ```bash
-   python -m experiment.main
+   python -m experiment.main +experiment=vehicle_dpc_eval
    ```
    This uses the current Hydra config. You can customize configs and overrides as needed (see “Hydra configuration” below).
 

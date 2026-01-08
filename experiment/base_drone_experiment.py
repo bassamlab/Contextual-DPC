@@ -20,7 +20,7 @@ from controller.drone_dpc.drone_position_controller import DronePositionControll
 from controller.drone_dpc.drone_attitude_controller import DroneAttitudeController
 
 # paths
-from util.paths import select_path, DroneSuperposedPath, PathFunction
+from util.paths import select_path, DroneSuperposedPath, PathFunction, DroneRandomSphericalPath
 
 # logging
 from experiment.drone.drone_data_logger import CustomDroneLogger as DataLogger

@@ -9,9 +9,9 @@ defaults:
   - path_sampling/sampling_default
 
 # ---------- DPC core ----------
-num_traj: 200            # like old script: NUM_TRAJ
-lambda_g: 1.0            # like old script: LAMBDA_G
-lambda_sigma: 100.0      # like old script: LAMBDA_SIGMA
+num_traj: 100            # like old script: NUM_TRAJ
+lambda_g: 0.01            # like old script: LAMBDA_G
+lambda_sigma: 10.0      # like old script: LAMBDA_SIGMA
 sampling: contextual     # like old script: SAMPLING (contextual / leverage / mpc)
 
 # Horizons (match whatever your old vehicle_dpc used; adjust if needed)
@@ -22,24 +22,24 @@ prediction_horizon: 10
 # num_inputs = 2  (steering, accel)
 r_k:
   - [0.01, 0.0]
-  - [0.0, 1.0]
+  - [0.0, 0.1]
 
 r_dk:
   - [0.01, 0.0]
-  - [0.0, 10.0]
+  - [0.0, 0.1]
 
 # num_outputs = 4 (x, y, v, yaw)
 q_k:
   - [1.0, 0.0, 0.0, 0.0]
   - [0.0, 1.0, 0.0, 0.0]
-  - [0.0, 0.0, 0.1, 0.0]
-  - [0.0, 0.0, 0.0, 1.0]
+  - [0.0, 0.0, 1.0, 0.0]
+  - [0.0, 0.0, 0.0, 0.1]
 
 q_fk:
   - [1.0, 0.0, 0.0, 0.0]
   - [0.0, 1.0, 0.0, 0.0]
-  - [0.0, 0.0, 0.1, 0.0]
-  - [0.0, 0.0, 0.0, 1.0]
+  - [0.0, 0.0, 1.0, 0.0]
+  - [0.0, 0.0, 0.0, 0.1]
 
 # ---------- Vehicle I/O definition ----------
 # Old dataset format:

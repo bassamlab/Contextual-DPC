@@ -1,4 +1,7 @@
 #Base_drone_experiment
+_target_: experiment.base_drone_experiment.BaseDroneExperiment
+name: BaseDroneExperiment
+
 #These configuration parameters will override the dataclass inside the experiment script
 drone: "cf2x"
 num_drones: 1

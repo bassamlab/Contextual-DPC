@@ -109,9 +109,9 @@ class BaseVehicleExperiment:
                 action = self.step_control(i, obs)  # returns [[steerv, accl]]
             # else: hold last action
             else:
-                action = np.array([[self._steerv, self._accl]], dtype=float)
+                action = np.array([[self._steerpos, self._accl]], dtype=float)
 
-            true_obs, reward, terminated, truncated, info = self.env.step(action)
+            true_obs, reward, terminated, truncated, info = self.step_simulation(i, obs, action)
             obs = deepcopy(true_obs)
 
             self.disturbance_step(i, obs, action)
@@ -261,6 +261,28 @@ class BaseVehicleExperiment:
 
     # ------------------ Control step ------------------
 
+    def step_simulation(self, i: int, obs, action: np.ndarray):
+        action = np.asarray(action, dtype=float).reshape(-1)
+        steerpos = action[0]
+        accl = action[1]
+
+        agent = obs.get("agent_0", obs)
+        delta = float(agent.get("delta", 0.0))
+
+        if hasattr(self.cfg, "controller") and hasattr(self.cfg.controller, "action_interface"):
+            max_steerv = float(getattr(self.cfg.controller.action_interface, "steerv_max", 1.0))
+        else:
+            max_steerv = float(getattr(self.cfg.experiment.random_policy, "max_steerv", 1.0))
+
+        dt_plan = self.control_every_n_steps * float(getattr(self.cfg.experiment, "timestep", 0.01))
+        steerv = np.clip((steerpos - delta) / dt_plan, -max_steerv, max_steerv)
+
+        action = np.array([[steerv, accl]], dtype=float)
+
+        true_obs, reward, terminated, truncated, info = self.env.step(action)
+
+        return true_obs, reward, terminated, truncated, info
+
     def step_control(self, i: int, obs: Dict[str, Any]) -> np.ndarray:
         """
         Drone-like split into pre/main/post. Returns action array shape (1,2): [[steerv, accl]].
@@ -274,20 +296,13 @@ class BaseVehicleExperiment:
         agent = obs.get("agent_0", obs)
         delta = float(agent.get("delta", 0.0))
 
-        if hasattr(self.cfg, "controller") and hasattr(self.cfg.controller, "action_interface"):
-            max_steerv = float(getattr(self.cfg.controller.action_interface, "steerv_max", 1.0))
-        else:
-            max_steerv = float(getattr(self.cfg.experiment.random_policy, "max_steerv", 1.0))
-
-        dt_plan = self.control_every_n_steps * float(getattr(self.cfg.experiment, "timestep", 0.01))
-        steerv = np.clip((steerpos - delta) / dt_plan, -max_steerv, max_steerv)
-        self._steerv, self._accl = float(steerv), float(accl)
+        self._steerpos, self._accl = float(steerpos), float(accl)
 
 
         self.post_step_control(i, obs)
 
         self.data_logger.stats_log({"[EXP]_control_time": time.time() - t0})
-        return np.array([[self._steerv, self._accl]], dtype=float)
+        return np.array([[self._steerpos, self._accl]], dtype=float)
 
     def pre_step_control(self, i: int, obs: Dict[str, Any]) -> None:
         pass
@@ -331,10 +346,10 @@ class BaseVehicleExperiment:
 
         # --- control (commanded) ---
         action = np.asarray(action, dtype=float).reshape(-1)
-        steering = float(obs["delta"])
+        steerpos = float(action[0])
         accel = float(action[1])
 
-        control = np.array([steering, accel], dtype=float)
+        control = np.array([steerpos, accel], dtype=float)
 
         # --- log ---
         self.data_logger.log(

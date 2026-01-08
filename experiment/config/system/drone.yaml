@@ -1,0 +1,8 @@
+# @package _global_
+
+defaults:
+  - /controller: default_drone_dpc_controller
+  - /logger: default_logger
+  - /path: params
+
+system_name: drone
