@@ -114,15 +114,15 @@ class BaseVehicleExperiment:
             else:
                 action = np.array([[self._steerpos, self._accl]], dtype=float)
 
-            true_obs, reward, terminated, truncated, info = self.step_simulation(i, obs, action)
-            obs = deepcopy(true_obs)
-
-            self.disturbance_step(i, obs, action)
-
             # --- log only at control rate (10 Hz) ---
             if i % self.log_every_n_steps == 0:
                 agent_obs = obs.get("agent_0", obs)
                 self.log_step(i, agent_obs, action)
+
+            true_obs, reward, terminated, truncated, info = self.step_simulation(i, obs, action)
+            obs = deepcopy(true_obs)
+
+            self.disturbance_step(i, obs, action)
 
             self.render_step()
             self.sync_step(i, environment_start_time, dt)
@@ -331,7 +331,7 @@ class BaseVehicleExperiment:
 
     # ------------------ Logging / render / sync ------------------
 
-    def log_step(self, i: int, obs: Dict[str, Any], action: np.ndarray) -> None:
+    def log_step(self, i: int, obs: Dict[str, Any], action: np.ndarray, *, reference: np.ndarray | None = None) -> None:
         """
         Log one vehicle timestep.
         """
@@ -367,7 +367,7 @@ class BaseVehicleExperiment:
             t=timestamp_s,
             state=state,
             input=control,
-            # optional: reference=..., output=...
+            reference=reference,
             # optional: trajectory_weights=g, etc
         )
 
