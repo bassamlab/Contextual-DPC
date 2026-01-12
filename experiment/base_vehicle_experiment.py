@@ -3,6 +3,7 @@ import time
 import logging
 from copy import deepcopy
 from pathlib import Path
+from datetime import datetime
 from typing import Any, Optional, Tuple, Dict
 
 import numpy as np
@@ -12,6 +13,7 @@ import matplotlib.pyplot as plt
 from omegaconf import DictConfig
 from hydra.core.hydra_config import HydraConfig
 
+from experiment_logging.experiment_logger import ExperimentLogger
 from util.config_logger import configure_logging
 from controller.data_processing.loading import find_compatible_processed_data
 
@@ -58,7 +60,8 @@ class BaseVehicleExperiment:
         self.env = None
         self.track = None
 
-        self.data_logger = None
+        self.data_logger = None         # legacy
+        self.experiment_logger = None   # new logger
         self.data = None
         self.planner = None
 
@@ -185,6 +188,7 @@ class BaseVehicleExperiment:
             yaw_arrow_stride=int(getattr(self.cfg.experiment, "yaw_arrow_stride", 25)),
             yaw_arrow_length=float(getattr(self.cfg.experiment, "yaw_arrow_length", 0.4)),
         )
+        self.experiment_logger = ExperimentLogger()
         self.data_logger.add_tracked_stats(
             [
                 "[EXP]_env_timestep",
@@ -359,6 +363,13 @@ class BaseVehicleExperiment:
             control=control,
             extra_data=None,
         )
+        self.experiment_logger.log_step(
+            t=timestamp_s,
+            state=state,
+            input=control,
+            # optional: reference=..., output=...
+            # optional: trajectory_weights=g, etc
+        )
 
     def render_step(self) -> None:
         # Render iff the environment was created with a render_mode
@@ -381,20 +392,23 @@ class BaseVehicleExperiment:
 
     def end_experiment(self) -> None:
         self.log.info("Ending experiment. Saving logs/plots if requested.")
+
+        folder = Path(self.output_folder)
+        folder.mkdir(parents=True, exist_ok=True)
+
+        now_str = datetime.now().strftime("%Y-%m-%dT%H-%M-%S")
+        filename_experiment_log = f"experiment_log_{now_str}"
+        filename_legacy_inputs_outputs = f"inputs_outputs_{now_str}"
+
+        log = self.experiment_logger.finalize(context={})  # whatever you call it
+        log.save(folder / filename_experiment_log)
+        log.save_legacy(folder / filename_legacy_inputs_outputs)
+
         try:
             if self.env is not None:
                 self.env.close()
         except Exception:
             pass
-
-        if bool(getattr(self.cfg.experiment, "save_flight", True)):
-            self.data_logger.save_as_csv(f"{self.__class__.__name__}_traj")
-
-        if bool(getattr(self.cfg.experiment, "save_stats", True)):
-            self.data_logger.save_stats()
-
-        if bool(getattr(self.cfg.experiment, "plot_trajectories", True)):
-            self.data_logger.plot()
 
         try:
             self.data_logger.close()

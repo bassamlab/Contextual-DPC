@@ -105,7 +105,7 @@ class VehicleCollectData(BaseVehicleExperiment):
             np.savetxt(f, array, delimiter=",")
 
         # Save fast npy
-        np.save(npy_file, array)
+        # np.save(npy_file, array)
         print(f"Saved data to {csv_file} and {npy_file}.")
 
         self.data_logger.plot()

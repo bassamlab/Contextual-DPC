@@ -78,14 +78,14 @@ class CustomVehicleLogger:
         self.pose_yaw: List[float] = []
         self.linear_vel_x: List[float] = []
 
-        self.steerv: List[float] = []
+        self.steerpos: List[float] = []
         self.accl: List[float] = []
 
         # optional reference buffers (if you pass reference)
         self.ref_x: List[float] = []
         self.ref_y: List[float] = []
-        self.ref_yaw: List[float] = []
         self.ref_v: List[float] = []
+        self.ref_yaw: List[float] = []
 
     # ---------------- utilities ----------------
 
@@ -164,20 +164,13 @@ class CustomVehicleLogger:
             self.logger.warning(msg)
             print(msg)
 
-    def log_summary(self, summary_dict: Optional[Dict[str, Any]]):
-        summary_dict = summary_dict or {}
-        summary_flat = self._flatten_dict(self._to_python(summary_dict))
-        flat = {"timestamp": datetime.now().isoformat(), **summary_flat}
-        if self._deferred_summary is None:
-            self._deferred_summary = {}
-        self._deferred_summary.update(flat)
-
     def log(
             self,
             agent_index: int,
             timestamp_s: float,
             state: np.ndarray,
-            control: np.ndarray = np.zeros(2),
+            control: np.ndarray = None,
+            reference: np.ndarray = None,
             extra_data: Optional[Dict[str, Any]] = None,
     ) -> None:
         """
@@ -213,7 +206,19 @@ class CustomVehicleLogger:
         steering = float(control_array[0]) if control_array.size > 0 else np.nan
         accel = float(control_array[1]) if control_array.size > 1 else np.nan
 
-        self.steerv.append(steering)
+        # --- unpack reference ---
+        reference_array = np.asarray(reference, dtype=float).reshape(-1)
+        ref_x = float(control_array[0]) if reference_array.size > 0 else np.nan
+        ref_y = float(control_array[1]) if reference_array.size > 1 else np.nan
+        ref_v = float(control_array[2]) if reference_array.size > 2 else np.nan
+        ref_yaw = float(control_array[3]) if reference_array.size > 3 else np.nan
+
+        self.ref_x.append(ref_x)
+        self.ref_y.append(ref_y)
+        self.ref_v.append(ref_v)
+        self.ref_yaw.append(ref_yaw)
+
+        self.steerpos.append(steering)
         self.accl.append(accel)
 
         # --- keep agent index if you want multi-agent later (otherwise harmless) ---
@@ -232,38 +237,13 @@ class CustomVehicleLogger:
             np.asarray(self.timestamps, dtype=np.float64),
             np.asarray(self.agent_index, dtype=np.int32),
             np.asarray(self.accl, dtype=np.float64),
-            np.asarray(self.steerv, dtype=np.float64),
+            np.asarray(self.steerpos, dtype=np.float64),
             np.asarray(self.pose_x, dtype=np.float64),
             np.asarray(self.pose_y, dtype=np.float64),
             np.asarray(self.linear_vel_x, dtype=np.float64),
             np.asarray(self.pose_yaw, dtype=np.float64),
         ])
 
-    # ---------------- saving ----------------
-
-    def save_as_csv(self, stem: str = "vehicle_log") -> None:
-        path = os.path.join(self.OUTPUT_FOLDER, f"{stem}.csv")
-        df = pd.DataFrame(
-            {
-                "step": self.steps,
-                "t": self.timestamps,
-                "pose_x": self.pose_x,
-                "pose_y": self.pose_y,
-                "pose_yaw": self.pose_yaw,
-                "linear_vel_x": self.linear_vel_x,
-                "steerv": self.steerv,
-                "accl": self.accl,
-            }
-        )
-        # optional refs
-        if self.ref_x:
-            df["ref_x"] = self.ref_x
-            df["ref_y"] = self.ref_y
-            df["ref_yaw"] = self.ref_yaw
-            df["ref_v"] = self.ref_v
-
-        df.to_csv(path, index=False)
-        self.logger.info(f"[CustomVehicleLogger] Wrote main vehicle log to {path}")
 
     def _write_aggregated_summary_csv(self, final_summary: Dict[str, Any]):
         rows = {}
