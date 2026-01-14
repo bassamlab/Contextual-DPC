@@ -9,9 +9,9 @@ defaults:
   - path_sampling/sampling_default
 
 # ---------- DPC core ----------
-num_traj: 100            # like old script: NUM_TRAJ
+num_traj: 50            # like old script: NUM_TRAJ
 lambda_g: 0.01            # like old script: LAMBDA_G
-lambda_sigma: 10.0      # like old script: LAMBDA_SIGMA
+lambda_sigma: 1.0      # like old script: LAMBDA_SIGMA
 sampling: contextual     # like old script: SAMPLING (contextual / leverage / mpc)
 
 # Horizons (match whatever your old vehicle_dpc used; adjust if needed)
@@ -32,14 +32,14 @@ r_dk:
 q_k:
   - [1.0, 0.0, 0.0, 0.0]
   - [0.0, 1.0, 0.0, 0.0]
-  - [0.0, 0.0, 1.0, 0.0]
-  - [0.0, 0.0, 0.0, 0.1]
+  - [0.0, 0.0, 0.0, 0.0]
+  - [0.0, 0.0, 0.0, 0.0]
 
 q_fk:
   - [1.0, 0.0, 0.0, 0.0]
   - [0.0, 1.0, 0.0, 0.0]
-  - [0.0, 0.0, 1.0, 0.0]
-  - [0.0, 0.0, 0.0, 0.1]
+  - [0.0, 0.0, 0.0, 0.0]
+  - [0.0, 0.0, 0.0, 0.0]
 
 # ---------- Vehicle I/O definition ----------
 # Old dataset format:
@@ -80,7 +80,7 @@ alignment_conf:
   set_orientation: 0
   plot: false
 control_affine: false
-persistently_exciting: false #wierd setting
+persistently_exciting: false
 
 # --- debug flags ---
 debug_plot:
