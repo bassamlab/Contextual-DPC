@@ -377,6 +377,145 @@ def _default_stacked_distance(
 
     return dists
 
+def _euclidean_distance_weighted(
+    input_matrix_past: NDArray[np.float64],
+    input_matrix_future: NDArray[np.float64],
+    output_matrix_past: NDArray[np.float64],
+    output_matrix_future: NDArray[np.float64],
+    initial_inputs: NDArray[np.float64],
+    initial_outputs: NDArray[np.float64],
+    input_reference: Optional[NDArray[np.float64]] = None,
+    output_reference: Optional[NDArray[np.float64]] = None,
+    input_weight_matrix: Optional[NDArray[np.float64]] = None,
+    output_weight_matrix: Optional[NDArray[np.float64]] = None,
+    *,
+    debug: bool = False,
+) -> NDArray[np.float64]:
+    """
+    Default distance calculation used by both contextual and path sampling.
+
+    Computes distances for four components:
+      1) past inputs   vs initial_inputs
+      2) past outputs  vs initial_outputs
+      3) future inputs vs input_reference   (weighted per-row)
+      4) future outputs vs output_reference (weighted per-row)
+
+    For each component:
+      - compute L2 norm per column
+      - z-score normalize across columns
+    Final distance = sum of the (available) normalized component distances.
+
+    Notes:
+      - input_reference/output_reference may be None -> treated as zero vectors
+      - input_weight_matrix/output_weight_matrix may be None -> treated as identity (ones)
+      - weights are applied ONLY to future diffs (inputs + outputs)
+      - all matrices must share the same number of columns N
+    """
+    log = logging.getLogger(topic)
+
+    Ui_p, N = input_matrix_past.shape
+    Ui_f, N2 = input_matrix_future.shape
+    Yo_p, N3 = output_matrix_past.shape
+    Yo_f, N4 = output_matrix_future.shape
+    if not (N == N2 == N3 == N4):
+        raise ValueError("Mismatched column count between input/output past/future matrices")
+
+    if initial_inputs.ndim != 1 or initial_inputs.shape[0] != Ui_p:
+        raise ValueError("initial_inputs must be 1D and match the row count of input_matrix_past")
+    if initial_outputs.ndim != 1 or initial_outputs.shape[0] != Yo_p:
+        raise ValueError("initial_outputs must be 1D and match the row count of output_matrix_past")
+
+    if input_reference is None:
+        input_reference = np.zeros(Ui_f, dtype=np.float64)
+    if output_reference is None:
+        output_reference = np.zeros(Yo_f, dtype=np.float64)
+
+    if input_reference.ndim != 1 or input_reference.shape[0] != Ui_f:
+        raise ValueError("input_reference must be 1D and match the row count of input_matrix_future")
+    if output_reference.ndim != 1 or output_reference.shape[0] != Yo_f:
+        raise ValueError("output_reference must be 1D and match the row count of output_matrix_future")
+
+    # --- build per-row weights for future inputs ---
+    if input_weight_matrix is None:
+        input_weights = np.ones(Ui_f, dtype=np.float64)
+    else:
+        input_weight_matrix = np.asarray(input_weight_matrix, dtype=np.float64)
+        if input_weight_matrix.ndim == 1:
+            w = np.asarray(input_weight_matrix, dtype=np.float64)
+            if Ui_f % w.shape[0] != 0:
+                if w.shape[0] == Ui_f:
+                    input_weights = w
+                else:
+                    raise ValueError("input weight vector length must divide Ui_f or equal Ui_f")
+            else:
+                Tp = Ui_f // w.shape[0]
+                input_weights = np.tile(w, Tp)
+        elif input_weight_matrix.ndim == 2 and input_weight_matrix.shape[0] == input_weight_matrix.shape[1]:
+            w = np.diag(np.asarray(input_weight_matrix, dtype=np.float64))
+            if Ui_f % w.shape[0] != 0:
+                raise ValueError("input diagonal weight size must divide Ui_f")
+            Tp = Ui_f // w.shape[0]
+            input_weights = np.tile(w, Tp)
+        else:
+            raise ValueError("input_weight_matrix must be 1D (channel or per-row) or a square diagonal matrix")
+
+    # --- build per-row weights for future outputs ---
+    if output_weight_matrix is None:
+        output_weights = np.ones(Yo_f, dtype=np.float64)
+    else:
+        output_weight_matrix = np.asarray(output_weight_matrix, dtype=np.float64)
+        if output_weight_matrix.ndim == 1:
+            w = np.asarray(output_weight_matrix, dtype=np.float64)
+            if Yo_f % w.shape[0] != 0:
+                if w.shape[0] == Yo_f:
+                    output_weights = w
+                else:
+                    raise ValueError("output weight vector length must divide Yo_f or equal Yo_f")
+            else:
+                Tp = Yo_f // w.shape[0]
+                output_weights = np.tile(w, Tp)
+        elif output_weight_matrix.ndim == 2 and output_weight_matrix.shape[0] == output_weight_matrix.shape[1]:
+            w = np.diag(np.asarray(output_weight_matrix, dtype=np.float64))
+            if Yo_f % w.shape[0] != 0:
+                raise ValueError("output diagonal weight size must divide Yo_f")
+            Tp = Yo_f // w.shape[0]
+            output_weights = np.tile(w, Tp)
+        else:
+            raise ValueError("output_weight_matrix must be 1D (channel or per-row) or a square diagonal matrix")
+
+    # --- component distances: past inputs ---
+    diffs_u_p = input_matrix_past - initial_inputs[:, None]
+    dists_u_p = np.linalg.norm(diffs_u_p, axis=0)
+
+    # --- component distances: past outputs ---
+    diffs_y_p = output_matrix_past - initial_outputs[:, None]
+    dists_y_p = np.linalg.norm(diffs_y_p, axis=0)
+
+    # --- component distances: future inputs (weighted) ---
+    diffs_u_f = (input_matrix_future - input_reference[:, None]) * input_weights[:, None]
+    dists_u_f = np.linalg.norm(diffs_u_f, axis=0)
+
+    # --- component distances: future outputs (weighted) ---
+    diffs_y_f = (output_matrix_future - output_reference[:, None]) * output_weights[:, None]
+    dists_y_f = np.linalg.norm(diffs_y_f, axis=0)
+
+    # z-score normalize each component
+    eps = 1e-12
+    dists_u_p_norm = (dists_u_p - np.mean(dists_u_p)) / (np.std(dists_u_p) + eps)
+    dists_y_p_norm = (dists_y_p - np.mean(dists_y_p)) / (np.std(dists_y_p) + eps)
+    dists_u_f_norm = (dists_u_f - np.mean(dists_u_f)) / (np.std(dists_u_f) + eps)
+    dists_y_f_norm = (dists_y_f - np.mean(dists_y_f)) / (np.std(dists_y_f) + eps)
+
+    dists = dists_u_p_norm + dists_y_p_norm + dists_u_f_norm + dists_y_f_norm
+
+    log.debug(
+        "_default_stacked_distance: N=%d mean=%.4f std=%.4f min=%.4f max=%.4f",
+        dists.size, float(dists.mean()), float(dists.std()),
+        float(dists.min()), float(dists.max())
+    )
+
+    return dists
+
 
 # ---------- sampler implementations (unchanged behaviour except unified distance usage) ----------
 def random_sampling(
@@ -517,13 +656,18 @@ def leverage_score_sampling_stochastic(
 
 
 def contextual_sampling(
+    input_matrix_past: NDArray[np.float64],
+    input_matrix_future: NDArray[np.float64],
     output_matrix_past: NDArray[np.float64],
     output_matrix_future: NDArray[np.float64],
+    initial_inputs: NDArray[np.float64],
     initial_outputs: NDArray[np.float64],
-    reference_future: NDArray[np.float64],
     num_samples: int,
     *,
-    weight_matrix: Optional[NDArray[np.float64]] = None,
+    input_reference: Optional[NDArray[np.float64]] = None,
+    output_reference: Optional[NDArray[np.float64]] = None,
+    output_weight_matrix: Optional[NDArray[np.float64]] = None,
+    input_weight_matrix: Optional[NDArray[np.float64]] = None,
     distance_func: Optional[Callable[..., NDArray[np.float64]]] = None,
     debug: bool = False,
     outdir: Optional[str] = None,
@@ -543,13 +687,18 @@ def contextual_sampling(
         raise ValueError("num_samples cannot exceed available columns.")
 
     # Use provided distance function else default stacked distance
-    distance_callable = distance_func if distance_func is not None else _default_stacked_distance
+    distance_callable = distance_func if distance_func is not None else _euclidean_distance_weighted
     dists = distance_callable(
+        input_matrix_past,
+        input_matrix_future,
         output_matrix_past,
         output_matrix_future,
+        initial_inputs,
         initial_outputs,
-        reference_future,
-        weight_matrix,
+        input_reference,
+        output_reference,
+        input_weight_matrix,
+        output_weight_matrix,
         debug=debug,
     )
 

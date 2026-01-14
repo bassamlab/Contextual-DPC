@@ -422,6 +422,7 @@ class DPC:
                 self.config,
                 self.base_input_matrix_past, self.base_input_matrix_future,
                 self.base_output_matrix_past, self.base_output_matrix_future,
+                initial_inputs=np.matrix.flatten(self.initial_inputs.value, order="F"),
                 initial_outputs=np.matrix.flatten(self.initial_outputs.value, order="F"),
                 reference_future=np.matrix.flatten(self.reference_trajectory.value, order="F"),
                 outdir=self.data_logger.OUTPUT_FOLDER

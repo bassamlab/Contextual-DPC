@@ -35,6 +35,7 @@ def select_trajectories(
     base_output_matrix_past: Optional[NDArray[np.float64]] = None,
     base_output_matrix_future: Optional[NDArray[np.float64]] = None,
     sampling_method_override: Optional[str] = None,
+    initial_inputs: Optional[NDArray[np.float64]] = None,
     initial_outputs: Optional[NDArray[np.float64]] = None,
     reference_future: Optional[NDArray[np.float64]] = None,
     outdir: Optional[str] = None,
@@ -153,12 +154,16 @@ def select_trajectories(
         if initial_outputs is None or reference_future is None:
             raise ValueError("Contextual sampling requires initial_outputs and reference_future")
         selected_indices = contextual_sampling(
+            reduced_input_matrix_past,
+            reduced_input_matrix_future,
             reduced_output_matrix_past,
             reduced_output_matrix_future,
+            initial_inputs,
             initial_outputs,
-            reference_future,
             selected_trajectory_count,
-            weight_matrix=None,
+            output_reference=reference_future,
+            input_weight_matrix=ctrl.r_k,
+            output_weight_matrix=ctrl.q_k,
             debug=debug,
             outdir=outdir,
             viz_once=viz_once,
