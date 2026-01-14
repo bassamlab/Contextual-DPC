@@ -1,3 +1,4 @@
+import json
 import os
 import time
 import logging
@@ -7,18 +8,19 @@ from datetime import datetime
 from typing import Any, Optional, Tuple, Dict
 
 import numpy as np
-import gymnasium as gym
 import matplotlib.pyplot as plt
 
-from omegaconf import DictConfig
+from omegaconf import DictConfig, OmegaConf
 from hydra.core.hydra_config import HydraConfig
 
+from evaluation.evaluator import Evaluator
 from experiment_logging.experiment_logger import ExperimentLogger
 from util.config_logger import configure_logging
 from controller.data_processing.loading import find_compatible_processed_data
 
 from scenario.vehicle.sao_paolo import SaoPaolo
 from experiment.vehicle.vehicle_data_logger import CustomVehicleLogger as DataLogger
+from simulation.vehicle.f1tenth_simulation import F1TenthSimulation
 
 topic = "base_vehicle_exp"
 
@@ -57,7 +59,6 @@ class BaseVehicleExperiment:
         print(f"[BaseVehicleExperiment] Output folder: {self.output_folder}")
 
         self.log = logging.getLogger(topic)
-        self.env = None
         self.track = None
 
         self.data_logger = None         # legacy
@@ -96,7 +97,7 @@ class BaseVehicleExperiment:
         self.register_render_callbacks()
 
 
-        obs, info = self.env.reset(options={"poses": self.make_initial_pose()})
+        obs, info = self.simulation.reset(poses=self.make_initial_pose())
         environment_start_time = time.time()
 
         duration_sec = float(getattr(self.cfg.experiment, "duration_sec", 50.0))
@@ -119,12 +120,12 @@ class BaseVehicleExperiment:
                 agent_obs = obs.get("agent_0", obs)
                 self.log_step(i, agent_obs, action)
 
-            true_obs, reward, terminated, truncated, info = self.step_simulation(i, obs, action)
+            true_obs, reward, terminated, truncated, info = self.simulation.step(action)
             obs = deepcopy(true_obs)
 
             self.disturbance_step(i, obs, action)
 
-            self.render_step()
+            self.simulation.render()
             self.sync_step(i, environment_start_time, dt)
 
             if self.data_logger is not None:
@@ -211,19 +212,7 @@ class BaseVehicleExperiment:
         timestep = float(getattr(self.cfg.experiment, "timestep", 0.01))
         control_input = getattr(self.cfg.experiment, "control_input", "accl")
 
-        self.env = gym.make(
-            "f1tenth_gym:f1tenth-v0",
-            config={
-                "map": self.track,
-                "num_agents": 1,
-                "control_input": control_input,
-                "observation_config": {"type": "dynamic_state"},
-                "timestep": timestep,
-            },
-            render_mode=render_mode,
-        )
-        # disable termination/truncation checks (data collection should not stop early)
-        self.env.unwrapped._check_done = lambda: (False, [])
+        self.simulation = F1TenthSimulation(cfg=self.cfg, track=self.track)
 
         # optional callbacks (keep same hook style as drone)
 
@@ -264,29 +253,6 @@ class BaseVehicleExperiment:
         return np.array([[x0, y0, yaw0]], dtype=float)
 
     # ------------------ Control step ------------------
-
-    def step_simulation(self, i: int, obs, action: np.ndarray):
-        action = np.asarray(action, dtype=float).reshape(-1)
-        steerpos = action[0]
-        accl = action[1]
-
-        agent = obs.get("agent_0", obs)
-        delta = float(agent.get("delta", 0.0))
-
-        if hasattr(self.cfg, "controller") and hasattr(self.cfg.controller, "action_interface"):
-            max_steerv = float(getattr(self.cfg.controller.action_interface, "steerv_max", 1.0))
-        else:
-            max_steerv = float(getattr(self.cfg.experiment.random_policy, "max_steerv", 1.0))
-
-        dt_plan = self.control_every_n_steps * float(getattr(self.cfg.experiment, "timestep", 0.01))
-        steerv = np.clip((steerpos - delta) / dt_plan, -max_steerv, max_steerv)
-
-        action = np.array([[steerv, accl]], dtype=float)
-
-        true_obs, reward, terminated, truncated, info = self.env.step(action)
-
-        return true_obs, reward, terminated, truncated, info
-
     def step_control(self, i: int, obs: Dict[str, Any]) -> np.ndarray:
         """
         Drone-like split into pre/main/post. Returns action array shape (1,2): [[steerv, accl]].
@@ -373,9 +339,9 @@ class BaseVehicleExperiment:
 
     def render_step(self) -> None:
         # Render iff the environment was created with a render_mode
-        if getattr(self.env, "render_mode", None) is not None:
+        if getattr(self.simulation.env, "render_mode", None) is not None:
             try:
-                self.env.render()
+                self.simulation.env.render()
             except Exception:
                 pass
 
@@ -399,14 +365,38 @@ class BaseVehicleExperiment:
         now_str = datetime.now().strftime("%Y-%m-%dT%H-%M-%S")
         filename_experiment_log = f"experiment_log_{now_str}"
         filename_legacy_inputs_outputs = f"inputs_outputs_{now_str}"
+        filename_results = f"results_{now_str}"
 
-        log = self.experiment_logger.finalize(context={})  # whatever you call it
+        context = {}
+
+        # Try to get cost matrices from config
+        q_k = OmegaConf.select(self.cfg, "controller.q_k")
+        r_k = OmegaConf.select(self.cfg, "controller.r_k")
+        r_dk = OmegaConf.select(self.cfg, "controller.r_dk")
+
+        if q_k is not None or r_k is not None or r_dk is not None:
+            context["cost"] = {}
+
+            if q_k is not None:
+                context["cost"]["q_k"] = np.asarray(q_k)
+            if r_k is not None:
+                context["cost"]["r_k"] = np.asarray(r_k)
+            if r_dk is not None:
+                context["cost"]["r_dk"] = np.asarray(r_dk)
+
+        log = self.experiment_logger.finalize(context)  # whatever you call it
         log.save(folder / filename_experiment_log)
         log.save_legacy(folder / filename_legacy_inputs_outputs)
 
+        if self.cfg.evaluation.enabled:
+            evaluator = Evaluator(self.cfg.evaluation)
+            results = evaluator.evaluate(log)
+            with (folder / filename_results).open("w", encoding="utf-8") as f:
+                json.dump(results, f, indent=2, sort_keys=True)
+
         try:
-            if self.env is not None:
-                self.env.close()
+            if self.simulation is not None:
+                self.simulation.close()
         except Exception:
             pass
 

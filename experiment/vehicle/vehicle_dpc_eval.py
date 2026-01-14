@@ -37,6 +37,8 @@ class VehicleDPCEval(BaseVehicleExperiment):
         self._ref_xy = None
         self._dlk = self.cfg.experiment.dlk  # average spacing
 
+        self._ref_log = None # reference used for logging
+
     def setup_data_and_planner(self) -> None:
         super().setup_data_and_planner()
         if self.data is None:
@@ -86,6 +88,12 @@ class VehicleDPCEval(BaseVehicleExperiment):
         if pred_h <= 0:
             raise ValueError("controller.prediction_horizon must be > 0")
 
+        # reference trajectory for kinematic model: shape (4, pred_h+1) = [x;y;speed;yaw]
+        ref = self._calc_ref_trajectory_kinematic_from_obs(obs, pred_h)
+        self._ref_log = np.array([ref[0, 0], ref[1, 0], ref[2, 0], ref[3, 0]], dtype=float)
+        #self.vehicle_dpc.ref_x = ref[0, :]
+        #self.vehicle_dpc.ref_y = ref[1, :]
+
         # warmup until buffers are full
         if len(self._u_hist) < init_h or len(self._y_hist) < init_h:
             return 0.0, 0.0
@@ -93,11 +101,6 @@ class VehicleDPCEval(BaseVehicleExperiment):
         # build initial matrices (nu, init_h), (ny, init_h)
         U0 = np.stack(list(self._u_hist), axis=1)  # [accl, delta]
         Y0 = np.stack(list(self._y_hist), axis=1)  # [x, y, v, yaw]
-
-        # reference trajectory for kinematic model: shape (4, pred_h+1) = [x;y;speed;yaw]
-        ref = self._calc_ref_trajectory_kinematic_from_obs(obs, pred_h)
-        #self.vehicle_dpc.ref_x = ref[0, :]
-        #self.vehicle_dpc.ref_y = ref[1, :]
 
         # ctrl_step in CONTROL ticks (10 Hz)
         ctrl_step = int(i // self.control_every_n_steps)
@@ -119,14 +122,14 @@ class VehicleDPCEval(BaseVehicleExperiment):
 
     # ------------------ Buffer building happens here ------------------
 
-    def log_step(self, i: int, obs: Dict[str, Any], action: np.ndarray) -> None:
+    def log_step(self, i: int, obs: Dict[str, Any], action: np.ndarray, *, reference: np.ndarray | None = None) -> None:
         """
         Called at control rate by your base run loop.
         We use it to:
           1) keep existing CSV logging (super)
           2) append measured y_k and applied u_k (in DPC convention)
         """
-        super().log_step(i, obs, action)
+        super().log_step(i, obs, action, reference=self._ref_log)
 
         # outputs y_k = [x, y, v, yaw]
         x = float(obs["pose_x"])
@@ -151,18 +154,15 @@ class VehicleDPCEval(BaseVehicleExperiment):
             self._y_hist.append(y_k)
 
     def register_render_callbacks(self) -> None:
-        if getattr(self.env, "render_mode", None) not in {"human", "human_fast"}:
-            return
+        planner = self.vehicle_dpc  # what visualize.py expects
 
-        planner = self.vehicle_dpc  # this is what visualize.py expects
-
-        self.env.unwrapped.add_render_callback(
+        self.simulation.add_render_callback(
             lambda scene, **kwargs: render_waypoints(planner, scene)
         )
-        self.env.unwrapped.add_render_callback(
+        self.simulation.add_render_callback(
             lambda scene, **kwargs: render_local_plan(planner, scene)
         )
-        self.env.unwrapped.add_render_callback(
+        self.simulation.add_render_callback(
             lambda scene, **kwargs: render_mpc_sol(planner, scene)
         )
 
