@@ -1,6 +1,7 @@
 # 1. Defaults list (order matters; first included configs can be overridden by later ones)
 defaults:
   - system: vehicle
+  - evaluation: evaluation
   - hydra: default_hydra
   - _self_  # ensures config.yaml is loaded last (can override previous configs)
 
