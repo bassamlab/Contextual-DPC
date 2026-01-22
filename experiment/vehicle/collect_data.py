@@ -14,7 +14,7 @@ from experiment.base_vehicle_experiment import BaseVehicleExperiment
 @dataclass
 class RandomPolicyState:
     steer_mean: float = 0.0
-    vel_mean: float = 6.0
+    vel_mean: float = 10.0
 
 
 class VehicleCollectData(BaseVehicleExperiment):
@@ -35,7 +35,7 @@ class VehicleCollectData(BaseVehicleExperiment):
 
     # ------------------ control policy ------------------
 
-    def main_step_control(self, i: int, obs: Dict[str, Any]) -> Tuple[float, float]:
+    def main_step_control(self, i: int, obs: Dict[str, Any], ref = None) -> Tuple[float, float]:
         agent = obs.get("agent_0", obs)
 
         # how often we refresh the random "means"

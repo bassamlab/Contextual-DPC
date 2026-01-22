@@ -245,7 +245,7 @@ class DPC:
         # setting constraints
         constraints = []  # Create constraints array
         constraints += [
-            self.input_matrix_past @ self.trajectory_weights == cvxpy.vec(self.initial_inputs),
+            self.input_matrix_past @ self.trajectory_weights == cvxpy.vec(self.initial_inputs) + cvxpy.vec(self.input_slack_past),
             self.output_matrix_past @ self.trajectory_weights
             == cvxpy.vec(self.initial_outputs) + cvxpy.vec(self.output_slack_past),
             self.input_matrix_future @ self.trajectory_weights == cvxpy.vec(self.future_inputs),

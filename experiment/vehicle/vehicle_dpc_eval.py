@@ -1,12 +1,13 @@
 # experiment/vehicle/vehicle_dpc_eval.py
 import time
 from collections import deque
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, Optional, Tuple, Union
 
 import numpy as np
 
 from experiment.base_vehicle_experiment import BaseVehicleExperiment
 from controller.vehicle_dpc.vehicle_dpc import VehicleDPC  # adjust path
+from reference.vehicle.vehicle_reference_generator import VehicleReferenceGenerator
 from util.utils import nearest_point
 from util.visualize import render_waypoints, render_local_plan, render_mpc_sol
 
@@ -55,24 +56,11 @@ class VehicleDPCEval(BaseVehicleExperiment):
         self._u_hist = deque(maxlen=init_h)
         self._y_hist = deque(maxlen=init_h)
 
-        # raceline reference arrays
-        self._ref_x = np.asarray(self.track.raceline.xs, dtype=float)
-        self._ref_y = np.asarray(self.track.raceline.ys, dtype=float)
-        self._ref_yaw = np.asarray(self.track.raceline.yaws, dtype=float)
-        self._ref_speed = np.asarray(self.track.raceline.vxs, dtype=float)
-
-        self._ref_xy = np.stack([self._ref_x, self._ref_y], axis=1)
-
-        # raceline -> waypoints expected by visualize.py
-        self.vehicle_dpc.waypoints = list(zip(self.track.raceline.xs, self.track.raceline.ys))
-
-        diffs = np.diff(self._ref_xy, axis=0)
-        seglens = np.sqrt(np.sum(diffs * diffs, axis=1))
-        #self._dlk = float(np.nanmean(seglens)) if seglens.size else 1.0
+        self.vehicle_dpc.waypoints = list(zip(self.scenario.raceline_data[:,1], self.scenario.raceline_data[:,2]))
 
     # ------------------ DPC policy lives here ------------------
 
-    def main_step_control(self, i: int, obs: Dict[str, Any]) -> Tuple[float, float]:
+    def main_step_control(self, i: int, obs: Dict[str, Any], ref) -> Tuple[float, float]:
         """
         Return (delta_des, accl). Base step_control converts delta_des to steering velocity.
 
@@ -89,7 +77,6 @@ class VehicleDPCEval(BaseVehicleExperiment):
             raise ValueError("controller.prediction_horizon must be > 0")
 
         # reference trajectory for kinematic model: shape (4, pred_h+1) = [x;y;speed;yaw]
-        ref = self._calc_ref_trajectory_kinematic_from_obs(obs, pred_h)
         self._ref_log = np.array([ref[0, 0], ref[1, 0], ref[2, 0], ref[3, 0]], dtype=float)
         #self.vehicle_dpc.ref_x = ref[0, :]
         #self.vehicle_dpc.ref_y = ref[1, :]
@@ -122,7 +109,7 @@ class VehicleDPCEval(BaseVehicleExperiment):
 
     # ------------------ Buffer building happens here ------------------
 
-    def log_step(self, i: int, obs: Dict[str, Any], action: np.ndarray, *, reference: np.ndarray | None = None) -> None:
+    def log_step(self, i: int, obs: Dict[str, Any], action: np.ndarray, *, reference: Union[np.ndarray, None] = None) -> None:
         """
         Called at control rate by your base run loop.
         We use it to:
@@ -156,6 +143,10 @@ class VehicleDPCEval(BaseVehicleExperiment):
     def register_render_callbacks(self) -> None:
         planner = self.vehicle_dpc  # what visualize.py expects
 
+        #self.simulation.add_render_callback(
+        #    lambda scene, **kwargs: self.simulation.clear_overlays(scene._r)
+        #)
+
         self.simulation.add_render_callback(
             lambda scene, **kwargs: render_waypoints(planner, scene)
         )
@@ -165,40 +156,3 @@ class VehicleDPCEval(BaseVehicleExperiment):
         self.simulation.add_render_callback(
             lambda scene, **kwargs: render_mpc_sol(planner, scene)
         )
-
-    # ------------------ Reference generation ------------------
-
-    def _calc_ref_trajectory_kinematic_from_obs(self, obs: Dict[str, Any], pred_h: int) -> np.ndarray:
-        """
-        Same logic as your calc_ref_trajectory_kinematic but uses obs dict (no State type).
-        Output: (4, pred_h+1) with rows [x, y, speed, yaw]
-        """
-        agent = obs.get("agent_0", obs)
-        x = float(agent.get("pose_x", obs.get("pose_x", 0.0)))
-        y = float(agent.get("pose_y", obs.get("pose_y", 0.0)))
-        v = float(agent.get("linear_vel_x", obs.get("linear_vel_x", 0.0)))
-
-        # nearest point index on raceline
-        _, _, _, ind = nearest_point(np.array([x, y]), self._ref_xy)
-
-        ncourse = len(self._ref_x)
-
-        # normalize yaw into [-pi, pi] (copy so we don't mutate raceline arrays)
-        ref_yaw = self._ref_yaw.copy()
-        ref_yaw[ref_yaw > np.pi] -= 2 * np.pi
-        ref_yaw[ref_yaw < -np.pi] += 2 * np.pi
-
-        dt_control = 1.0 / float(self.cfg.experiment.control_freq_hz)
-
-        travel = abs(v) * dt_control * 2.0
-        dind = travel / max(self._dlk, 1e-9)
-
-        ind_list = int(ind) + np.insert(np.cumsum(np.repeat(dind, pred_h - 1)), 0, 0).astype(int)
-        ind_list = np.mod(ind_list, ncourse)
-
-        ref = np.zeros((4, pred_h), dtype=float)
-        ref[0, :] = self._ref_x[ind_list]
-        ref[1, :] = self._ref_y[ind_list]
-        ref[2, :] = self._ref_speed[ind_list]
-        ref[3, :] = ref_yaw[ind_list]
-        return ref

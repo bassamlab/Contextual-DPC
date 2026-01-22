@@ -118,15 +118,16 @@ def preprocess_data(
     # Alignment
     # ------------------------------------------------------------------------------
     if alignment:
-        match type:
-            case "drone":
-                in_mat, out_mat = align_drone_data(
-                    in_mat, out_mat, init_horizon, output_dim
-                )
-            case "vehicle":
-                in_mat, out_mat = align_vehicle_data(
-                    in_mat, out_mat, init_horizon, output_dim
-                )
+        if type == "drone":
+            in_mat, out_mat = align_drone_data(
+                in_mat, out_mat, init_horizon, output_dim
+            )
+        elif type == "vehicle":
+            in_mat, out_mat = align_vehicle_data(
+                in_mat, out_mat, init_horizon, output_dim
+            )
+        else:
+            raise ValueError(f"Unknown type '{type}'")
         meta["pipeline"].append("alignment")
 
     # ------------------------------------------------------------------------------

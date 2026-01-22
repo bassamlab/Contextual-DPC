@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from typing import Optional, Dict, Any
+from typing import Optional, Dict, Any, Union
 import numpy as np
 from pathlib import Path
 
@@ -38,7 +38,7 @@ class ExperimentLog:
 
     # ---------- persistence ----------
 
-    def save(self, path: str | Path) -> None:
+    def save(self, path: Union[str, Path]) -> None:
         path = Path(path)
         np.savez_compressed(
             path,
@@ -54,7 +54,7 @@ class ExperimentLog:
 
     def save_legacy(
             self,
-            path: str | Path,
+            path: Union[str, Path],
             *,
             agent_index: int = 0,
     ) -> np.ndarray:
@@ -84,7 +84,7 @@ class ExperimentLog:
         return arr
 
     @staticmethod
-    def load(path: str | Path) -> "ExperimentLog":
+    def load(path: Union[str, Path]) -> "ExperimentLog":
         path = Path(path)
         data = np.load(path, allow_pickle=True)
         return ExperimentLog(

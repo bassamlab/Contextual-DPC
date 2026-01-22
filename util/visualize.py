@@ -271,4 +271,4 @@ def render_mpc_sol(planner, e):
 
     """
     if planner.predicted_x is not None and planner.predicted_y is not None:
-        e.render_lines(np.array([planner.predicted_x, planner.predicted_y]).T, color=(0, 0, 128), size=2)
+        e.render_lines(np.array([planner.predicted_x, planner.predicted_y]).T, color=(128, 128, 0), size=2)

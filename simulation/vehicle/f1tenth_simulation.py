@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any, Dict, Optional, Tuple, Callable
 import numpy as np
 import gymnasium as gym
@@ -18,9 +19,16 @@ class F1TenthSimulation(VehicleSimulation):
       - action: accepts [steerpos, accel] and converts to env [[steerv, accel]]
     """
 
-    def __init__(self, cfg: DictConfig, track: Any) -> None:
+    def __init__(self, cfg: DictConfig) -> None:
         self.cfg = cfg
-        self.track = track
+
+        name = str(cfg.experiment.track.name)
+        root = Path(cfg.experiment.track.root)
+        track_dir = (root / name).resolve()
+
+        map_yaml = str(track_dir / f"{name}_map.yaml")
+
+
 
         self.env = None
         self._last_delta = 0.0  # from obs["delta"], used for action conversion
@@ -44,7 +52,7 @@ class F1TenthSimulation(VehicleSimulation):
         self.env = gym.make(
             "f1tenth_gym:f1tenth-v0",
             config={
-                "map": self.track,
+                "map": name,
                 "num_agents": 1,
                 "control_input": control_input,
                 "observation_config": {"type": "dynamic_state"},
@@ -55,6 +63,10 @@ class F1TenthSimulation(VehicleSimulation):
 
         # never terminate early (esp. data collection)
         self.env.unwrapped._check_done = lambda: (False, [])
+        for agent in self.env.unwrapped.sim.agents:
+            # this is the "collision threshold for iTTC to environment" mentioned in base_classes.py
+            if hasattr(agent, "ttc_thresh"):
+                agent.ttc_thresh = -1.0  # disables iTTC collision intervention
 
     def reset(self, *, seed: Optional[int] = None, poses: Optional[np.ndarray] = None) -> Tuple[ObsDict, Dict[str, Any]]:
         """

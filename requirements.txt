@@ -7,8 +7,8 @@ cvxpy==1.6.5
 cycler==0.12.1
 dataclasses-json==0.6.7
 dtaidistance==2.3.13
-f1tenth_gym @ git+https://github.com/f1tenth/f1tenth_gym.git@5a301bd0ae1ceaf7dec653e7549c8d099db58a6b
-gym_pybullet_drones @ git+https://github.com/utiasDSL/gym-pybullet-drones.git@2d8325d
+# f1tenth_gym @ git+https://github.com/f1tenth/f1tenth_gym.git@5a301bd0ae1ceaf7dec653e7549c8d099db58a6b
+# gym_pybullet_drones @ git+https://github.com/utiasDSL/gym-pybullet-drones.git@2d8325d
 Farama-Notifications==0.0.4
 fonttools==4.57.0
 gymnasium==0.29.1

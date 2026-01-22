@@ -1,6 +1,8 @@
 # @package _global_
 
 defaults:
-  - /controller: default_vehicle_dpc_controller
+  - /controller: fullscale_controller
 
 system_name: vehicle
+simulation:
+  backend: f1tenth_multibody

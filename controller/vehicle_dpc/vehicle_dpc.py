@@ -410,7 +410,7 @@ class VehicleDPC:
         self._debug_fig.canvas.draw_idle()
 
         plt.show(block=False)
-        plt.pause(0.1)
+        plt.pause(0.05)
 
         # --- block or not ---
         #if bool(getattr(self.ctrl.debug_plot, "blocking", False)):
@@ -456,4 +456,4 @@ class VehicleDPC:
         ax.autoscale_view()
         self._debug_fig_raw.canvas.draw_idle()
         plt.show(block=False)
-        plt.pause(1.1)
+        plt.pause(0.05)

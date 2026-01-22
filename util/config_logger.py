@@ -2,8 +2,10 @@
 import logging
 import logging.config
 from pathlib import Path
+from typing import List
 
-def configure_logging(topics:list[str], log_root: Path = Path("../experiment_logger/logs"), level:str = "DEBUG"):
+
+def configure_logging(topics:List[str], log_root: Path = Path("../experiment_logger/logs"), level:str = "DEBUG"):
     log_root.mkdir(parents=True, exist_ok=True)
     levels_dir = log_root / "levels"
     levels_dir.mkdir(parents=True, exist_ok=True)

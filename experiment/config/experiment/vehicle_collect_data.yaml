@@ -7,9 +7,13 @@ timestep: 0.01
 
 control_freq_hz: 10.0
 simulation_freq_hz: 100.0
+dlk: 0.2
 
 # env
-track: SaoPaolo
+track:
+  name: SaoPauloFullscale
+  root: "scenario/vehicle"
+  start_idx: 0
 render_mode: null
 control_input: accl
 observation_config:
@@ -29,11 +33,12 @@ noise:
 # random driving distribution
 random_policy:
   update_every_n_steps: 100   # change mean targets every 1s (old: i%100)
-  steer_mean_range: [-0.4189, 0.4189]
-  vel_mean_range: [3.0, 9.0]
-  steer_sigma: 0.01
-  vel_sigma: 0.01
-  max_accl: 3.0
+  #steer_mean_range: [-0.4189, 0.4189]
+  steer_mean_range: [-0.1, 0.1]
+  vel_mean_range: [5.0, 25.0]
+  steer_sigma: 0.1
+  vel_sigma: 0.1
+  max_accl: 8.0
   max_steerv: 3.14159
 
 # disable training data loading

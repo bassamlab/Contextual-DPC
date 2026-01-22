@@ -5,7 +5,7 @@ import logging
 from copy import deepcopy
 from pathlib import Path
 from datetime import datetime
-from typing import Any, Optional, Tuple, Dict
+from typing import Any, Optional, Tuple, Dict, Union
 
 import numpy as np
 import matplotlib.pyplot as plt
@@ -18,9 +18,11 @@ from experiment_logging.experiment_logger import ExperimentLogger
 from util.config_logger import configure_logging
 from controller.data_processing.loading import find_compatible_processed_data
 
-from scenario.vehicle.sao_paolo import SaoPaolo
+from scenario.vehicle.vehicle_scenario import VehicleScenario
 from experiment.vehicle.vehicle_data_logger import CustomVehicleLogger as DataLogger
 from simulation.vehicle.f1tenth_simulation import F1TenthSimulation
+from simulation.vehicle.factory import make_vehicle_simulation
+from reference.vehicle.vehicle_reference_generator import VehicleReferenceGenerator
 
 topic = "base_vehicle_exp"
 
@@ -60,6 +62,9 @@ class BaseVehicleExperiment:
 
         self.log = logging.getLogger(topic)
         self.track = None
+        self.scenario = None
+        self.simulation = None
+        self.reference_generator = None
 
         self.data_logger = None         # legacy
         self.experiment_logger = None   # new logger
@@ -97,7 +102,7 @@ class BaseVehicleExperiment:
         self.register_render_callbacks()
 
 
-        obs, info = self.simulation.reset(poses=self.make_initial_pose())
+        obs, info = self.simulation.reset(poses=self.scenario.get_initial_pose())
         environment_start_time = time.time()
 
         duration_sec = float(getattr(self.cfg.experiment, "duration_sec", 50.0))
@@ -110,7 +115,8 @@ class BaseVehicleExperiment:
 
             # --- compute control only every control step ---
             if i % self.control_every_n_steps == 0:
-                action = self.step_control(i, obs)  # returns [[steerv, accl]]
+                ref = self.reference_generator.get_reference(obs)
+                action = self.step_control(i, obs, ref)  # returns [[steerv, accl]]
             # else: hold last action
             else:
                 action = np.array([[self._steerpos, self._accl]], dtype=float)
@@ -202,19 +208,13 @@ class BaseVehicleExperiment:
 
     def setup_environment(self) -> None:
         self.log.info("Setting up vehicle environment...")
-        track_name = getattr(self.cfg.experiment, "track", "SaoPaolo")
-        if track_name == "SaoPaolo":
-            self.track = SaoPaolo()
-        else:
-            raise RuntimeError(f"Unknown track '{track_name}'")
 
-        render_mode = getattr(self.cfg.experiment, "render_mode", None)
-        timestep = float(getattr(self.cfg.experiment, "timestep", 0.01))
-        control_input = getattr(self.cfg.experiment, "control_input", "accl")
+        self.scenario = VehicleScenario.from_cfg(self.cfg)
+        self.reference_generator = VehicleReferenceGenerator(self.cfg, self.scenario)
 
-        self.simulation = F1TenthSimulation(cfg=self.cfg, track=self.track)
+        self.simulation = make_vehicle_simulation(self.cfg)
 
-        # optional callbacks (keep same hook style as drone)
+    # optional callbacks (keep same hook style as drone)
 
     def register_render_callbacks(self) -> None:
         """Override in subclasses if you want to attach visual overlays."""
@@ -253,7 +253,7 @@ class BaseVehicleExperiment:
         return np.array([[x0, y0, yaw0]], dtype=float)
 
     # ------------------ Control step ------------------
-    def step_control(self, i: int, obs: Dict[str, Any]) -> np.ndarray:
+    def step_control(self, i: int, obs: Dict[str, Any], ref) -> np.ndarray:
         """
         Drone-like split into pre/main/post. Returns action array shape (1,2): [[steerv, accl]].
         """
@@ -262,7 +262,7 @@ class BaseVehicleExperiment:
         self.pre_step_control(i, obs)
 
         # plan only at planner cadence, hold last action otherwise (drone-like)
-        accl, steerpos = self.main_step_control(i, obs)
+        accl, steerpos = self.main_step_control(i, obs, ref)
         agent = obs.get("agent_0", obs)
         delta = float(agent.get("delta", 0.0))
 
@@ -277,7 +277,7 @@ class BaseVehicleExperiment:
     def pre_step_control(self, i: int, obs: Dict[str, Any]) -> None:
         pass
 
-    def main_step_control(self, i: int, obs: Dict[str, Any]) -> Tuple[float, float]:
+    def main_step_control(self, i: int, obs: Dict[str, Any], ref) -> Tuple[float, float]:
         """
         Default: if a planner exists and has .plan(agent_obs), use it, else do nothing.
         """
@@ -297,7 +297,7 @@ class BaseVehicleExperiment:
 
     # ------------------ Logging / render / sync ------------------
 
-    def log_step(self, i: int, obs: Dict[str, Any], action: np.ndarray, *, reference: np.ndarray | None = None) -> None:
+    def log_step(self, i: int, obs: Dict[str, Any], action: np.ndarray, *, reference: Union[np.ndarray, None] = None) -> None:
         """
         Log one vehicle timestep.
         """
