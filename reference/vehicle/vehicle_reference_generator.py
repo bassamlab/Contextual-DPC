@@ -31,7 +31,7 @@ class VehicleReferenceGenerator:
         # dlk from config
         self._dlk = float(self.cfg.experiment.dlk)
 
-    def get_reference_new(self, obs: Dict[str, Any], pred_h: int = 15) -> np.ndarray:
+    def get_reference_(self, obs: Dict[str, Any], pred_h: int = 10) -> np.ndarray:
         agent = obs.get("agent_0", obs)
 
         x = float(agent.get("pose_x", obs.get("pose_x", 0.0)))
@@ -101,7 +101,7 @@ class VehicleReferenceGenerator:
             ind_list = np.array([int(ind)], dtype=int)
         else:
             ind_list = int(ind) + np.insert(
-                np.cumsum(np.repeat(dind, pred_h - 1)),
+                np.cumsum(np.repeat(dind, pred_h)),
                 0,
                 0,
             ).astype(int)
@@ -109,8 +109,8 @@ class VehicleReferenceGenerator:
         ind_list = np.mod(ind_list, ncourse)
 
         ref = np.zeros((4, pred_h), dtype=float)
-        ref[0, :] = self._ref_x[ind_list]
-        ref[1, :] = self._ref_y[ind_list]
-        ref[2, :] = self._ref_speed[ind_list]
-        ref[3, :] = ref_yaw[ind_list]
+        ref[0, :] = self._ref_x[ind_list[1:]]
+        ref[1, :] = self._ref_y[ind_list[1:]]
+        ref[2, :] = self._ref_speed[ind_list[1:]]
+        ref[3, :] = ref_yaw[ind_list[1:]]
         return ref
