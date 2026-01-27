@@ -115,7 +115,7 @@ class BaseVehicleExperiment:
 
             # --- compute control only every control step ---
             if i % self.control_every_n_steps == 0:
-                ref = self.reference_generator.get_reference(obs)
+                ref = self.reference_generator.get_reference(obs, self.cfg.controller.prediction_horizon)
                 action = self.step_control(i, obs, ref)  # returns [[steerv, accl]]
             # else: hold last action
             else:
@@ -263,8 +263,6 @@ class BaseVehicleExperiment:
 
         # plan only at planner cadence, hold last action otherwise (drone-like)
         accl, steerpos = self.main_step_control(i, obs, ref)
-        agent = obs.get("agent_0", obs)
-        delta = float(agent.get("delta", 0.0))
 
         self._steerpos, self._accl = float(steerpos), float(accl)
 
