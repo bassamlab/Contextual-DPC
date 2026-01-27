@@ -127,13 +127,14 @@ class VehicleDPCEval(BaseVehicleExperiment):
 
         # inputs u_k should match dataset/controller: [accl, delta]
         agent = obs.get("agent_0", obs)
-        delta_meas = float(agent.get("delta", 0.0))
+
 
         action_flat = np.asarray(action, dtype=float).reshape(-1)
         # base action ordering: [steerv, accl]
         accl_applied = float(action_flat[1])
+        delta_applied = float(action_flat[0])
 
-        u_k = np.array([accl_applied, delta_meas], dtype=float)
+        u_k = np.array([accl_applied, delta_applied], dtype=float)
 
         if self._u_hist is not None:
             self._u_hist.append(u_k)
@@ -143,9 +144,9 @@ class VehicleDPCEval(BaseVehicleExperiment):
     def register_render_callbacks(self) -> None:
         planner = self.vehicle_dpc  # what visualize.py expects
 
-        #self.simulation.add_render_callback(
-        #    lambda scene, **kwargs: self.simulation.clear_overlays(scene._r)
-        #)
+        self.simulation.add_render_callback(
+            lambda scene, **kwargs: self.simulation.clear_overlays(scene._r)
+        )
 
         self.simulation.add_render_callback(
             lambda scene, **kwargs: render_waypoints(planner, scene)
