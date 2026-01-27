@@ -65,8 +65,12 @@ class VehicleDPC:
             (self._debug_artists["pred"],) = ax.plot([], [], label="pred")
             self._debug_artists["past"] = []
             self._debug_artists["fut"] = []
+            self._debug_artists["yaw_ref"] = []
+            self._debug_artists["yaw_pred"] = []
             ax.legend(loc="best")
 
+
+            '''
             # NEW (raw: unaligned/denormalized)
             self._debug_fig_raw, self._debug_ax_raw = plt.subplots(figsize=(8, 6))
             self._debug_artists_raw = {}
@@ -83,6 +87,7 @@ class VehicleDPC:
             self._debug_artists_raw["past"] = []
             self._debug_artists_raw["fut"] = []
             axr.legend(loc="best")
+            '''
         else:
             self._debug_fig = self._debug_ax = self._debug_artists = None
             self._debug_fig_raw = self._debug_ax_raw = self._debug_artists_raw = None
@@ -282,7 +287,7 @@ class VehicleDPC:
             self.log.warning("Failed to log prediction head")
 
         #debug plot
-        if self.ctrl.debug_plot.enabled:
+        if self.ctrl.debug_plot.enabled and False:
             self._debug_plot_update_raw(
                 self.ref_path,
                 initial_outputs,
@@ -396,6 +401,37 @@ class VehicleDPC:
                 ln, = ax.plot(x[:, k], y[:, k], color="skyblue", alpha=0.25)
                 artists["fut"].append(ln)
 
+        # --- yaw arrays (assumes [x,y,*,yaw] layout) ---
+        ref_yaw = np.asarray(ref[3, :]).reshape(-1)
+        pred_yaw = np.asarray(out[3, :]).reshape(-1)
+
+        # --- remove old quivers (if any) ---
+        for a in artists.get("yaw_ref", []):
+            a.remove()
+        for a in artists.get("yaw_pred", []):
+            a.remove()
+        artists["yaw_ref"] = []
+        artists["yaw_pred"] = []
+
+        # --- draw new yaw arrows ---
+        # pick stride so you don’t clutter (e.g., ~20 arrows max)
+        ref_stride = max(1, int(np.ceil(len(ref_yaw) / 20)))
+        pred_stride = max(1, int(np.ceil(len(pred_yaw) / 20)))
+
+        # arrow length: tie it to axis scale so it looks reasonable
+        # (use a fraction of current view width)
+        x0, x1 = ax.get_xlim()
+        L = 0.03 * max(1e-9, (x1 - x0))
+
+        artists["yaw_ref"] = self._yaw_quiver(
+            ax, ref_xy, ref_yaw, stride=ref_stride, L=L,
+            alpha=0.8, linewidth=0.8
+        )
+        artists["yaw_pred"] = self._yaw_quiver(
+            ax, out_xy, pred_yaw, stride=pred_stride, L=L,
+            alpha=0.8, linewidth=0.8
+        )
+
         # --- title ---
         title = "Vehicle DPC debug"
         if sim_step is not None:
@@ -404,8 +440,12 @@ class VehicleDPC:
             title += f" | t={sim_time:.2f}s"
         ax.set_title(title)
 
-        ax.relim()
-        ax.autoscale_view()
+        #ax.relim()
+        #ax.autoscale_view()
+        lim = 5.0
+        ax.set_xlim(-lim, lim)
+        ax.set_ylim(-lim, lim)
+        ax.set_aspect("equal", adjustable="box")
 
         self._debug_fig.canvas.draw_idle()
 
@@ -457,3 +497,47 @@ class VehicleDPC:
         self._debug_fig_raw.canvas.draw_idle()
         plt.show(block=False)
         plt.pause(0.05)
+
+    def _yaw_quiver(self, ax, pts: np.ndarray, yaws: np.ndarray,
+                    stride: int = 1, L: float = 0.1,
+                    alpha: float = 0.8, linewidth: float = 0.8):
+        """
+        Draw yaw arrows for points pts (Nx2) with headings yaws (N,).
+        Returns a list of created matplotlib artists (so caller can .remove()).
+
+        Args:
+          ax: matplotlib Axes
+          pts: (N,2) array of [x,y]
+          yaws: (N,) array of yaw angles (radians)
+          stride: draw every `stride`-th arrow
+          L: arrow length in data units (will be scaled by current axis width if you choose)
+          alpha, linewidth: passed to quiver
+        """
+        import numpy as np
+
+        pts = np.asarray(pts, dtype=float)
+        yaws = np.asarray(yaws, dtype=float).reshape(-1)
+        if pts.ndim != 2 or pts.shape[1] != 2:
+            raise ValueError("pts must be shape (N,2)")
+        if pts.shape[0] != yaws.shape[0]:
+            # allow broadcasting if needed (but prefer explicit)
+            minlen = min(pts.shape[0], yaws.shape[0])
+            pts = pts[:minlen]
+            yaws = yaws[:minlen]
+
+        if stride <= 0:
+            stride = 1
+        xs = pts[::stride, 0]
+        ys = pts[::stride, 1]
+        angs = yaws[::stride]
+
+        # vector components of arrows
+        U = np.cos(angs) * L
+        V = np.sin(angs) * L
+
+        # create quiver: set scale_units='xy' and scale=1 so (U,V) are in data units
+        q = ax.quiver(xs, ys, U, V,
+                      angles='xy', scale_units='xy', scale=1,
+                      width=linewidth * 0.002, alpha=alpha, color='k')
+
+        return [q]
