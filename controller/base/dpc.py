@@ -234,11 +234,11 @@ class DPC:
                 * cvxpy.quad_form(self.trajectory_weights, np.diag(np.ones(ctrl.num_traj)))
                 * ctrl.num_traj
         )
-        objective += output_slack_penalty * cvxpy.quad_form(
+        objective += ctrl.num_traj * output_slack_penalty * cvxpy.quad_form(
             cvxpy.vec(self.output_slack_past),
             np.diag(np.ones(self.output_dim * ctrl.initialization_horizon)),
         )
-        objective += input_slack_penalty * cvxpy.quad_form(
+        objective += ctrl.num_traj * input_slack_penalty * cvxpy.quad_form(
             cvxpy.vec(self.input_slack_past), np.diag(np.ones(ctrl.num_inputs * ctrl.initialization_horizon))
         )
 
@@ -263,16 +263,8 @@ class DPC:
             self.log.warning("Constraint callback raised an exception")
             raise
 
-        # Setting pre-slicing (persistently exciting)
-        if ctrl.persistently_exciting:
-            self.make_base_selection()
-            self.log.debug(
-                "Applied persistently_exciting slicing",
-                extra={"num_selected": len(self.base_indices), "remaining": self.full_input_matrix_past.shape[1]}
 
-            )
-        else:
-            self.selected_trajectory_count = ctrl.num_traj
+        self.selected_trajectory_count = ctrl.num_traj
 
         # Offline data sampling (if not online)
         if not ctrl.path_sampling.online_sampling:
@@ -300,46 +292,6 @@ class DPC:
         self.log.debug("DPC optimization problem created", extra={
             "problem_is_dcp": self.dpc_problem.is_dcp() if hasattr(self.dpc_problem, "is_dcp") else None},
             )
-
-    # ------------------------------------------------------------------------------------------------------------
-    # Initialization dpc problem help functions
-    # -------------------------------------------------------------------------------------------------------------
-    def make_base_selection(self):
-        """
-        Perform deterministic base selection (persistently_exciting base set).
-        Caller should only call this if ctrl.persistently_exciting is True.
-        """
-        ctrl = self.config.controller
-
-        # validation
-        total_cols = self.full_input_matrix_past.shape[1]
-        num_base_traj = (ctrl.initialization_horizon + ctrl.prediction_horizon) * ctrl.num_inputs
-        if num_base_traj >= total_cols:
-            raise ValueError("num_base_traj >= available trajectories; reduce horizon or num_inputs or increase data.")
-
-        # Stack inputs (input_past and input_future) and compute leverage
-        stacked_inputs = np.vstack([self.full_input_matrix_past, self.full_input_matrix_future])
-        U, s, Vt = np.linalg.svd(stacked_inputs, full_matrices=False)
-        leverage_scores = np.sum(Vt ** 2, axis=0)
-        base_indices = np.argsort(leverage_scores)[-num_base_traj:]
-        base_indices = np.sort(base_indices).astype(np.int64)
-
-        not_selected_indices = np.setdiff1d(np.arange(total_cols, dtype=np.int64), base_indices, assume_unique=True)
-
-        self.base_input_matrix_past = self.full_input_matrix_past[:, base_indices]
-        self.base_input_matrix_future = self.full_input_matrix_future[:, base_indices]
-        self.base_output_matrix_past = self.full_output_matrix_past[:, base_indices]
-        self.base_output_matrix_future = self.full_output_matrix_future[:, base_indices]
-
-        self.full_input_matrix_past = self.full_input_matrix_past[:, not_selected_indices]
-        self.full_input_matrix_future = self.full_input_matrix_future[:, not_selected_indices]
-        self.full_output_matrix_past = self.full_output_matrix_past[:, not_selected_indices]
-        self.full_output_matrix_future = self.full_output_matrix_future[:, not_selected_indices]
-
-        # update self to remember base matrices if you want (optional)
-        self.base_indices = base_indices
-
-        self.selected_trajectory_count = int(ctrl.num_traj - num_base_traj)
 
     def _extract_solution(self):
         """Read solution-related cvxpy Parameters/Variables once."""
