@@ -87,7 +87,7 @@ class F1TenthMultibodySimulation(VehicleSimulation):
         kwargs["timestep"] = 0.01
         kwargs["model"] = 'MB'
         kwargs["drive_control_mode"] = "acc"
-        kwargs["steering_control_mode"] = "vel"
+        kwargs["steering_control_mode"] = "angle"
 
         # Create env
         self.env = gym.make(self.env_id, **kwargs)
@@ -164,11 +164,9 @@ class F1TenthMultibodySimulation(VehicleSimulation):
         steerpos = float(a[0])
         accel = float(a[1])
 
-        # convert steer position -> steer velocity (same as BaseVehicleExperiment.step_simulation)
-        steerv = np.clip((steerpos - self._last_delta) / self.dt_plan, -self.max_steerv, self.max_steerv)
-
-        action_env = np.array([[steerv, accel]], dtype=float)
+        action_env = np.array([[steerpos, accel]], dtype=float)
         obs, reward, done, info = self.env.step(action_env)
+
 
         terminated = bool(done)
         truncated = False  # this env does not distinguish truncation
