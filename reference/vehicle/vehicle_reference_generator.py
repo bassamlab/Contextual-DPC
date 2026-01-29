@@ -25,7 +25,7 @@ class VehicleReferenceGenerator:
         self._ref_y = self.scenario.raceline_data[:, idx["y_m"]]
         self._ref_yaw = self.scenario.raceline_data[:, idx["psi_rad"]]
         raw_v = self.scenario.raceline_data[:, idx["vx_mps"]]
-        self._ref_speed = np.clip(raw_v, 0.0, 10)
+        self._ref_speed = np.clip(raw_v, 0.0, 20)
 
         self._ref_xy = np.column_stack([self._ref_x, self._ref_y])
 

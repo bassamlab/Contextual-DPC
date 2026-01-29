@@ -60,8 +60,9 @@ class F1TenthMultibodySimulation(VehicleSimulation):
         control_freq_hz = float(getattr(self.cfg.experiment, "control_freq_hz", 10.0))
         self.control_every_n_steps = max(1, int(round(sim_freq_hz / control_freq_hz)))
 
-        self.timestep = float(getattr(self.cfg.experiment, "timestep", 0.01))
-        self.dt_plan = self.control_every_n_steps * self.timestep
+        self.timestep = float(getattr(self.cfg.experiment, "timestep", 0.1))
+        self.simulation_timestep = float(getattr(self.cfg.experiment, "simulation_timestep", 0.01))
+        self.n_simulation_steps = int(self.timestep/self.simulation_timestep)
 
         # steering velocity limit (same fallback logic as your BaseVehicleExperiment)
         if hasattr(self.cfg, "controller") and hasattr(self.cfg.controller, "action_interface"):
@@ -165,7 +166,9 @@ class F1TenthMultibodySimulation(VehicleSimulation):
         accel = float(a[1])
 
         action_env = np.array([[steerpos, accel]], dtype=float)
-        obs, reward, done, info = self.env.step(action_env)
+
+        for i in range(self.n_simulation_steps):
+            obs, reward, done, info = self.env.step(action_env)
 
 
         terminated = bool(done)

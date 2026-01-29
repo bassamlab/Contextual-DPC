@@ -9,7 +9,7 @@ filter_data: false
 stride: 1       # step size between windows
 
 acceleration_filter:
-  enabled: true
+  enabled: false
   threshold: 0.5 # fractional threshold
   metric: max
   threshold_type: lower

@@ -5,6 +5,8 @@ defaults:
   - hydra: default_hydra
   - _self_  # ensures config.yaml is loaded last (can override previous configs)
 
+save_outputs: true
+
 # Other settings
 progress_bar:
   value: true

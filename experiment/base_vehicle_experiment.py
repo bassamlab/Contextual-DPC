@@ -106,25 +106,19 @@ class BaseVehicleExperiment:
         environment_start_time = time.time()
 
         duration_sec = float(getattr(self.cfg.experiment, "duration_sec", 50.0))
-        dt = float(getattr(self.cfg.experiment, "timestep", 0.01))
+        dt = float(getattr(self.cfg.experiment, "timestep", 0.1))
         final_i = int(duration_sec / dt)
 
         for i in range(final_i):
             start_time = time.time()
             self.cli_update(start_time, i, final_i)
 
-            # --- compute control only every control step ---
-            if i % self.control_every_n_steps == 0:
-                ref = self.reference_generator.get_reference(obs, self.cfg.controller.prediction_horizon)
-                action = self.step_control(i, obs, ref)  # returns [[steerv, accl]]
+            # --- compute control ---
+            ref = self.reference_generator.get_reference(obs, self.cfg.controller.prediction_horizon)
+            action = self.step_control(i, obs, ref)  # returns [[steerpos, accl]]
             # else: hold last action
-            else:
-                action = np.array([[self._steerpos, self._accl]], dtype=float)
-
-            # --- log only at control rate (10 Hz) ---
-            if i % self.log_every_n_steps == 0:
-                agent_obs = obs.get("agent_0", obs)
-                self.log_step(i, agent_obs, action)
+            agent_obs = obs.get("agent_0", obs)
+            self.log_step(i, agent_obs, action)
 
             true_obs, reward, terminated, truncated, info = self.simulation.step(action)
             obs = deepcopy(true_obs)
@@ -132,7 +126,7 @@ class BaseVehicleExperiment:
             self.disturbance_step(i, obs, action)
 
             self.simulation.render()
-            self.sync_step(i, environment_start_time, dt)
+            #self.sync_step(i, environment_start_time, dt)
 
             if self.data_logger is not None:
                 self.data_logger.stats_log({"[EXP]_env_timestep": time.time() - start_time})

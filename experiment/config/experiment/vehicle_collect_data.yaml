@@ -2,12 +2,13 @@ name: VehicleCollectData
 _target_: experiment.vehicle.collect_data.VehicleCollectData
 
 # runtime
-duration_sec: 300.0
-timestep: 0.01
+duration_sec: 500.0
+timestep: 0.1
+simulation_timestep: 0.01
 
 control_freq_hz: 10.0
 simulation_freq_hz: 100.0
-dlk: 0.2
+dlk: 2.0
 
 # env
 track:
@@ -32,12 +33,11 @@ noise:
 
 # random driving distribution
 random_policy:
-  update_every_n_steps: 100   # change mean targets every 1s (old: i%100)
-  #steer_mean_range: [-0.4189, 0.4189]
-  steer_mean_range: [-0.1, 0.1]
+  update_every_n_steps: 50   # change mean targets every 1s (old: i%100)
+  steer_mean_range: [-0.4189, 0.4189]
   vel_mean_range: [5.0, 25.0]
   steer_sigma: 0.1
-  vel_sigma: 0.1
+  vel_sigma: 0.5
   max_accl: 8.0
   max_steerv: 3.14159
 
@@ -46,9 +46,9 @@ load_data: false
 allow_no_data: true
 
 # outputs
-save_flight: true
-save_stats: true
-plot_trajectories: true
+save_flight: false
+save_stats: false
+plot_trajectories: false
 
 save_data_columns:
   - t
