@@ -93,18 +93,11 @@ class VehicleDPC:
             self._debug_fig_raw = self._debug_ax_raw = self._debug_artists_raw = None
 
         # Building weight matrices
-        if self.ctrl.control_affine:
-            self.output_dim = self.ctrl.num_outputs + self.ctrl.num_inputs
-            self.q_k = np.diag(np.concatenate((np.diag(np.array(self.ctrl.q_k)), np.diag(np.array(self.ctrl.r_k)))))
-            self.q_fk = np.diag(np.concatenate((np.diag(np.array(self.ctrl.q_fk)), np.diag(np.array(self.ctrl.r_k)))))
-            self.r_k = np.array(self.ctrl.r_dk)
-            self.r_dk = np.zeros_like(self.ctrl.r_dk)
-        else:
-            self.output_dim = self.ctrl.num_outputs
-            self.q_k = np.array(self.ctrl.q_k)
-            self.q_fk = np.array(self.ctrl.q_fk)
-            self.r_k = np.array(self.ctrl.r_k)
-            self.r_dk = np.array(self.ctrl.r_dk)
+        self.output_dim = self.ctrl.num_outputs
+        self.q_k = np.array(self.ctrl.q_k)
+        self.q_fk = np.array(self.ctrl.q_fk)
+        self.r_k = np.array(self.ctrl.r_k)
+        self.r_dk = np.array(self.ctrl.r_dk)
 
         self.dpc_weights = DPCWeights(
             q_k=self.q_k,
@@ -242,7 +235,7 @@ class VehicleDPC:
         else:
             (inputs, outputs, trajectory_weights, output_matrix_past, output_matrix_future) = result
 
-        if self.ctrl.debug_plot.enabled:
+        if self.ctrl.debug_plot.enabled and self.ctrl.debug_plot.raw:
 
             # forward sim metadata to plotting for filename and logging
             self.debug_plot(reference_trajectory, initial_inputs, initial_outputs,
@@ -261,12 +254,9 @@ class VehicleDPC:
             initial_outputs = unalign_vehicle_outputs(initial_outputs, x0)
             inputs = unalign_vehicle_inputs(inputs, u0, x0)
             outputs = unalign_vehicle_outputs(outputs, x0)
-        if self.ctrl.control_affine:
-            accl = get_nparray_from_matrix(outputs[4, :])
-            steer = get_nparray_from_matrix(outputs[5, :])
-        else:
-            accl = get_nparray_from_matrix(inputs[0, :])
-            steer = get_nparray_from_matrix(inputs[1, :])
+
+        accl = get_nparray_from_matrix(inputs[0, :])
+        steer = get_nparray_from_matrix(inputs[1, :])
 
         x = get_nparray_from_matrix(outputs[0, :])
         y = get_nparray_from_matrix(outputs[1, :])
@@ -287,13 +277,12 @@ class VehicleDPC:
             self.log.warning("Failed to log prediction head")
 
         #debug plot
-        if self.ctrl.debug_plot.enabled and False:
-            self._debug_plot_update_raw(
-                self.ref_path,
-                initial_outputs,
-                outputs,  # <- this is now denormalized + unaligned (raw predicted)
-                num_outputs=self.output_dim,
-            )
+        if self.ctrl.debug_plot.enabled and not self.ctrl.debug_plot.raw:
+
+            # forward sim metadata to plotting for filename and logging
+            self.debug_plot(self.ref_path, initial_inputs, initial_outputs,
+                            inputs, outputs, self.output_dim,
+                            sim_step=ctrl_step, sim_time=sim_time)
 
         self.data_logger.stats_log(VehicleDPC_plan_log) #saving the logged results
         return accl, steer, x, y, v,yaw
@@ -312,9 +301,7 @@ class VehicleDPC:
 
     def vehicle_constraints(self, initial_incremental_inputs, initial_extended_outputs, inputs, outputs):
         """
-        Constraints in the SAME coordinate system as `inputs/outputs` entering the solver:
-          - if normalization=True -> bounds already normalized in __init__
-          - else -> physical bounds
+        Constraints in the SAME coordinate system as `inputs/outputs` entering the solver
         """
         constraints = []
 
@@ -442,9 +429,9 @@ class VehicleDPC:
 
         #ax.relim()
         #ax.autoscale_view()
-        lim = 5.0
-        ax.set_xlim(-lim, lim)
-        ax.set_ylim(-lim, lim)
+        lim = 20.0
+        ax.set_xlim(ini_xy[-1,0]-lim, ini_xy[-1,0]+lim)
+        ax.set_ylim(ini_xy[-1,1]-lim, ini_xy[-1,1]+lim)
         ax.set_aspect("equal", adjustable="box")
 
         self._debug_fig.canvas.draw_idle()
