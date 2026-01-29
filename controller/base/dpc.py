@@ -241,6 +241,13 @@ class DPC:
         objective += ctrl.num_traj * input_slack_penalty * cvxpy.quad_form(
             cvxpy.vec(self.input_slack_past), np.diag(np.ones(ctrl.num_inputs * ctrl.initialization_horizon))
         )
+        objective += ctrl.num_traj * output_slack_penalty * cvxpy.quad_form(
+            cvxpy.vec(self.output_slack_future),
+            np.diag(np.ones(self.output_dim * ctrl.prediction_horizon)),
+        )
+        objective += ctrl.num_traj * input_slack_penalty * cvxpy.quad_form(
+            cvxpy.vec(self.input_slack_future), np.diag(np.ones(ctrl.num_inputs * ctrl.prediction_horizon))
+        )
 
         # setting constraints
         constraints = []  # Create constraints array
@@ -248,10 +255,11 @@ class DPC:
             self.input_matrix_past @ self.trajectory_weights == cvxpy.vec(self.initial_inputs) + cvxpy.vec(self.input_slack_past),
             self.output_matrix_past @ self.trajectory_weights
             == cvxpy.vec(self.initial_outputs) + cvxpy.vec(self.output_slack_past),
-            self.input_matrix_future @ self.trajectory_weights == cvxpy.vec(self.future_inputs),
-            self.output_matrix_future @ self.trajectory_weights == cvxpy.vec(self.future_outputs),
+            self.input_matrix_future @ self.trajectory_weights == cvxpy.vec(self.future_inputs)+ cvxpy.vec(self.input_slack_future),
+            self.output_matrix_future @ self.trajectory_weights == cvxpy.vec(self.future_outputs)+ cvxpy.vec(self.output_slack_future),
         ]
-        constraints += [cvxpy.sum(self.trajectory_weights) == 1]
+        #constraints += [cvxpy.sum(self.trajectory_weights) == 1]
+        #constraints += [self.trajectory_weights >= 0]
 
         # testing constraints via callback
         try:
