@@ -1,11 +1,14 @@
 from __future__ import annotations
-from typing import Any, Tuple
+
+from copy import copy
+from typing import Any, Tuple, Dict
 from datetime import datetime
 from pathlib import Path
 import numpy as np
 import yaml
 
 from controller.data_processing.matrix_diagnostics import analyze_io_matrices
+from omegaconf import DictConfig, OmegaConf
 
 from controller.data_processing.matrix_ops import (
     make_input_output_matrices,
@@ -18,8 +21,6 @@ from controller.data_processing.filtering import filter_data
 from controller.data_processing.plotting import (
     plot_visualizations,
 )
-
-from controller.data_processing.preprocess_opt_loading import load_controller_options
 
 # logger imports
 import logging
@@ -63,7 +64,7 @@ class TrajectoryDataset:
         log = logging.getLogger("data")
         debug_log = []
         data_dir = Path(cfg.experiment.data_dir)
-        wanted_preprocess = load_controller_options(cfg.controller)
+        wanted_preprocess = self._load_controller_options(cfg.controller)
 
         # gather candidate run folders
         if data_run:
@@ -167,7 +168,7 @@ class TrajectoryDataset:
     ) -> tuple:
         # Setting parameters
         controller = config["controller"]
-        preprocess_conf = load_controller_options(controller)
+        preprocess_conf = self._load_controller_options(controller)
         preprocess_options = dict(controller.get("preprocess_options", {}) or {})
         log = logging.getLogger(topic)
 
@@ -310,15 +311,7 @@ class TrajectoryDataset:
         # ------------------------------------------------------------------------------
         # Matrix diagnostics
         # ------------------------------------------------------------------------------
-        if preprocess_options.get("matrix_diagnostics", False):
-            diagnostics = analyze_io_matrices(in_mat, out_mat, L=init_horizon,  # todo properly control this from config
-                                              num_inputs=num_inputs, num_outputs=num_outputs,
-                                              psd_fs=fs, compact_metrics=True,
-                                              save_histograms=True, output_dir=str(viz_root),
-                                              now_str=now_str)
-            log.info(f"[preprocess_data] IO matrix diagnostics: {diagnostics}")
-        else:
-            diagnostics = None  # Empty saving variable
+        diagnostics = None  # Empty saving variable
 
         # ------------------------------------------------------------------------------
         # Saving
@@ -384,3 +377,23 @@ class TrajectoryDataset:
             removed = filter_metadata.get("removed_indices", [])
             summary["removed_indices_preview"] = removed[:keep_preview]
         return summary
+
+    # weird helper function
+    def _load_controller_options(controller_cfg: Dict[str, Any]):
+        """"
+        Loads manditory controller configurations ands adds them to the full preprocess config
+        """
+        manditory_controller_cfgs = getattr(controller_cfg.preprocess, "controller_configs", {})
+
+        # Ensuring proper change to normal dictionary
+        if type(controller_cfg) is DictConfig:
+            full_preprocess_config = OmegaConf.to_container(copy(controller_cfg.preprocess), resolve=True,
+                                                            enum_to_str=True)
+        else:
+            full_preprocess_config = dict(copy(controller_cfg.preprocess))
+
+        controller_config = {}
+        for config in manditory_controller_cfgs:
+            controller_config[config] = getattr(controller_cfg, config, None)
+        full_preprocess_config['controller'] = controller_config
+        return full_preprocess_config
