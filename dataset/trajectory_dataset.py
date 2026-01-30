@@ -35,15 +35,14 @@ class TrajectoryDataset:
     def __init__(self, cfg: Any):
         self.cfg = cfg
 
-        self._data, self._meta = self._find_compatible_processed_data(cfg)
+        _data, self.meta = self._find_compatible_processed_data(cfg)
+        self.input_matrix = _data["input_matrix"]
+        self.output_matrix = _data["output_matrix"]
+        self.normalization_stats = _data["normalization_stats"]
 
     # legacy interface
     def __getitem__(self, key):
-        return self._data[key]
-
-    @property
-    def meta(self):
-        return self._meta
+        return getattr(self, key)
 
 
     def _find_compatible_processed_data(self, cfg, data_run=None):
