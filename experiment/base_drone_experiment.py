@@ -7,9 +7,6 @@ from typing import Any, Optional, Tuple, List, Deque
 
 import matplotlib.pyplot as plt
 
-# data loading
-from controller.data_processing.loading import find_compatible_processed_data
-
 # Simulation environment
 from gym_pybullet_drones.utils.enums import DroneModel, Physics
 from gym_pybullet_drones.envs.CtrlAviary import CtrlAviary
@@ -18,9 +15,10 @@ from gym_pybullet_drones.utils.utils import sync
 # DeePC controller
 from controller.drone_dpc.drone_position_controller import DronePositionController
 from controller.drone_dpc.drone_attitude_controller import DroneAttitudeController
+from dataset.trajectory_dataset import TrajectoryDataset
 
 # paths
-from util.paths import select_path, DroneSuperposedPath, PathFunction, DroneRandomSphericalPath
+from util.paths import select_path, DroneSuperposedPath, PathFunction
 
 # logging
 from experiment.drone.drone_data_logger import CustomDroneLogger as DataLogger
@@ -396,7 +394,8 @@ class BaseDroneExperiment:
         and pass self.run_logger into them.
         """
         self.log.info("Setting up data (planner creation is done by the experiment class).")
-        self.data, log = find_compatible_processed_data(self.cfg, self.cfg.experiment.get("train_data", None))
+        trajectory_dataset = TrajectoryDataset(cfg=self.cfg)
+        self.data, log = trajectory_dataset.find_compatible_processed_data(self.cfg, self.cfg.experiment.get("train_data", None))
         self.initial_inputs = []
         self.initial_outputs = []
 

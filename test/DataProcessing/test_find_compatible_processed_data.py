@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from omegaconf import OmegaConf
 
-from controller.data_processing.loading import find_compatible_processed_data
+from dataset.trajectory_dataset import TrajectoryDataset
 
 
 def make_cfg(data_dir: Path, simulation_freq_hz=1000, control_freq_hz=250, preprocess=None):
@@ -137,7 +137,8 @@ def test_find_compatible_processed_data_loads_matching_preprocessed_in_project_d
         cfg = make_cfg(project_data_dir, preprocess=manifest["preprocessing"])
 
         # Run the function under test (it should find and load the preprocessed .npy, not run preprocess_data)
-        loaded, pcfg = find_compatible_processed_data(cfg, data_run=run_name, debug=False)
+        trajectory_dataset = TrajectoryDataset(cfg)
+        loaded, pcfg = trajectory_dataset.find_compatible_processed_data(cfg, data_run=run_name, debug=False)
 
         # Basic structure assertions
         assert isinstance(loaded, dict) or hasattr(loaded, "get"), "processed object should be dict-like"

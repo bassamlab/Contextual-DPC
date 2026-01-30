@@ -13,14 +13,13 @@ import matplotlib.pyplot as plt
 from omegaconf import DictConfig, OmegaConf
 from hydra.core.hydra_config import HydraConfig
 
+from dataset.trajectory_dataset import TrajectoryDataset
 from evaluation.evaluator import Evaluator
 from experiment_logging.experiment_logger import ExperimentLogger
 from util.config_logger import configure_logging
-from controller.data_processing.loading import find_compatible_processed_data
 
 from scenario.vehicle.vehicle_scenario import VehicleScenario
 from experiment.vehicle.vehicle_data_logger import CustomVehicleLogger as DataLogger
-from simulation.vehicle.f1tenth_simulation import F1TenthSimulation
 from simulation.vehicle.factory import make_vehicle_simulation
 from reference.vehicle.vehicle_reference_generator import VehicleReferenceGenerator
 
@@ -227,8 +226,9 @@ class BaseVehicleExperiment:
             return
 
         train_data = self.cfg.experiment.get("train_data", None)
+        data = TrajectoryDataset(cfg=self.cfg)
         try:
-            self.data, _meta = find_compatible_processed_data(self.cfg, train_data)
+            self.data, _meta = data.find_compatible_processed_data(self.cfg, train_data)
         except FileNotFoundError as e:
             # For robustness: allow running without data if explicitly requested
             if bool(getattr(self.cfg.experiment, "allow_no_data", False)):
