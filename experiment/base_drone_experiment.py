@@ -60,7 +60,7 @@ class BaseDroneExperiment:
 
     # Data/planner
     data_logger: Optional[DataLogger]
-    data: Optional[np.ndarray]  # Prefer np.ndarray if data is always numeric arrays; otherwise refine
+    data: Optional[TrajectoryDataset]  # Prefer np.ndarray if data is always numeric arrays; otherwise refine
     planner: Optional[Any]      # If you have a planner Protocol, use it instead of Any
 
     # Logged buffers
@@ -394,8 +394,7 @@ class BaseDroneExperiment:
         and pass self.run_logger into them.
         """
         self.log.info("Setting up data (planner creation is done by the experiment class).")
-        trajectory_dataset = TrajectoryDataset(cfg=self.cfg)
-        self.data, log = trajectory_dataset.find_compatible_processed_data(self.cfg, self.cfg.experiment.get("train_data", None))
+        self.data = TrajectoryDataset(cfg=self.cfg)
         self.initial_inputs = []
         self.initial_outputs = []
 

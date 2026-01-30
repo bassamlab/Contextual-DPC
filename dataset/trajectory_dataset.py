@@ -40,48 +40,18 @@ class TrajectoryDataset:
     def __init__(self, cfg: Any):
         self.cfg = cfg
 
-        # These will be set by load_offline_data()
-        self._input_matrix_past = None
-        self._output_matrix_past = None
-        self._input_matrix_future = None
-        self._output_matrix_future = None
+        self._data, self._meta = self._find_compatible_processed_data(cfg)
 
-    def load_data(
-        self,
-        input_matrix_past: np.ndarray,
-        output_matrix_past: np.ndarray,
-        input_matrix_future: np.ndarray,
-        output_matrix_future: np.ndarray,
-    ) -> None:
-        """
-        Load precomputed trajectory matrices.
+    # legacy interface
+    def __getitem__(self, key):
+        return self._data[key]
 
-        Shapes must match what the controller expects.
-        """
-        self._input_matrix_past = input_matrix_past
-        self._output_matrix_past = output_matrix_past
-        self._input_matrix_future = input_matrix_future
-        self._output_matrix_future = output_matrix_future
+    @property
+    def meta(self):
+        return self._meta
 
-    def get_matrices(
-        self,
-    ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-        """
-        Return the matrices needed by the controller.
-        """
-        assert self._input_matrix_past is not None
-        assert self._output_matrix_past is not None
-        assert self._input_matrix_future is not None
-        assert self._output_matrix_future is not None
 
-        return (
-            self._input_matrix_past,
-            self._output_matrix_past,
-            self._input_matrix_future,
-            self._output_matrix_future,
-        )
-
-    def find_compatible_processed_data(self, cfg, data_run=None):
+    def _find_compatible_processed_data(self, cfg, data_run=None):
         """
         Searches for compatible preprocessed data. If a matching preprocessed file
         (with preprocess YAML settings identical to current settings according to
@@ -277,7 +247,7 @@ class TrajectoryDataset:
             log.info("Calling preprocess_data")
 
             # Running preprocessing pipeline
-            processed, preprocessing_log = self.preprocess_data(
+            processed, preprocessing_log = self._preprocess_data(
                 data,
                 cfg,
                 out_dir,
@@ -301,7 +271,7 @@ class TrajectoryDataset:
         )
         raise FileNotFoundError(error_message)
 
-    def preprocess_data(
+    def _preprocess_data(
             self,
             raw_data: np.ndarray,
             config: dict,

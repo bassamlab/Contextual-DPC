@@ -41,7 +41,7 @@ class BaseVehicleExperiment:
     track: Any
 
     data_logger: Optional[DataLogger]
-    data: Optional[np.ndarray]
+    data: Optional[TrajectoryDataset]
     planner: Optional[Any]
 
     last_progress_time: float
@@ -225,10 +225,8 @@ class BaseVehicleExperiment:
             self.data = None
             return
 
-        train_data = self.cfg.experiment.get("train_data", None)
-        data = TrajectoryDataset(cfg=self.cfg)
         try:
-            self.data, _meta = data.find_compatible_processed_data(self.cfg, train_data)
+            self.data = TrajectoryDataset(self.cfg)
         except FileNotFoundError as e:
             # For robustness: allow running without data if explicitly requested
             if bool(getattr(self.cfg.experiment, "allow_no_data", False)):
