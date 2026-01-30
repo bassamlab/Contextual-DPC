@@ -29,12 +29,7 @@ topic = 'pre_processing'
 
 class TrajectoryDataset:
     """
-    Passive container for DeePC/DPC trajectory data.
-
-    For now:
-    - stores precomputed matrices
-    - exposes them to the controller
-    - no online updates, no filtering, no resizing
+    Container for DeePC/DPC trajectory data.
     """
 
     def __init__(self, cfg: Any):
@@ -66,210 +61,101 @@ class TrajectoryDataset:
               - "all"                 -> controller.preprocess + controller.preprocess_options are used for matching
         """
 
-        # ------------------------------------------------------------------------------
-        # Setting up configurations
-        # ------------------------------------------------------------------------------
-        data_dir = Path(cfg.experiment.data_dir)
-        log = logging.getLogger(topic)
-        log.info('started data loading')
+        log = logging.getLogger("data")
         debug_log = []
-
-        # Mandatory preprocessing config
+        data_dir = Path(cfg.experiment.data_dir)
         wanted_preprocess = load_controller_options(cfg.controller)
 
-        # Build candidate data folders
+        # gather candidate run folders
         if data_run:
             candidate_dirs = [data_dir / data_run]
-            log.info(f"Restricting search to provided data_run: {data_run}")
+            debug_log.append(f"Restricted to: {candidate_dirs[0]}")
         else:
-            # NEW: find actual run folders that contain inputs_outputs*.npy (skip preprocessed)
-            run_dirs = set()
-            for npy in data_dir.rglob("inputs_outputs*.npy"):
-                if "preprocessed" in npy.parts:
-                    continue
-                run_dirs.add(npy.parent)
-
+            run_dirs = {p.parent for p in data_dir.rglob("inputs_outputs*.npy") if "preprocessed" not in p.parts}
             candidate_dirs = sorted(run_dirs)
-            log.info(f"Found {len(candidate_dirs)} candidate run folders under {data_dir} (recursive scan)")
+            debug_log.append(f"Found {len(candidate_dirs)} candidate run folders")
 
-        log.info(f"[Data Loading] Candidate run folders: {candidate_dirs}")
-
-        # ------------------------------------------------------------------------------
-        # Testing and loading candidates
-        # ------------------------------------------------------------------------------
-
-        # Tracking variables
-        best_match = None
-        run_folder_checked = False
+        best_raw = None
         for run_folder in candidate_dirs:
-            # Check for folder
             if not run_folder.exists():
-                debug_log.append(f"Run folder {run_folder} does not exist.")
+                debug_log.append(f"Missing folder {run_folder}; skipping")
                 continue
-            run_folder_checked = True
 
-            # Check for data
             npy_files = sorted(run_folder.glob("inputs_outputs*.npy"))
-            debug_log.append(f"Checking run folder {run_folder}: found {len(npy_files)} inputs_outputs*.npy files")
+            debug_log.append(f"Checking {run_folder}: {len(npy_files)} npy files")
             if not npy_files:
-                debug_log.append(f"No inputs_outputs*.npy files found in {run_folder}")
                 continue
 
-            # iterating of preprocess files
             for cfile in npy_files:
-                debug_log.append(f"Examining candidate raw/preprocessed base file: {cfile.name}")
-                cfg_file = cfile.parent / ".hydra/config.yaml"
-
-                # Checking for existence configuration
+                cfg_file = cfile.parent / ".hydra" / "config.yaml"
                 if not cfg_file.exists():
-                    # attempting folder structure
                     cfg_file = cfile.parent / "run_config.yaml"
                     if not cfg_file.exists():
-                        debug_log.append(f"Missing run_config.yaml in {cfile.parent}")
+                        debug_log.append(f"No config.yaml for {cfile}; skipping")
                         continue
 
-                # Loading configuration
-                try:
-                    with open(cfg_file) as f:
-                        rcfg = yaml.safe_load(f) or {}
-                except Exception as e:
-                    debug_log.append(f"Failed to read {cfg_file}: {e!r}")
-                    continue
+                # load run config (let failures surface)
+                with open(cfg_file) as f:
+                    rcfg = yaml.safe_load(f) or {}
 
-                # Check frequency compatibility
                 freq_ok = (
-                        rcfg.get('experiment', {}).get('simulation_freq_hz') == cfg.experiment.simulation_freq_hz and
-                        rcfg.get('experiment', {}).get('control_freq_hz') == cfg.experiment.control_freq_hz
+                        rcfg.get("experiment", {}).get("simulation_freq_hz") == cfg.experiment.simulation_freq_hz
+                        and rcfg.get("experiment", {}).get("control_freq_hz") == cfg.experiment.control_freq_hz
                 )
                 if not freq_ok:
-                    debug_log.append(
-                        f"Incompatible frequencies in {cfg_file}: "
-                        f"Expected simulation_freq_hz={cfg.experiment.simulation_freq_hz}, "
-                        f"control_freq_hz={cfg.experiment.control_freq_hz}; "
-                        f"Found simulation_freq_hz={rcfg.get('experiment', {}).get('simulation_freq_hz')}, "
-                        f"control_freq_hz={rcfg.get('experiment', {}).get('control_freq_hz')}"
-                    )
+                    debug_log.append(f"Incompatible freqs in {cfg_file}")
                     continue
-                else:
-                    debug_log.append(f"Frequencies match for {cfg_file}")
 
-                # Search preprocessed
+                # look for preprocessed matches
                 processed_dir = cfile.parent / "preprocessed"
-                matching_preprocessed = []
-                debug_log.append(f"Looking for preprocessed files in {processed_dir}")
+                matches = []
                 if processed_dir.exists():
-                    # Checking preprocessed directories
-                    yaml_files = sorted(processed_dir.glob("*.yaml"))
-                    debug_log.append(f"Found {len(yaml_files)} yaml files in preprocessed dir")
-                    for yfile in yaml_files:
-                        # Iterating over configuration files
-                        npy_file = yfile.with_suffix('.npy')
-                        if not npy_file.exists():
-                            debug_log.append(f"Preprocessed YAML {yfile} found, but missing NPY file {npy_file}")
+                    for yfile in sorted(processed_dir.glob("*.yaml")):
+                        npy_candidate = yfile.with_suffix(".npy")
+                        if not npy_candidate.exists():
+                            debug_log.append(f"Preprocessed yaml {yfile} missing npy; skipping")
                             continue
-                        try:
-                            with open(yfile) as pf:
-                                actual_configuration = yaml.safe_load(pf) or {}
-                        except Exception as e:
-                            debug_log.append(f"Failed to read preprocessed yaml {yfile}: {e!r}")
-                            continue
+                        with open(yfile) as pf:
+                            actual = yaml.safe_load(pf) or {}
+                        actual_pre = actual.get("preprocessing", {})
+                        # exact equality on keys present in wanted_preprocess
+                        mismatch = any(wanted_preprocess.get(k) != actual_pre.get(k) for k in wanted_preprocess.keys())
+                        if not mismatch:
+                            matches.append((npy_candidate, actual_pre, yfile))
 
-                        actual_preprocess = actual_configuration['preprocessing']
-                        # Compare only the keys present in wanted_preprocess_full and actual_preprocess_full (exact equality required for those keys)
-                        keys_to_check = set(wanted_preprocess.keys()).union(set(actual_preprocess.keys()))
-                        mismatches = [k for k in keys_to_check if
-                                      wanted_preprocess.get(k) != actual_preprocess.get(k)]
-                        if not mismatches:
-                            debug_log.append(f"Preprocessed file {npy_file} matches desired preprocess settings")
-                            matching_preprocessed.append((npy_file, actual_preprocess, yfile))
-                        else:
-                            debug_log.append(
-                                f"Preprocessed config mismatch in {yfile}: mismatched keys {mismatches} "
-                                f"expected vs found = "
-                                f"{ {k: (wanted_preprocess.get(k), actual_preprocess.get(k)) for k in mismatches} }"
-                            )
-
-                # Selecting and loading the most recent preprocessed file
-                if matching_preprocessed:
-                    matching_preprocessed.sort(key=lambda tup: tup[0].stat().st_mtime, reverse=True)
-                    npy_file, actual_preprocess, yfile = matching_preprocessed[0]
-                    debug_log.append(f"Selected preprocessed file {npy_file} (yaml {yfile}) -- loading")
-                    try:
-                        loaded = np.load(npy_file, allow_pickle=True)
-                        # if it's a saved dict or object, try to extract it
-                        if hasattr(loaded, "item"):
-                            try:
-                                loaded_item = loaded.item()
-                                loaded = loaded_item
-                                debug_log.append(f"Loaded object from {npy_file} via .item()")
-                            except Exception:
-                                debug_log.append(f"Loaded array-like from {npy_file}; .item() failed or not applicable")
-                        # Add info about loaded type/shape without trying to be too intrusive
+                if matches:
+                    matches.sort(key=lambda tup: tup[0].stat().st_mtime, reverse=True)
+                    npy_file, actual_preprocess, yfile = matches[0]
+                    loaded = np.load(npy_file, allow_pickle=True)
+                    if hasattr(loaded, "item"):
                         try:
-                            info = f"type={type(loaded)}, "
-                            if isinstance(loaded, np.ndarray):
-                                info += f"shape={loaded.shape}, dtype={loaded.dtype}"
-                            else:
-                                info += f"repr_len={len(repr(loaded))}"
-                            debug_log.append(f"Loaded preprocessed data info: {info}")
+                            loaded = loaded.item()
                         except Exception:
                             pass
-                    except Exception as e:
-                        debug_log.append(f"Failed to load preprocessed npy {npy_file}: {e!r}")
-                        continue
-
+                    debug_log.append(f"Loaded preprocessed {npy_file}")
                     log.info("\n".join(debug_log))
                     return loaded, actual_preprocess
 
-                # No correct data has been found, but data is compatible
-                if best_match is None:
-                    # Only keep the first eligible raw as fallback
-                    best_match = cfile
-                    debug_log.append(f"No matching preprocessed found yet; keeping {best_match} as fallback raw file")
+                # keep first compatible raw as fallback
+                if best_raw is None:
+                    best_raw = cfile
+                    debug_log.append(f"Keeping {best_raw} as fallback raw")
 
-        # ------------------------------------------------------------------------------
-        # Running preprocessing
-        # ------------------------------------------------------------------------------
-        # No matching preprocess results exist
-        if best_match:
-            # Preprocess & save results for future reuse
-            debug_log.append(f"No matching preprocessed found. Will preprocess raw file {best_match}")
-            data = np.load(best_match)
-            out_dir = Path(best_match).parent / "preprocessed"
+        # no preprocessed match -> preprocess best_raw if found
+        if best_raw:
+            data = np.load(best_raw)
+            out_dir = Path(best_raw).parent / "preprocessed"
             out_dir.mkdir(exist_ok=True)
             now_str = datetime.now().strftime("%Y-%m-%dT%H-%M-%S")
-
-            # ensure we pass save paths so preprocess_data can write files
             npy_path = out_dir / f"preprocessed_{now_str}.npy"
             yaml_path = out_dir / f"preprocessed_{now_str}.yaml"
-            debug_log.append(f"Preprocessing output paths: npy={npy_path}, yaml={yaml_path}")
 
-            log.info("Calling preprocess_data")
-
-            # Running preprocessing pipeline
-            processed, preprocessing_log = self._preprocess_data(
-                data,
-                cfg,
-                out_dir,
-                now_str,
-                save_paths={"npy": str(npy_path), "yaml": str(yaml_path)}
-            )
-            debug_log.append("preprocess_data returned; adding wanted_preprocess to return metadata")
-
+            processed, meta = self._preprocess_data(data, cfg, str(out_dir), now_str,
+                                              save_paths={"npy": str(npy_path), "yaml": str(yaml_path)})
             log.info("\n".join(debug_log))
-            return processed, {
-                "preprocessing": wanted_preprocess}  # todo nothing is done with the debug_log, implementation of central debugger needs to be done
+            return processed, {"preprocessing": wanted_preprocess}
 
-        # Gather summary for the error
-        if not run_folder_checked:
-            debug_log.append(f"No run folders found or accessible in {data_dir}")
-
-        error_message = (
-                f"No compatible data found in {data_dir}\n\n"
-                "Debug summary of why no compatible data was found:\n"
-                + "\n".join(debug_log)
-        )
-        raise FileNotFoundError(error_message)
+        raise FileNotFoundError("No compatible data found:\n" + "\n".join(debug_log))
 
     def _preprocess_data(
             self,
