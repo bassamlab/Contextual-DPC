@@ -380,15 +380,7 @@ class TrajectoryDataset:
 
     # todo make this an class to keep setting stored
     def select_trajectories(self,
-            reduced_input_matrix_past: NDArray[np.float64],
-            reduced_output_matrix_past: NDArray[np.float64],
-            reduced_input_matrix_future: NDArray[np.float64],
-            reduced_output_matrix_future: NDArray[np.float64],
             cfg: Any,
-            base_input_matrix_past: Optional[NDArray[np.float64]] = None,
-            base_input_matrix_future: Optional[NDArray[np.float64]] = None,
-            base_output_matrix_past: Optional[NDArray[np.float64]] = None,
-            base_output_matrix_future: Optional[NDArray[np.float64]] = None,
             sampling_method_override: Optional[str] = None,
             initial_inputs: Optional[NDArray[np.float64]] = None,
             initial_outputs: Optional[NDArray[np.float64]] = None,
@@ -410,6 +402,12 @@ class TrajectoryDataset:
         log = logging.getLogger(topic),
         ctrl = cfg.controller
         debug = ctrl.path_sampling.sampling_debug
+
+        reduced_input_matrix_past = self.input_matrix[: ctrl.initialization_horizon * ctrl.num_inputs]
+        reduced_input_matrix_future = self.input_matrix[ctrl.initialization_horizon * ctrl.num_inputs:]
+        reduced_output_matrix_past = self.output_matrix[: ctrl.initialization_horizon * ctrl.num_outputs]
+        reduced_output_matrix_future = self.output_matrix[ctrl.initialization_horizon * ctrl.num_outputs:]
+
         self._validate_shapes(
             reduced_input_matrix_past,
             reduced_output_matrix_past,
@@ -551,26 +549,16 @@ class TrajectoryDataset:
 
         meta: Dict = {
             "mechanism": f"offline-{method}",
-            "base_provided": base_input_matrix_past is not None,
+            "base_provided": None,
             "selected_indices": selected_indices,
             "selected_trajectory_count": int(selected_trajectory_count),
         }
 
         # Assemble output matrices
-        if getattr(ctrl, "persistently_exciting", False):
-            input_matrix_past_value = np.hstack(
-                [base_input_matrix_past, reduced_input_matrix_past[:, selected_indices]])
-            input_matrix_future_value = np.hstack(
-                [base_input_matrix_future, reduced_input_matrix_future[:, selected_indices]])
-            output_matrix_past_value = np.hstack(
-                [base_output_matrix_past, reduced_output_matrix_past[:, selected_indices]])
-            output_matrix_future_value = np.hstack(
-                [base_output_matrix_future, reduced_output_matrix_future[:, selected_indices]])
-        else:
-            input_matrix_past_value = reduced_input_matrix_past[:, selected_indices]
-            input_matrix_future_value = reduced_input_matrix_future[:, selected_indices]
-            output_matrix_past_value = reduced_output_matrix_past[:, selected_indices]
-            output_matrix_future_value = reduced_output_matrix_future[:, selected_indices]
+        input_matrix_past_value = reduced_input_matrix_past[:, selected_indices]
+        input_matrix_future_value = reduced_input_matrix_future[:, selected_indices]
+        output_matrix_past_value = reduced_output_matrix_past[:, selected_indices]
+        output_matrix_future_value = reduced_output_matrix_future[:, selected_indices]
 
         return input_matrix_past_value, input_matrix_future_value, output_matrix_past_value, output_matrix_future_value, meta
 

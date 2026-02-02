@@ -118,18 +118,6 @@ class DPC:
         self.initial_outputs = None
         self.reference_trajectory = None
 
-        # matrices derived from data (base selection)
-        self.base_input_matrix_past = None
-        self.base_input_matrix_future = None
-        self.base_output_matrix_past = None
-        self.base_output_matrix_future = None
-
-        # full matrices (sliced later)
-        self.full_input_matrix_past = None
-        self.full_input_matrix_future = None
-        self.full_output_matrix_past = None
-        self.full_output_matrix_future = None
-
         # bookkeeping and solver
         self.dpc_problem = None
         self.base_indices = None
@@ -140,10 +128,6 @@ class DPC:
         # initialize from provided data
         # Divide into past/future matrices
         ctrl = self.config.controller
-        self.full_input_matrix_past = self.data.input_matrix[: ctrl.initialization_horizon * ctrl.num_inputs]
-        self.full_input_matrix_future = self.data.input_matrix[ctrl.initialization_horizon * ctrl.num_inputs:]
-        self.full_output_matrix_past = self.data.output_matrix[: ctrl.initialization_horizon * self.output_dim]
-        self.full_output_matrix_future = self.data.output_matrix[ctrl.initialization_horizon * self.output_dim:]
 
         if constraint_callback is not None:
             self.constraint_callback = constraint_callback
@@ -282,14 +266,7 @@ class DPC:
                 self.input_matrix_past.value, self.input_matrix_future.value,
                 self.output_matrix_past.value, self.output_matrix_future.value,
                 meta
-            ] = self.data.select_trajectories(
-                self.full_input_matrix_past, self.full_output_matrix_past,
-                self.full_input_matrix_future, self.full_output_matrix_future,
-                self.config,
-                self.base_input_matrix_past, self.base_input_matrix_future,
-                self.base_output_matrix_past, self.base_output_matrix_future,
-                outdir=self.data_logger.OUTPUT_FOLDER,
-            )
+            ] = self.data.select_trajectories(self.config, outdir=self.data_logger.OUTPUT_FOLDER,)
 
         self.log.debug("Parameter matrices assigned values", extra={
             "input_matrix_past_shape": getattr(self.input_matrix_past.value, "shape", None),
@@ -379,11 +356,7 @@ class DPC:
                 self.output_matrix_past.value, self.output_matrix_future.value,
                 meta
             ] = self.data.select_trajectories(
-                self.full_input_matrix_past, self.full_output_matrix_past,
-                self.full_input_matrix_future, self.full_output_matrix_future,
                 self.config,
-                self.base_input_matrix_past, self.base_input_matrix_future,
-                self.base_output_matrix_past, self.base_output_matrix_future,
                 initial_inputs=np.matrix.flatten(self.initial_inputs.value, order="F"),
                 initial_outputs=np.matrix.flatten(self.initial_outputs.value, order="F"),
                 reference_future=np.matrix.flatten(self.reference_trajectory.value, order="F"),
