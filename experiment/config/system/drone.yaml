@@ -2,7 +2,7 @@
 
 defaults:
   - /controller: default_drone_dpc_controller
-  - /logger: default_logger
-  - /path: params
+  - /logger: default_drone
+  - /path: default_drone
 
 system_name: drone
