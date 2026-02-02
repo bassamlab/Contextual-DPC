@@ -13,6 +13,7 @@ import matplotlib.pyplot as plt
 from omegaconf import DictConfig, OmegaConf
 from hydra.core.hydra_config import HydraConfig
 
+from dataset.online_trajectory_updater import OnlineTrajectoryUpdater
 from dataset.trajectory_dataset import TrajectoryDataset
 from evaluation.evaluator import Evaluator
 from experiment_logging.experiment_logger import ExperimentLogger
@@ -64,6 +65,7 @@ class BaseVehicleExperiment:
         self.scenario = None
         self.simulation = None
         self.reference_generator = None
+        self.online_trajectory_updater = None
 
         self.data_logger = None         # legacy
         self.experiment_logger = None   # new logger
@@ -102,6 +104,7 @@ class BaseVehicleExperiment:
 
 
         obs, info = self.simulation.reset(poses=self.scenario.get_initial_pose())
+        obs_array = np.asarray((obs["pose_x"],obs["pose_x"],obs["linear_vel_x"],obs["pose_theta"]))
         environment_start_time = time.time()
 
         duration_sec = float(getattr(self.cfg.experiment, "duration_sec", 50.0))
@@ -118,11 +121,15 @@ class BaseVehicleExperiment:
             # else: hold last action
             agent_obs = obs.get("agent_0", obs)
             self.log_step(i, agent_obs, action)
+            if self.cfg.dataset.online_trajectory_update.enabled:
+                self.online_trajectory_updater.push_sample(action, obs_array)
 
             true_obs, reward, terminated, truncated, info = self.simulation.step(action)
             obs = deepcopy(true_obs)
 
             self.disturbance_step(i, obs, action)
+            obs_array = np.asarray((obs["pose_x"], obs["pose_x"], obs["linear_vel_x"], obs["pose_theta"]))
+
 
             self.simulation.render()
             #self.sync_step(i, environment_start_time, dt)
@@ -234,6 +241,10 @@ class BaseVehicleExperiment:
                 self.data = None
             else:
                 raise
+
+        if self.cfg.dataset.online_trajectory_update.enabled:
+            self.log.info("Loading online trajectory updater...")
+            self.online_trajectory_updater = OnlineTrajectoryUpdater(self.cfg)
 
     # ------------------ Initial pose ------------------
 
