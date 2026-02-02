@@ -10,19 +10,19 @@ from numpy.typing import NDArray
 
 from omegaconf import DictConfig, OmegaConf
 
-from controller.data_processing.matrix_ops import (
+from dataset.data_processing.matrix_ops import (
     make_input_output_matrices,
     normalize_data,
     align_drone_data,
     align_vehicle_data,
 )
-from controller.data_processing.filtering import filter_data
+from dataset.data_processing.filtering import filter_data
 
-from controller.data_processing.plotting import (
+from dataset.data_processing.plotting import (
     plot_visualizations,
 )
-from controller.data_sampling.distributions import get_spread_func
-from controller.data_sampling.samplers import (
+from dataset.data_sampling.distributions import get_spread_func
+from dataset.data_sampling.samplers import (
     random_sampling,
     deterministic_leverage_score_sampling,
     leverage_score_sampling_stochastic,

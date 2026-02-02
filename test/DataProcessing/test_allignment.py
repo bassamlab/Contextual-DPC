@@ -4,7 +4,8 @@ import matplotlib
 # Use non-interactive backend for CI / headless environments
 matplotlib.use("Agg")
 
-from controller.data_processing import align_drone_data, plotting
+from dataset.data_processing import align_drone_data
+from dataset.data_processing import plotting
 
 
 def make_dummy_trajectories(T=5, num_outputs=3, N=2, offsets=None):

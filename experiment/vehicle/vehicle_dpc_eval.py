@@ -7,8 +7,6 @@ import numpy as np
 
 from experiment.base_vehicle_experiment import BaseVehicleExperiment
 from controller.vehicle_dpc.vehicle_dpc import VehicleDPC  # adjust path
-from reference.vehicle.vehicle_reference_generator import VehicleReferenceGenerator
-from util.utils import nearest_point
 from util.visualize import render_waypoints, render_local_plan, render_mpc_sol
 
 
@@ -83,7 +81,7 @@ class VehicleDPCEval(BaseVehicleExperiment):
 
         # warmup until buffers are full
         if len(self._u_hist) < init_h or len(self._y_hist) < init_h:
-            return 0.0, 0.0
+            return 4.0, 0.0
 
         # build initial matrices (nu, init_h), (ny, init_h)
         U0 = np.stack(list(self._u_hist), axis=1)  # [accl, delta]

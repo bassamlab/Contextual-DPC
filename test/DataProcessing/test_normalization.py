@@ -6,7 +6,8 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
-from controller.data_processing import normalize_data, plotting
+from dataset.data_processing import normalize_data
+from dataset.data_processing import plotting
 
 # Safety caps for number of channels/plots to avoid long-running plotting on large inputs.
 MAX_INPUT_CHANNELS = 8

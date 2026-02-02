@@ -1,14 +1,13 @@
 # General
 from copy import deepcopy
 from typing import Optional, Tuple
-import os
 
 import cvxpy
 import numpy as np
 
 # controller
-from controller.base.dpc import DPC, DPCdata, DPCWeights
-from controller.data_processing.matrix_ops import (
+from controller.base.dpc import DPC, DPCWeights
+from dataset.data_processing.matrix_ops import (
     normalize_inputs,
     normalize_outputs,
     denormalize_inputs,
@@ -23,8 +22,6 @@ from controller.vehicle_dpc.vehicle_data_processing import (
 )
 
 # plot imports
-from matplotlib import cm
-from matplotlib.lines import Line2D
 import matplotlib.pyplot as plt
 
 from dataset.trajectory_dataset import TrajectoryDataset

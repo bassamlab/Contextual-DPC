@@ -5,8 +5,8 @@ import os
 import numpy as np
 
 # controller
-from controller.base.dpc import DPC, DPCdata, DPCWeights
-from controller.data_processing.matrix_ops import (
+from controller.base.dpc import DPC, DPCWeights
+from dataset.data_processing.matrix_ops import (
     normalize_inputs,
     normalize_outputs,
     denormalize_inputs,
