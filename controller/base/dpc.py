@@ -38,10 +38,12 @@ from copy import deepcopy
 import cvxpy
 import numpy as np
 from scipy.sparse import block_diag
-from controller.data_sampling import sampler_selection
 
 # Debug imports
 import logging
+
+from dataset.trajectory_dataset import TrajectoryDataset
+
 topic = 'dpc'
 
 @dataclass
@@ -72,7 +74,7 @@ ConstraintCallback = Callable[
 class DPC:
     def __init__(
             self,
-            data: DPCdata,
+            data: TrajectoryDataset,
             config: Any,
             output_dim: int,
             weights: DPCWeights,
@@ -280,7 +282,7 @@ class DPC:
                 self.input_matrix_past.value, self.input_matrix_future.value,
                 self.output_matrix_past.value, self.output_matrix_future.value,
                 meta
-            ] = sampler_selection.select_trajectories(
+            ] = self.data.select_trajectories(
                 self.full_input_matrix_past, self.full_output_matrix_past,
                 self.full_input_matrix_future, self.full_output_matrix_future,
                 self.config,
@@ -376,7 +378,7 @@ class DPC:
                 self.input_matrix_past.value, self.input_matrix_future.value,
                 self.output_matrix_past.value, self.output_matrix_future.value,
                 meta
-            ] = sampler_selection.select_trajectories(
+            ] = self.data.select_trajectories(
                 self.full_input_matrix_past, self.full_output_matrix_past,
                 self.full_input_matrix_future, self.full_output_matrix_future,
                 self.config,

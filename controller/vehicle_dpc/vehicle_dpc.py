@@ -27,13 +27,14 @@ from matplotlib import cm
 from matplotlib.lines import Line2D
 import matplotlib.pyplot as plt
 
+from dataset.trajectory_dataset import TrajectoryDataset
 # logging imports
 from experiment.vehicle.vehicle_data_logger import CustomVehicleLogger as DataLogger
 import logging
 topic = 'vehicle_dpc' # topic for logger
 
 class VehicleDPC:
-    def __init__(self, data: np.ndarray, cfg,
+    def __init__(self, data: TrajectoryDataset, cfg,
                  data_logger: Optional[DataLogger] = None
                  ):
         self.cfg = cfg
@@ -106,10 +107,10 @@ class VehicleDPC:
             r_dk=self.r_dk,
         )
 
-        data_matrix = DPCdata(
-            input_matrix=data["input_matrix"],
-            output_matrix=data["output_matrix"],
-        )
+        #data_matrix = DPCdata(
+        #    input_matrix=data["input_matrix"],
+        #    output_matrix=data["output_matrix"],
+        #)
 
 
         # ---- bounds for constraints (always derived from controller config) ----
@@ -146,7 +147,7 @@ class VehicleDPC:
 
         # Pass the logger into the DPC implementation so it logs to the run-scoped file
         self.dpc = DPC(
-            data=data_matrix,
+            data=data,
             config=self.cfg,
             output_dim=self.output_dim,
             weights=self.dpc_weights,
