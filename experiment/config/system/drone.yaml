@@ -2,6 +2,7 @@
 
 defaults:
   - /controller: default_drone_dpc_controller
+  - /dataset: default_drone
   - /logger: default_drone
   - /path: default_drone
 

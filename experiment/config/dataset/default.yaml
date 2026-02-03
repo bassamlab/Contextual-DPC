@@ -1,3 +1,0 @@
-online_trajectory_update:
-  enabled: true
-  strategy: append

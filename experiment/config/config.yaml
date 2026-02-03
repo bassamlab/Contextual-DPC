@@ -2,7 +2,6 @@
 defaults:
   - system: vehicle
   - evaluation: default
-  - dataset: default
   - hydra: default
   - _self_  # ensures config.yaml is loaded last (can override previous configs)
 

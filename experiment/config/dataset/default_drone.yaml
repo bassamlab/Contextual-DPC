@@ -1,0 +1,11 @@
+alignment:
+  enabled: true
+  method: position
+
+normalization:
+  enabled: true
+  method: z_score
+
+online_trajectory_update:
+  enabled: true
+  method: append

@@ -7,24 +7,16 @@ import numpy as np
 # controller
 from controller.base.dpc import DPC, DPCWeights
 from dataset.data_processing.matrix_ops import (
-    normalize_inputs,
-    normalize_outputs,
-    denormalize_inputs,
-    denormalize_outputs,
     get_nparray_from_matrix,
 )
-from controller.drone_dpc.drone_data_processing import (
-    align_drone_outputs,
-    unalign_drone_outputs,
-    align_drone_inputs,
-    unalign_drone_inputs,
-)
+from dataset.alignment import get_align_fcn, get_unalign_fcn
 
 # plot imports
 from matplotlib import cm
 from matplotlib.lines import Line2D
 import matplotlib.pyplot as plt
 
+from dataset.normalization import get_trajectory_normalize_fcn, get_trajectory_denormalize_fcn
 from dataset.trajectory_dataset import TrajectoryDataset
 # logging imports
 from experiment.drone.drone_data_logger import CustomDroneLogger as DataLogger
@@ -37,6 +29,17 @@ class DroneDPC:
                  ):
         self.cfg = cfg
         self.ctrl = self.cfg.controller
+
+        self.align = cfg.dataset.alignment.enabled
+        alignment_method = cfg.dataset.alignment.method
+        self.align_fcn = get_align_fcn(alignment_method)
+        self.unalign_fcn = get_unalign_fcn(alignment_method)
+
+        self.normalize = cfg.dataset.normalization.enabled
+        normalization_method = cfg.dataset.normalization.method
+        self.normalize_fcn = get_trajectory_normalize_fcn(normalization_method)
+        self.denormalize_fcn = get_trajectory_denormalize_fcn(normalization_method)
+
         self.log = logging.getLogger(topic)
         self.data_logger = data_logger
         self.data_logger.add_tracked_stat('[DroneDPC]_solver_result') #adding tracking variables to datalogger
@@ -123,18 +126,17 @@ class DroneDPC:
             "sim_step": ctrl_step, "sim_time": sim_time,
         })
 
-        if self.ctrl.alignment:
+        if self.align:
             u0 = initial_inputs[:, -1].copy()
             x0 = initial_outputs[:, -1].copy()
-            initial_inputs = align_drone_inputs(initial_inputs, u0, x0)
-            initial_outputs = align_drone_outputs(initial_outputs, u0, x0, self.output_dim)
-            reference_trajectory = align_drone_outputs(reference_trajectory, u0, x0, self.output_dim)
+            initial_outputs = self.align_fcn(initial_outputs, u0, x0, self.output_dim)
+            reference_trajectory = self.align_fcn(reference_trajectory, u0, x0, self.output_dim)
             self.log.debug("Aligned initial inputs/outputs/reference", extra={"u0_shape": getattr(u0, "shape", None), "x0_shape": getattr(x0, "shape", None)})
 
-        if self.ctrl.normalization:
-            initial_inputs = normalize_inputs(initial_inputs, self.input_mean, self.input_std, self.ctrl.num_inputs)
-            initial_outputs = normalize_outputs(initial_outputs, self.output_mean, self.output_std, self.output_dim)
-            reference_trajectory = normalize_outputs(reference_trajectory, self.output_mean, self.output_std, self.output_dim)
+        if self.normalize:
+            initial_inputs = self.normalize_fcn(initial_inputs, self.input_mean, self.input_std, self.ctrl.num_inputs)
+            initial_outputs = self.normalize_fcn(initial_outputs, self.output_mean, self.output_std, self.output_dim)
+            reference_trajectory = self.normalize_fcn(reference_trajectory, self.output_mean, self.output_std, self.output_dim)
             self.log.debug("Normalized initial inputs/outputs/reference")
 
         # call solver (DPC) and forward sim metadata
@@ -181,12 +183,11 @@ class DroneDPC:
 
         #input, output handling based on settings
         #todo notably we do not denormalize self, figure out if this affects the result
-        if self.ctrl.normalization:
-            inputs = denormalize_inputs(inputs, self.input_mean, self.input_std, self.ctrl.num_inputs)
-            outputs = denormalize_outputs(outputs, self.output_mean, self.output_std, self.output_dim)
-        if self.ctrl.alignment:
-            inputs = unalign_drone_inputs(inputs, u0, x0)
-            outputs = unalign_drone_outputs(outputs, u0, x0, self.output_dim)
+        if self.normalize:
+            inputs = self.denormalize_fcn(inputs, self.input_mean, self.input_std, self.ctrl.num_inputs)
+            outputs = self.denormalize_fcn(outputs, self.output_mean, self.output_std, self.output_dim)
+        if self.align:
+            outputs = self.unalign_fcn(outputs, u0, x0, self.output_dim)
         if self.ctrl.control_affine:
             roll = get_nparray_from_matrix(outputs[3, :])
             pitch = get_nparray_from_matrix(outputs[4, :])

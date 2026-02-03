@@ -8,22 +8,14 @@ import numpy as np
 # controller
 from controller.base.dpc import DPC, DPCWeights
 from dataset.data_processing.matrix_ops import (
-    normalize_inputs,
-    normalize_outputs,
-    denormalize_inputs,
-    denormalize_outputs,
     get_nparray_from_matrix,
 )
-from controller.vehicle_dpc.vehicle_data_processing import (
-    align_vehicle_outputs,
-    unalign_vehicle_outputs,
-    align_vehicle_inputs,
-    unalign_vehicle_inputs,
-)
+from dataset.alignment import get_align_fcn, get_unalign_fcn
 
 # plot imports
 import matplotlib.pyplot as plt
 
+from dataset.normalization import get_trajectory_normalize_fcn, get_trajectory_denormalize_fcn
 from dataset.trajectory_dataset import TrajectoryDataset
 # logging imports
 from experiment.vehicle.vehicle_data_logger import CustomVehicleLogger as DataLogger
@@ -36,6 +28,17 @@ class VehicleDPC:
                  ):
         self.cfg = cfg
         self.ctrl = self.cfg.controller
+
+        self.align = cfg.dataset.alignment.enabled
+        alignment_method = cfg.dataset.alignment.method
+        self.align_fcn = get_align_fcn(alignment_method)
+        self.unalign_fcn = get_unalign_fcn(alignment_method)
+
+        self.normalize = cfg.dataset.normalization.enabled
+        normalization_method = cfg.dataset.normalization.method
+        self.normalize_fcn = get_trajectory_normalize_fcn(normalization_method)
+        self.denormalize_fcn = get_trajectory_denormalize_fcn(normalization_method)
+
         self.log = logging.getLogger(topic)
         self.data_logger = data_logger
         self.data_logger.add_tracked_stat('[VehicleDPC]_solver_result') #adding tracking variables to datalogger
@@ -121,7 +124,7 @@ class VehicleDPC:
         steerv_max = float(getattr(getattr(self.ctrl, "action_interface", {}), "steerv_max", 3.141592653589793))
         max_delta_step = steerv_max * action_dt  # |delta_k - delta_{k-1}| per control step
 
-        if self.ctrl.normalization:
+        if self.normalize:
             stats = data['normalization_stats']
             self.input_mean = stats["input_mean"]
             self.input_std = stats["input_std"]
@@ -187,18 +190,17 @@ class VehicleDPC:
             "sim_step": ctrl_step, "sim_time": sim_time,
         })
 
-        if self.ctrl.alignment:
+        if self.align:
             u0 = deepcopy(initial_inputs[:, -1])
             x0 = deepcopy(initial_outputs[:, -1])
-            initial_inputs = align_vehicle_inputs(initial_inputs, u0, x0)
-            initial_outputs = align_vehicle_outputs(initial_outputs, x0)
-            reference_trajectory = align_vehicle_outputs(reference_trajectory, x0)
+            initial_outputs = self.align_fcn(initial_outputs, x0)
+            reference_trajectory = self.align_fcn(reference_trajectory, x0)
             self.log.debug("Aligned initial inputs/outputs/reference", extra={"u0_shape": getattr(u0, "shape", None), "x0_shape": getattr(x0, "shape", None)})
 
-        if self.ctrl.normalization:
-            initial_inputs = normalize_inputs(initial_inputs, self.input_mean, self.input_std, self.ctrl.num_inputs)
-            initial_outputs = normalize_outputs(initial_outputs, self.output_mean, self.output_std, self.output_dim)
-            reference_trajectory = normalize_outputs(reference_trajectory, self.output_mean, self.output_std, self.output_dim)
+        if self.normalize:
+            initial_inputs = self.normalize_fcn(initial_inputs, self.input_mean, self.input_std, self.ctrl.num_inputs)
+            initial_outputs = self.normalize_fcn(initial_outputs, self.output_mean, self.output_std, self.output_dim)
+            reference_trajectory = self.normalize_fcn(reference_trajectory, self.output_mean, self.output_std, self.output_dim)
             self.log.debug("Normalized initial inputs/outputs/reference")
 
         # call solver (DPC) and forward sim metadata
@@ -242,16 +244,15 @@ class VehicleDPC:
 
         #input, output handling based on settings
         #todo notably we do not denormalize self, figure out if this affects the result
-        if self.ctrl.normalization:
+        if self.normalize:
             # initial_inputs = denormalize_inputs(initial_inputs, self.input_mean, self.input_std, self.output_dim)
-            initial_outputs = denormalize_outputs(initial_outputs, self.output_mean, self.output_std, self.output_dim)
-            inputs = denormalize_inputs(inputs, self.input_mean, self.input_std, self.ctrl.num_inputs)
-            outputs = denormalize_outputs(outputs, self.output_mean, self.output_std, self.output_dim)
-        if self.ctrl.alignment:
+            initial_outputs = self.denormalize_fcn(initial_outputs, self.output_mean, self.output_std, self.output_dim)
+            inputs = self.denormalize_fcn(inputs, self.input_mean, self.input_std, self.ctrl.num_inputs)
+            outputs = self.denormalize_fcn(outputs, self.output_mean, self.output_std, self.output_dim)
+        if self.align:
             # initial_inputs = unalign_vehicle_inputs(initial_inputs, u0, x0)
-            initial_outputs = unalign_vehicle_outputs(initial_outputs, x0)
-            inputs = unalign_vehicle_inputs(inputs, u0, x0)
-            outputs = unalign_vehicle_outputs(outputs, x0)
+            initial_outputs = self.unalign_fcn(initial_outputs, x0)
+            outputs = self.unalign_fcn(outputs, x0)
 
         accl = get_nparray_from_matrix(inputs[0, :])
         steer = get_nparray_from_matrix(inputs[1, :])

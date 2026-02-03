@@ -1,6 +1,6 @@
 import numpy as np
 
-from controller.vehicle_dpc.vehicle_data_processing import wrap_angle_pi, _plot_vehicle_trajectories_xy
+from dataset.data_processing.vehicle_data_processing import wrap_angle_pi, _plot_vehicle_trajectories_xy
 
 
 def make_hankel_matrix(trajectory, subtrajectory_length, stride : int = 1):
@@ -154,25 +154,15 @@ def normalize_affine_data(
         output_std,
     )
 
-def normalize_inputs(inputs, mean, std, num_inputs):
-    for i in range(num_inputs):
-        inputs[i::num_inputs] = (inputs[i::num_inputs] - mean[i]) / (std[i] + 1e-8)
-    return inputs
+def normalize_trajectory(trajectory, mean, std, num_signals):
+    for i in range(num_signals):
+        trajectory[i] = (trajectory[i] - mean[i]) / (std[i] + 1e-8)
+    return trajectory
 
-def normalize_outputs(outputs, mean, std, num_outputs):
-    for i in range(num_outputs):
-        outputs[i] = (outputs[i] - mean[i]) / (std[i] + 1e-8)
-    return outputs
-
-def denormalize_inputs(inputs, mean, std, num_inputs):
-    for i in range(num_inputs):
-        inputs[i] = (inputs[i] * std[i]) + mean[i]
-    return inputs
-
-def denormalize_outputs(outputs, mean, std, num_outputs):
-    for i in range(num_outputs):
-        outputs[i] = (outputs[i] * std[i]) + mean[i]
-    return outputs
+def denormalize_trajectory(trajectory, mean, std, num_signals):
+    for i in range(num_signals):
+        trajectory[i] = (trajectory[i] * std[i]) + mean[i]
+    return trajectory
 
 # Todo make this the standard align data function
 def align_data(input_matrix, output_matrix, settings):

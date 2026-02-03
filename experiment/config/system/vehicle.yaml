@@ -2,7 +2,7 @@
 
 defaults:
   - /controller: fullscale_controller
-
+  - /dataset: default_vehicle
 system_name: vehicle
 simulation:
   backend: f1tenth_multibody
