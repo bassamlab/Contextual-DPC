@@ -66,6 +66,19 @@ class TrajectoryDataset:
     def __getitem__(self, key):
         return getattr(self, key)
 
+    def drop(self, indices):
+        # normalize to list of ints
+        if isinstance(indices, int):
+            indices = [indices]
+        else:
+            indices = [int(i) for i in indices]
+
+        if not indices:
+            return
+
+        self.input_matrix = np.delete(self.input_matrix, indices, axis=1)
+        self.output_matrix = np.delete(self.output_matrix, indices, axis=1)
+
     def append(self, input_column: np.ndarray, output_column: np.ndarray) -> None:
         """
         Append one trajectory to the dataset.

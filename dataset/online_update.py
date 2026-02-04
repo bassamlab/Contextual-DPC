@@ -1,5 +1,6 @@
 
 def append(dataset, input_trajectory, output_trajectory):
+    dataset.drop(0)
     dataset.append(input_trajectory, output_trajectory)
 
 _UPDATE_FCNS = {
