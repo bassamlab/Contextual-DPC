@@ -23,7 +23,11 @@ class OnlineTrajectoryUpdater:
         self.trajectory_length = int(initialization_horizon + prediction_horizon)
 
         update_method = cfg.dataset.online_trajectory_update.method
+        seed = cfg.seed
         self.update_fcn = get_update_fcn(update_method)
+        self.meta = {"num_seen_trajectories": 0,
+                     "rng": np.random.default_rng(seed)}
+
 
         self._input_buffer = []
         self._output_buffer = []
@@ -51,6 +55,9 @@ class OnlineTrajectoryUpdater:
             self._input_buffer.pop(0)
             self._output_buffer.pop(0)
 
+        if self.is_ready():
+            self.meta["num_seen_trajectories"] += 1
+
     def is_ready(self) -> bool:
         """Returns True if a full trajectory is available."""
         return len(self._input_buffer) == self.trajectory_length
@@ -58,7 +65,7 @@ class OnlineTrajectoryUpdater:
     def update(self, dataset) -> None:
         if self.is_ready():
             input_trajectory, output_trajectory = self.get_trajectory()
-            self.update_fcn(dataset, input_trajectory, output_trajectory)
+            self.update_fcn(dataset, input_trajectory, output_trajectory, self.meta)
 
     def get_trajectory(self):
         """
