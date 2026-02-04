@@ -4,7 +4,7 @@ from __future__ import annotations
 from typing import Any, Dict
 import numpy as np
 
-from controller.vehicle_dpc.vehicle_data_processing import wrap_angle_pi
+from dataset.data_processing.vehicle_data_processing import wrap_angle_pi
 from util.utils import nearest_point
 
 
@@ -25,7 +25,7 @@ class VehicleReferenceGenerator:
         self._ref_y = self.scenario.raceline_data[:, idx["y_m"]]
         self._ref_yaw = self.scenario.raceline_data[:, idx["psi_rad"]]
         raw_v = self.scenario.raceline_data[:, idx["vx_mps"]]
-        self._ref_speed = np.clip(raw_v, 0.0, 20)
+        self._ref_speed = np.clip(raw_v, 0.0, 15)
 
         self._ref_xy = np.column_stack([self._ref_x, self._ref_y])
 

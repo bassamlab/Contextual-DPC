@@ -123,6 +123,7 @@ class BaseVehicleExperiment:
             self.log_step(i, agent_obs, action)
             if self.cfg.dataset.online_trajectory_update.enabled:
                 self.online_trajectory_updater.push_sample(action, obs_array)
+                self.online_trajectory_updater.update(self.data)
 
             true_obs, reward, terminated, truncated, info = self.simulation.step(action)
             obs = deepcopy(true_obs)

@@ -1,5 +1,7 @@
 import numpy as np
 
+from dataset.online_update import get_update_fcn
+
 
 class OnlineTrajectoryUpdater:
     """
@@ -19,6 +21,9 @@ class OnlineTrajectoryUpdater:
         initialization_horizon = cfg.controller.initialization_horizon
         prediction_horizon = cfg.controller.prediction_horizon
         self.trajectory_length = int(initialization_horizon + prediction_horizon)
+
+        update_method = cfg.dataset.online_trajectory_update.method
+        self.update_fcn = get_update_fcn(update_method)
 
         self._input_buffer = []
         self._output_buffer = []
@@ -49,6 +54,11 @@ class OnlineTrajectoryUpdater:
     def is_ready(self) -> bool:
         """Returns True if a full trajectory is available."""
         return len(self._input_buffer) == self.trajectory_length
+
+    def update(self, dataset) -> None:
+        if self.is_ready():
+            input_trajectory, output_trajectory = self.get_trajectory()
+            self.update_fcn(dataset, input_trajectory, output_trajectory)
 
     def get_trajectory(self):
         """

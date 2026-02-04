@@ -12,19 +12,19 @@ _TRAJECTORY_DENORMALIZATION_FCNS = {
     "z_score": denormalize_trajectory,
 }
 
-def get_matrix_normalize_fcn(name: str):
+def get_normalize_dataset_fcn(name: str):
     try:
         return _MATRIX_NORMALIZATION_FCNS[name]
     except KeyError:
         raise ValueError(f"Unknown alignment method: {name}")
 
-def get_trajectory_normalize_fcn(name: str):
+def get_normalize_trajectory_fcn(name: str):
     try:
         return _TRAJECTORY_NORMALIZATION_FCNS[name]
     except KeyError:
         raise ValueError(f"Unknown alignment method: {name}")
 
-def get_trajectory_denormalize_fcn(name: str):
+def get_denormalize_trajectory_fcn(name: str):
     try:
         return _TRAJECTORY_DENORMALIZATION_FCNS[name]
     except KeyError:

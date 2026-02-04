@@ -16,7 +16,7 @@ from matplotlib import cm
 from matplotlib.lines import Line2D
 import matplotlib.pyplot as plt
 
-from dataset.normalization import get_trajectory_normalize_fcn, get_trajectory_denormalize_fcn
+from dataset.normalization import get_normalize_trajectory_fcn, get_denormalize_trajectory_fcn
 from dataset.trajectory_dataset import TrajectoryDataset
 # logging imports
 from experiment.drone.drone_data_logger import CustomDroneLogger as DataLogger
@@ -37,8 +37,8 @@ class DroneDPC:
 
         self.normalize = cfg.dataset.normalization.enabled
         normalization_method = cfg.dataset.normalization.method
-        self.normalize_fcn = get_trajectory_normalize_fcn(normalization_method)
-        self.denormalize_fcn = get_trajectory_denormalize_fcn(normalization_method)
+        self.normalize_fcn = get_normalize_trajectory_fcn(normalization_method)
+        self.denormalize_fcn = get_denormalize_trajectory_fcn(normalization_method)
 
         self.log = logging.getLogger(topic)
         self.data_logger = data_logger

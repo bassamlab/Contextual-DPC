@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from copy import copy
+from copy import copy, deepcopy
 from typing import Any, Tuple, Dict, Optional
 from datetime import datetime
 from pathlib import Path
@@ -26,8 +26,8 @@ from dataset.data_sampling.samplers import (
     contextual_sampling,
     path_distance_sampling,
 )
-from dataset.alignment import get_align_fcn, get_unalign_fcn, get_matrix_align_fcn
-from dataset.normalization import get_matrix_normalize_fcn
+from dataset.alignment import get_align_fcn, get_matrix_align_fcn
+from dataset.normalization import get_normalize_dataset_fcn, get_normalize_trajectory_fcn
 
 # logger imports
 import logging
@@ -46,14 +46,16 @@ class TrajectoryDataset:
         self.align = cfg.dataset.alignment.enabled
         alignment_method = cfg.dataset.alignment.method
         self.align_fcn = get_align_fcn(alignment_method)
-        self.unalign_fcn = get_unalign_fcn(alignment_method)
         self.matrix_align_fcn = get_matrix_align_fcn(alignment_method)
 
         self.normalize = cfg.dataset.normalization.enabled
         normalization_method = cfg.dataset.normalization.method
-        self.matrix_normalize_fcn = get_matrix_normalize_fcn(normalization_method)
+        self.normalize_fcn = get_normalize_trajectory_fcn(normalization_method)
+        self.normalize_dataset_fcn = get_normalize_dataset_fcn(normalization_method)
 
-
+        self.init_horizon = cfg.controller.initialization_horizon
+        self.num_inputs = cfg.controller.num_inputs
+        self.num_outputs = cfg.controller.num_outputs
 
         _data, self.meta = self._find_compatible_processed_data(cfg)
         self.input_matrix = _data["input_matrix"]
@@ -87,38 +89,42 @@ class TrajectoryDataset:
 
         # --- system-specific alignment ---
         if self.align:
-            input_column, output_column = self.align_fcn(input_column, output_column)
+            x0 = deepcopy(output_column[:, self.init_horizon-1])
+            output_column = self.align_fcn(output_column, x0)
 
         # --- dataset-owned normalization ---
         if self.normalize:
-            input_column = self.normalize_input(input_column)
-            output_column = self.normalize_output(output_column)
+            input_column = self.normalize_fcn(input_column, self.normalization_stats["input_mean"], self.normalization_stats["input_std"], self.num_inputs)
+            output_column = self.normalize_fcn(output_column, self.normalization_stats["output_mean"], self.normalization_stats["output_std"], self.num_outputs)
+
+        input_column = input_column.reshape(-1, 1, order="F")
+        output_column = output_column.reshape(-1, 1, order="F")
 
         # --- initialize dataset on first trajectory ---
-        if self.input_trajectory_matrix is None:
-            self.input_trajectory_matrix = input_column
-            self.output_trajectory_matrix = output_column
+        if self.input_matrix is None:
+            self.input_matrix = input_column
+            self.output_matrix = output_column
             return
 
         # --- sanity checks ---
-        if input_column.shape[0] != self.input_trajectory_matrix.shape[0]:
+        if input_column.shape[0] != self.input_matrix.shape[0]:
             raise ValueError(
                 f"Input trajectory length mismatch: expected "
-                f"{self.input_trajectory_matrix.shape[0]}, got {input_column.shape[0]}"
+                f"{self.input_matrix.shape[0]}, got {input_column.shape[0]}"
             )
 
-        if output_column.shape[0] != self.output_trajectory_matrix.shape[0]:
+        if output_column.shape[0] != self.output_matrix.shape[0]:
             raise ValueError(
                 f"Output trajectory length mismatch: expected "
-                f"{self.output_trajectory_matrix.shape[0]}, got {output_column.shape[0]}"
+                f"{self.output_matrix.shape[0]}, got {output_column.shape[0]}"
             )
 
         # --- append as newest trajectory ---
-        self.input_trajectory_matrix = np.hstack(
-            [self.input_trajectory_matrix, input_column]
+        self.input_matrix = np.hstack(
+            [self.input_matrix, input_column]
         )
-        self.output_trajectory_matrix = np.hstack(
-            [self.output_trajectory_matrix, output_column]
+        self.output_matrix = np.hstack(
+            [self.output_matrix, output_column]
         )
 
     # todo make this an class to keep setting stored
@@ -490,7 +496,7 @@ class TrajectoryDataset:
         normalization_stats = None
         if normalization:
             log.info("[preprocess_data] Normalization enabled.")
-            in_mat, out_mat, in_mean, in_std, out_mean, out_std = self.matrix_normalize_fcn(
+            in_mat, out_mat, in_mean, in_std, out_mean, out_std = self.normalize_dataset_fcn(
                 in_mat, out_mat, init_horizon, num_inputs, output_dim
             )
             # convert numpy arrays to lists explicitly (no generic conversion helper)
