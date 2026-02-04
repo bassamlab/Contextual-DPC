@@ -6,6 +6,7 @@ defaults:
   - _self_  # ensures config.yaml is loaded last (can override previous configs)
 
 save_outputs: true
+seed: 31415
 
 # Other settings
 progress_bar:

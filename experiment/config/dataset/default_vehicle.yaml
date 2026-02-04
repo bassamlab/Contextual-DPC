@@ -8,4 +8,4 @@ normalization:
 
 online_trajectory_update:
   enabled: true
-  method: append
+  method: reservoir
