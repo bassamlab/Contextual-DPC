@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=61.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dpc"
+version = "0.1.0"
+description = "DPC/DeePC codebase"
+requires-python = ">=3.10"
+dependencies = [
+    "numpy",
+    "omegaconf",
+    "hydra-core",
+    "matplotlib",
+]
+
+[tool.setuptools]
+include-package-data = true
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = [
+    "dataset*",
+    "util*",
+    "reference*",
+    "controller*",
+]
