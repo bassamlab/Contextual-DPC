@@ -7,5 +7,5 @@ normalization:
   method: z_score
 
 online_trajectory_update:
-  enabled: true
+  enabled: false
   method: reservoir

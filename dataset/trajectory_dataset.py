@@ -353,7 +353,7 @@ class TrajectoryDataset:
         else:
             run_dirs = {p.parent for p in data_dir.rglob("inputs_outputs*.npy") if "preprocessed" not in p.parts}
             candidate_dirs = sorted(run_dirs)
-            debug_log.append(f"Found {len(candidate_dirs)} candidate run folders")
+            debug_log.append(f"Found {len(candidate_dirs)} candidate run folders in {data_dir}")
 
         best_raw = None
         for run_folder in candidate_dirs:

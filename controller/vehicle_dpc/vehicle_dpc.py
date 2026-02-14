@@ -1,6 +1,7 @@
 # General
 from copy import deepcopy
 from typing import Optional, Tuple
+import os  # ADD THIS
 
 import cvxpy
 import numpy as np
@@ -13,6 +14,8 @@ from dataset.data_processing.matrix_ops import (
 from dataset.alignment import get_align_fcn, get_unalign_fcn
 
 # plot imports
+import matplotlib
+matplotlib.use('Agg')  # MOVE THIS BEFORE importing pyplot
 import matplotlib.pyplot as plt
 
 from dataset.normalization import get_normalize_trajectory_fcn, get_denormalize_trajectory_fcn
@@ -28,6 +31,11 @@ class VehicleDPC:
                  ):
         self.cfg = cfg
         self.ctrl = self.cfg.controller
+        self.debug_save_dir = "/tmp/dpc_debug"
+        if os.path.exists(self.debug_save_dir):
+            import shutil
+            shutil.rmtree(self.debug_save_dir)
+        os.makedirs(self.debug_save_dir, exist_ok=True)
 
         self.align = cfg.dataset.alignment.enabled
         alignment_method = cfg.dataset.alignment.method
@@ -41,7 +49,8 @@ class VehicleDPC:
 
         self.log = logging.getLogger(topic)
         self.data_logger = data_logger
-        self.data_logger.add_tracked_stat('[VehicleDPC]_solver_result') #adding tracking variables to datalogger
+        if self.data_logger:
+            self.data_logger.add_tracked_stat('[VehicleDPC]_solver_result')
         self.total_loops = 0
         self.ref_time_s = 0.0
         self.ref_path = None
@@ -51,7 +60,6 @@ class VehicleDPC:
 
         # existing (aligned/normalized)
         if self.ctrl.debug_plot.enabled:
-            plt.ion()
             self._debug_fig, self._debug_ax = plt.subplots(figsize=(8, 6))
             self._debug_artists = {}
             ax = self._debug_ax
@@ -69,29 +77,10 @@ class VehicleDPC:
             self._debug_artists["yaw_ref"] = []
             self._debug_artists["yaw_pred"] = []
             ax.legend(loc="best")
-
-
-            '''
-            # NEW (raw: unaligned/denormalized)
-            self._debug_fig_raw, self._debug_ax_raw = plt.subplots(figsize=(8, 6))
-            self._debug_artists_raw = {}
-            axr = self._debug_ax_raw
-            axr.set_title("Vehicle DPC debug (XY) - raw (unaligned/denormalized)")
-            axr.set_xlabel("x")
-            axr.set_ylabel("y")
-            axr.axis("equal")
-            axr.grid(True)
-
-            (self._debug_artists_raw["init"],) = axr.plot([], [], "o", label="init (raw)")
-            (self._debug_artists_raw["ref"],) = axr.plot([], [], label="ref (raw)")
-            (self._debug_artists_raw["pred"],) = axr.plot([], [], label="pred (raw)")
-            self._debug_artists_raw["past"] = []
-            self._debug_artists_raw["fut"] = []
-            axr.legend(loc="best")
-            '''
         else:
             self._debug_fig = self._debug_ax = self._debug_artists = None
             self._debug_fig_raw = self._debug_ax_raw = self._debug_artists_raw = None
+
 
         # Building weight matrices
         self.output_dim = self.ctrl.num_outputs
@@ -282,8 +271,8 @@ class VehicleDPC:
             self.debug_plot(self.ref_path, initial_inputs, initial_outputs,
                             inputs, outputs, self.output_dim,
                             sim_step=ctrl_step, sim_time=sim_time)
-
-        self.data_logger.stats_log(VehicleDPC_plan_log) #saving the logged results
+        if self.data_logger:
+            self.data_logger.stats_log(VehicleDPC_plan_log) #saving the logged results
         return accl, steer, x, y, v,yaw
 
     def deques_to_padded_array(deques, pad_value=0.0):
@@ -433,10 +422,29 @@ class VehicleDPC:
         ax.set_ylim(ini_xy[-1,1]-lim, ini_xy[-1,1]+lim)
         ax.set_aspect("equal", adjustable="box")
 
-        self._debug_fig.canvas.draw_idle()
+        # --- SAVE INSTEAD OF SHOW ---
+        if self.debug_save_dir:
+            # Save with step number (overwrite same file for latest)
+            filepath = os.path.join(self.debug_save_dir, "latest_debug.png")
 
-        plt.show(block=False)
-        plt.pause(0.05)
+            # Also save a numbered version (keep last 10)
+            if sim_step is not None:
+                numbered_file = os.path.join(self.debug_save_dir, f"debug_step_{sim_step:05d}.png")
+                self._debug_fig.savefig(numbered_file, dpi=100, bbox_inches='tight')
+
+                # Keep only last 10 numbered files
+                import glob
+                debug_files = sorted(glob.glob(os.path.join(self.debug_save_dir, "debug_step_*.png")))
+                if len(debug_files) > 1000:
+                    for old_file in debug_files[:-1000]:
+                        os.remove(old_file)
+
+            # Always save the latest
+            self._debug_fig.savefig(filepath, dpi=100, bbox_inches='tight')
+            self.log.debug(f"Saved debug plot to {filepath}")
+
+        # Clear the figure for next plot
+        self._debug_fig.canvas.draw()
 
         # --- block or not ---
         #if bool(getattr(self.ctrl.debug_plot, "blocking", False)):

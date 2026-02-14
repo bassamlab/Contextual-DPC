@@ -84,8 +84,9 @@ persistently_exciting: false
 
 # --- debug flags ---
 debug_plot:
-  enabled: false
+  enabled: true
   blocking: false
+  raw: false
 debug_LQR: false
 debug_matrix_rank: false
 debug_plot_mae: false
