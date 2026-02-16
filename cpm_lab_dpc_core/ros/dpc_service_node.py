@@ -114,7 +114,7 @@ class DPCServiceNode(Node):
         # ---- Warmup phase ----
         if not self._warmup_complete:
             if len(self._y_hist) < self._init_h:
-                default_accl = 0.5
+                default_accl = 0.38
                 default_delta = 0.0
 
                 self._y_hist.append(y_k)
@@ -141,7 +141,7 @@ class DPCServiceNode(Node):
             Y0 = np.stack(list(self._y_hist), axis=1)  # shape: (4, init_h)
 
             # Time parameters (similar to MPC)
-            dt_control = 0.1  # Control timestep (adjust to match your system)
+            dt_control = 0.05  # Control timestep (adjust to match your system)
             t_now = float(req.now_sec)
 
             # Interpolate reference at pred_h points into the future
