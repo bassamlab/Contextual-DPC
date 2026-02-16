@@ -27,6 +27,56 @@ def _is_sorted_non_decreasing(a: List[float]) -> bool:
     return all(a[i] <= a[i + 1] for i in range(len(a) - 1))
 
 
+def _hermite_interpolate(
+    t_start: float,
+    t_end: float,
+    t_target: float,
+    x_start: float,
+    y_start: float,
+    yaw_start: float,
+    speed_start: float,
+    x_end: float,
+    y_end: float,
+    yaw_end: float,
+    speed_end: float,
+) -> np.ndarray:
+    delta_t = t_end - t_start
+    if abs(delta_t) < 1e-9:
+        return np.array([x_start, y_start, speed_start, yaw_start], dtype=float)
+
+    tau = (t_target - t_start) / delta_t
+    tau2 = tau * tau
+    tau3 = tau2 * tau
+
+    velocity_start_x = speed_start * math.cos(yaw_start) * delta_t
+    velocity_start_y = speed_start * math.sin(yaw_start) * delta_t
+    velocity_end_x = speed_end * math.cos(yaw_end) * delta_t
+    velocity_end_y = speed_end * math.sin(yaw_end) * delta_t
+
+    # Hermite spline coefficients
+    p0 = 2 * tau3 - 3 * tau2 + 1
+    m0 = tau3 - 2 * tau2 + tau
+    p1 = -2 * tau3 + 3 * tau2
+    m1 = tau3 - tau2
+
+    x = x_start * p0 + velocity_start_x * m0 + x_end * p1 + velocity_end_x * m1
+    y = y_start * p0 + velocity_start_y * m0 + y_end * p1 + velocity_end_y * m1
+
+    # Hermite spline derivative coefficients
+    dp0 = 6 * tau2 - 6 * tau
+    dm0 = 3 * tau2 - 4 * tau + 1
+    dp1 = -6 * tau2 + 6 * tau
+    dm1 = 3 * tau2 - 2 * tau
+
+    vx = (x_start * dp0 + velocity_start_x * dm0 + x_end * dp1 + velocity_end_x * dm1) / delta_t
+    vy = (y_start * dp0 + velocity_start_y * dm0 + y_end * dp1 + velocity_end_y * dm1) / delta_t
+
+    speed = math.hypot(vx, vy)
+    yaw = math.atan2(vy, vx) if speed > 1e-9 else yaw_start
+
+    return np.array([x, y, speed, yaw], dtype=float)
+
+
 class DPCServiceNode(Node):
     def __init__(self, cfg: DictConfig):
         super().__init__("dpc_service_node", namespace="planner")
@@ -114,7 +164,7 @@ class DPCServiceNode(Node):
         # ---- Warmup phase ----
         if not self._warmup_complete:
             if len(self._y_hist) < self._init_h:
-                default_accl = 0.38
+                default_accl = 0.0
                 default_delta = 0.0
 
                 self._y_hist.append(y_k)
@@ -140,9 +190,32 @@ class DPCServiceNode(Node):
             U0 = np.stack(list(self._u_hist), axis=1)  # shape: (2, init_h)
             Y0 = np.stack(list(self._y_hist), axis=1)  # shape: (4, init_h)
 
-            # Time parameters (similar to MPC)
-            dt_control = 0.05  # Control timestep (adjust to match your system)
+            # Time parameters (match MPC timing/guardrails)
+            dt_control_loop = 0.02
+            dt_mpc = 0.05
+            delay_comp_steps = 3
             t_now = float(req.now_sec)
+
+            # MPC-style time window for reference interpolation
+            t_start = t_now + delay_comp_steps * dt_control_loop + dt_mpc
+            t_end = t_start + (self._pred_h - 1) * dt_mpc
+
+            t_min = t[0]
+            t_max = t[-1]
+
+            if t_min >= t_start:
+                self.get_logger().warn(
+                    "Reference starts in the future (insufficient past context). Rejecting.",
+                    throttle_duration_sec=1.0,
+                )
+                return res
+
+            if t_max < t_end:
+                self.get_logger().warn(
+                    "Reference does not cover full prediction horizon. Rejecting.",
+                    throttle_duration_sec=1.0,
+                )
+                return res
 
             # Interpolate reference at pred_h points into the future
             ref_x_interp = []
@@ -152,7 +225,7 @@ class DPCServiceNode(Node):
 
             for i in range(self._pred_h):
                 # Target time for this prediction step
-                t_target = t_now + i * dt_control
+                t_target = t_start + i * dt_mpc
 
                 # Find the segment containing t_target
                 start_idx = 0
@@ -164,57 +237,39 @@ class DPCServiceNode(Node):
                         start_idx = j - 1
                         break
 
-                # Check bounds
-                if t_target < t[0]:
-                    self.get_logger().warn(f"Target time {t_target} before first trajectory point {t[0]}")
-                    # Use first point
-                    ref_x_interp.append(rx[0])
-                    ref_y_interp.append(ry[0])
-                    ref_v_interp.append(rv[0])
-                    ref_yaw_interp.append(ryaw[0])
-                    continue
-
-                if t_target > t[-1]:
-                    self.get_logger().warn(f"Target time {t_target} after last trajectory point {t[-1]}")
-                    # Use last point
-                    ref_x_interp.append(rx[-1])
-                    ref_y_interp.append(ry[-1])
-                    ref_v_interp.append(rv[-1])
-                    ref_yaw_interp.append(ryaw[-1])
-                    continue
+                # Guard bounds (should be satisfied due to t_start/t_end checks)
+                if t_target < t_min or t_target > t_max:
+                    self.get_logger().warn(
+                        f"Target time {t_target} outside reference window [{t_min}, {t_max}]. Rejecting.",
+                        throttle_duration_sec=1.0,
+                    )
+                    return res
 
                 # Linear interpolation between start and end
                 t_start = t[start_idx]
                 t_end = t[end_idx]
 
                 if abs(t_end - t_start) < 1e-6:
-                    # Avoid division by zero
-                    alpha = 0.0
-                else:
-                    alpha = (t_target - t_start) / (t_end - t_start)
+                    t_end = t_start + 1e-6
 
-                # Interpolate position and velocity
-                x_interp = rx[start_idx] + alpha * (rx[end_idx] - rx[start_idx])
-                y_interp = ry[start_idx] + alpha * (ry[end_idx] - ry[start_idx])
-                v_interp = rv[start_idx] + alpha * (rv[end_idx] - rv[start_idx])
+                interp = _hermite_interpolate(
+                    t_start=t_start,
+                    t_end=t_end,
+                    t_target=t_target,
+                    x_start=rx[start_idx],
+                    y_start=ry[start_idx],
+                    yaw_start=ryaw[start_idx],
+                    speed_start=rv[start_idx],
+                    x_end=rx[end_idx],
+                    y_end=ry[end_idx],
+                    yaw_end=ryaw[end_idx],
+                    speed_end=rv[end_idx],
+                )
 
-                # Interpolate yaw (handle wrapping)
-                yaw_start = ryaw[start_idx]
-                yaw_end = ryaw[end_idx]
-                yaw_diff = yaw_end - yaw_start
-
-                # Wrap to [-pi, pi]
-                while yaw_diff > math.pi:
-                    yaw_diff -= 2 * math.pi
-                while yaw_diff < -math.pi:
-                    yaw_diff += 2 * math.pi
-
-                yaw_interp = yaw_start + alpha * yaw_diff
-
-                ref_x_interp.append(x_interp)
-                ref_y_interp.append(y_interp)
-                ref_v_interp.append(v_interp)
-                ref_yaw_interp.append(yaw_interp)
+                ref_x_interp.append(float(interp[0]))
+                ref_y_interp.append(float(interp[1]))
+                ref_v_interp.append(float(interp[2]))
+                ref_yaw_interp.append(float(interp[3]))
 
             # Build reference trajectory: shape (4, pred_h) = [x; y; speed; yaw]
             ref_traj = np.array([ref_x_interp, ref_y_interp, ref_v_interp, ref_yaw_interp], dtype=float)
@@ -280,7 +335,7 @@ def main():
         cfg = compose(
             config_name="config",
             overrides=[
-                "+experiment=vehicle_dpc_eval",
+                "+experiment=cpm_lab",
                 f"experiment.data_dir={data_dir}",
             ]
         )
