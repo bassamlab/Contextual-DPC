@@ -13,7 +13,6 @@ from omegaconf import DictConfig, OmegaConf
 from dataset.data_processing.matrix_ops import (
     make_input_output_matrices,
 )
-from dataset.data_processing.filtering import filter_data
 
 from dataset.data_processing.plotting import (
     plot_visualizations,
@@ -600,7 +599,7 @@ class TrajectoryDataset:
                     "preprocess_options": preprocess_options,
                     "preprocess_summary": {
                         "normalization_stats": normalization_stats,
-                        "filter_summary": self._compact_filter_summary(filter_metadata),
+                        "filter_summary": None,
                         "params": meta["params"],
                         "created": now_str,
                         "matrix_diagnostics": diagnostics,
@@ -609,7 +608,7 @@ class TrajectoryDataset:
                 if preprocess_options.get("save_full_preprocess_log", False):
                     export_manifest["preprocess_debug"] = {
                         "full_history": meta,
-                        "full_filter_metadata": filter_metadata,
+                        "full_filter_metadata": None,
                     }
 
                 with open(save_paths["yaml"], "w") as f:
