@@ -9,31 +9,32 @@ Research code for data-driven trajectory-following controllers in simulation. Th
 
 ## Table of Contents
 - [Quick Start](#quick-start)
-- [Project Overview](#project-overview)
+- [Developer Setup](#developer-setup)
+- [Project Structure](#project-structure)
 - [Hydra Configuration](#hydra-configuration)
 - [Outputs](#outputs)
 - [Preprocessing](#preprocessing)
-- [Modules](#modules)
+- [Evaluation](#evaluation)
+- [Scenarios](#scenarios)
 - [Dependencies](#dependencies)
-- [License](#License)
+- [License](#license)
 
 ---
 
-## Getting Started
+## Quick Start
 
 ### Run your first experiment
 1. Collect data:
    ```bash
-   python -m experiment.main +experiment=collect_vehicle_data
+   python -m experiment.main +experiment=vehicle_collect_data
    ```
    This configuration will:
-   - Run for 300 seconds
-   - Create column names for collected data
+   - Use the settings in `experiment/config/experiment/vehicle_collect_data.yaml`
    - Apply default data collection settings
 
    Outputs are stored under:
    ```
-   outputs/single/yyyy-mm-dd-HH-MM-SS_+experiment=collect_data
+   outputs/single/yyyy-mm-dd-HH-MM-SS_+experiment=vehicle_collect_data
    ```
 
 2. Promote a run to the data directory:
@@ -50,35 +51,60 @@ Research code for data-driven trajectory-following controllers in simulation. Th
 
 ---
 
-## 📁 Project Structure
-First lets get you an outline of what this project contains, and 
+## Developer Setup
+
+1. (Optional) Create and activate a virtual environment:
+   ```bash
+   python -m venv .venv
+   source .venv/bin/activate
+   ```
+2. Install Python dependencies:
+   ```bash
+   pip install -r requirements.txt
+   ```
+3. Install the local package in editable mode:
+   ```bash
+   pip install -e .
+   ```
+4. If you are using ROS2, build this package with your usual `colcon` workflow (package name: `cpm_lab_dpc_core`).
+
+---
+
+## Project Structure
+Current top-level layout:
 ```
-trajectory-following-framework/
-├── controllers/            # Controller implementations (MPC, DPC, etc.)
-│   ├── base/               # Base DPC controllers
-│   ├── data_processing/    # Data loading and preprocessing
-│   │   ├── filtering/      # Data filtering
-│   ├── data_sampling/      # Offline/online sampling for DPC
-│   ├── drone_dpc/          # Drone base controller + DPC for drone model
-│   ├── drone_mpc/          # MPC for the drone model
-│   ├── online/             # Online controller (TBI)
-│   ├── vehicle/            # Vehicle controllers
-├── data/                   # Collected input-output data
-├── evaluation/             # Visualization for multi-runs
-├── experiment/             # Experiment scripts and configurations
-│   ├── config/             # Hydra configuration
-│   ├── drone/              # Drone experiments
-│   ├── vehicle/            # Vehicle experiments (not implemented)
-│   ├── base_drone_experiment.py  # Shared drone experiment
-│   ├── main.py             # Hydra entry point
-├── scenarios/              # Scenario definitions (e.g., tracks)
-├── test/                   # Pytest environment
-├── utils/                  # Helpers
-│   ├── paths/              # Path creation utilities
-│   ├── config_logger.py    # Logger configuration
-├── README.md
+cpm_lab_dpc_core/
+├── controller/             # Controller implementations (DPC, MPC, base)
+│   ├── base/
+│   ├── drone_dpc/
+│   ├── drone_mpc/
+│   └── vehicle_dpc/
+├── cpm_lab_dpc_core/        # ROS2 Python package
+├── data/                   # Collected runs promoted for reuse
+├── dataset/                # Prepared datasets and artifacts
+├── evaluation/             # Evaluation and plotting scripts
+├── experiment/             # Hydra experiments and entry point
+│   ├── config/             # Hydra configuration groups
+│   ├── drone/
+│   ├── vehicle/
+│   └── main.py
+├── experiment_logging/     # Logging utilities and helpers
+├── external/               # External or vendored code
+├── reference/              # Reference materials
+├── resource/               # ROS2 resource files
+├── scenario/               # Scenario definitions (e.g., tracks)
+├── simulation/             # Simulation adapters
+├── test/                   # Tests
+├── util/                   # Shared utilities
+├── CMakeLists.txt
+├── package.xml
 ├── requirements.txt
+└── setup.py
 ```
+Primary entry points:
+- `experiment/main.py` for running experiments via Hydra
+- `evaluation/` scripts for analysis and plotting
+- `cpm_lab_dpc_core/` for ROS2 integration
 --- 
 ## Hydra Configuration
 
@@ -86,7 +112,7 @@ Hydra controls all experiment settings via layered config files.
 
 - Main config: `experiment/config/config.yaml`
 - Defaults: define which sub-configs load and where they are mounted.
-- Example: Parameters in `controller/default_drone_dpc_controller.yaml` appear under `config.controller.params`.
+- Example: Parameters in `experiment/config/controller/default_drone_dpc_controller.yaml` appear under `controller`.
 
 You can re-run past configurations by pointing Hydra to a previous run’s `.hydra` folder:
 ```bash
@@ -122,15 +148,8 @@ When loading the configuration:
   plain_dict = OmegaConf.to_container(cfg)
   ```
 
-### Overrides 
-Above we have already used a bit of the overides. But bellow one can see how to add overrides to a run.
-It is very usefull to change a single parameter or a collection within the configuration.
-On top of that within the saving of the runs all of the overrides are included in the name of the folder.
-Like `yyyy-mm-dd-HH-MM-SS_parameter=value`
-
 ### Overrides
-
-Hydra supports fine-grained overrides. Overrides are also encoded in the output directory name for reproducibility (e.g., `yyyy-mm-dd-HH-MM-SS_parameter=value`).
+Hydra supports fine-grained overrides. Overrides are encoded in the output directory name for reproducibility (e.g., `yyyy-mm-dd-HH-MM-SS_parameter=value`).
 
 - Add (introduce) a parameter:
   ```
@@ -164,8 +183,8 @@ Contains the full YAML configuration used for a run. This ensures the run is alw
 
 ### Logging
 Extensive logging keeps the console focused and preserves detailed traces:
-- Configured via `utils/config_logger.py` and `config.logger` in Hydra
-- Topics are defined under `config.logger.topics`; create with:
+- Configured via `util/config_logger.py` and `logger` in Hydra
+- Topics are defined under `logger.topics`; create with:
   ```python
   log = logging.getLogger("desired_topic")
   ```
@@ -219,7 +238,7 @@ Structured run statistics are captured via the custom `DataLogger`. These stats 
 
 ### Loading and Saving
 To accelerate large multiruns, preprocessed data is cached in `.npy` format.
-- The system compares the saved `config.controller.preprocess` against the current configuration to determine compatibility.
+- The system compares the saved `controller.preprocess` against the current configuration to determine compatibility.
 - `preprocess_options` are ignored for compatibility checks.
 
 Modes:
@@ -231,15 +250,8 @@ Preprocessing also generates comparison plots saved in a similarly named folder.
 
 ---
 
-## Modules
+## Evaluation
 
-### Experiment
-A base experiment provides shared functionality for reusability, testability, and consistency. Individual experiments:
-- Implement their own controllers
-- Add experiment-specific features
-- Clearly separate functional differences
-
-### Evaluation
 Example usage:
 
 - 2D sweep heatmap:
@@ -252,7 +264,7 @@ Example usage:
   python evaluation/sweep_2d_heatmap_batch.py --all -- --metric drone0.[LOG-TRAC].abs_tracking_error
   ```
 
-### Scenarios
+## Scenarios
 Scenario definitions for vehicle experiments (e.g., race tracks).
 
 ---
