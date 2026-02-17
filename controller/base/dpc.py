@@ -84,14 +84,6 @@ class DPC:
         # Basic injection
         self.log = logging.getLogger(topic)
         self.data_logger = data_logger
-        # Guard the optional data_logger (do not assume it's provided)
-        if self.data_logger is not None and hasattr(self.data_logger, "add_tracked_stats"):
-            self.data_logger.add_tracked_stats(
-                ['[DPC]_solution_type', '[DPC]_problem_solve_time',
-                 '[DPC]_online_sampling_solve-ability', '[DPC]_solve-ability']
-            )
-        else:
-            self.log.warning("data_logger is not provided, some stats will not be logged")
 
         # Loading configurations
         self.config = config
@@ -244,7 +236,7 @@ class DPC:
             self.input_matrix_future @ self.trajectory_weights == cvxpy.vec(self.future_inputs)+ cvxpy.vec(self.input_slack_future),
             self.output_matrix_future @ self.trajectory_weights == cvxpy.vec(self.future_outputs)+ cvxpy.vec(self.output_slack_future),
         ]
-        #constraints += [cvxpy.sum(self.trajectory_weights) == 1]
+        constraints += [cvxpy.sum(self.trajectory_weights) == 1]
         #constraints += [self.trajectory_weights >= 0]
 
         # testing constraints via callback
@@ -266,7 +258,7 @@ class DPC:
                 self.input_matrix_past.value, self.input_matrix_future.value,
                 self.output_matrix_past.value, self.output_matrix_future.value,
                 meta
-            ] = self.data.select_trajectories(self.config, outdir=self.data_logger.OUTPUT_FOLDER,)
+            ] = self.data.select_trajectories(self.config)
 
         self.log.debug("Parameter matrices assigned values", extra={
             "input_matrix_past_shape": getattr(self.input_matrix_past.value, "shape", None),
@@ -360,7 +352,6 @@ class DPC:
                 initial_inputs=np.matrix.flatten(self.initial_inputs.value, order="F"),
                 initial_outputs=np.matrix.flatten(self.initial_outputs.value, order="F"),
                 reference_future=np.matrix.flatten(self.reference_trajectory.value, order="F"),
-                outdir=self.data_logger.OUTPUT_FOLDER
             )
             DPC_plan_log['[DPC]_online_sampling_solve-ability'] = self.diagnostic_assessment()
 
@@ -395,14 +386,20 @@ class DPC:
             DPC_plan_log['[DPC]_solution_type'] = 'non-optimal'
             self.log.warning("DPC solver status not optimal",
                                 extra={"status": self.dpc_problem.status, "sim_step": sim_step, "sim_time": sim_time})
-            # Guard optional data_logger before returning
-            if self.data_logger is not None and hasattr(self.data_logger, "stats_log"):
-                self.data_logger.stats_log(DPC_plan_log)
             return None, None, None, None, None
 
-        # Guard optional data_logger
-        if self.data_logger is not None and hasattr(self.data_logger, "stats_log"):
-            self.data_logger.stats_log(DPC_plan_log)
+        self.data_logger.log_dpc_step(
+            t=sim_time if sim_time is not None else time.time(),
+            initial_inputs=self.initial_inputs.value,
+            initial_outputs=self.initial_outputs.value,
+            future_inputs=self.future_inputs.value,
+            future_outputs=self.future_outputs.value,
+            trajectory_weights=self.trajectory_weights.value,
+            input_matrix_past=self.input_matrix_past.value,
+            input_matrix_future=self.input_matrix_future.value,
+            output_matrix_past=self.output_matrix_past.value,
+            output_matrix_future=self.output_matrix_future.value,
+        )
 
         return (
             future_inputs,

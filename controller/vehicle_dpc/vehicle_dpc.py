@@ -49,8 +49,6 @@ class VehicleDPC:
 
         self.log = logging.getLogger(topic)
         self.data_logger = data_logger
-        if self.data_logger:
-            self.data_logger.add_tracked_stat('[VehicleDPC]_solver_result')
         self.total_loops = 0
         self.ref_time_s = 0.0
         self.ref_path = None
@@ -166,7 +164,6 @@ class VehicleDPC:
         """
         Added optional sim_step and sim_time which will be forwarded to DPC.solve_dpc_problem and included in logs.
         """
-        VehicleDPC_plan_log = {} #creating empty log for data_logger()
         reference_trajectory = self.pad_reference_trajectory(reference_trajectory, self.output_dim)
         self.ref_path = deepcopy(reference_trajectory)
 
@@ -271,8 +268,6 @@ class VehicleDPC:
             self.debug_plot(self.ref_path, initial_inputs, initial_outputs,
                             inputs, outputs, self.output_dim,
                             sim_step=ctrl_step, sim_time=sim_time)
-        if self.data_logger:
-            self.data_logger.stats_log(VehicleDPC_plan_log) #saving the logged results
         return accl, steer, x, y, v,yaw
 
     def deques_to_padded_array(deques, pad_value=0.0):

@@ -6,6 +6,7 @@ from typing import List
 from collections import deque
 
 import numpy as np
+from experiment_logging.experiment_logger import ExperimentLogger
 import rclpy
 from rclpy.node import Node
 from omegaconf import DictConfig, OmegaConf
@@ -99,7 +100,8 @@ class DPCServiceNode(Node):
             yaw_arrow_stride=int(getattr(self._cfg.experiment, "yaw_arrow_stride", 25)),
             yaw_arrow_length=float(getattr(self._cfg.experiment, "yaw_arrow_length", 0.4)),
         )
-        self._dpc = VehicleDPC(data=self._data, cfg=self._cfg, data_logger=self._data_logger)
+        self._logger = ExperimentLogger()
+        self._dpc = VehicleDPC(data=self._data, cfg=self._cfg, data_logger=self._logger)
 
         # Initialize history buffers (like VehicleDPCEval)
         ctrl = self._cfg.controller
@@ -347,6 +349,8 @@ def main():
     try:
         rclpy.spin(node)
     finally:
+        log = node._logger.finalize(context=OmegaConf.to_container(cfg, resolve=True))
+        log.save("dpc_run.npz")
         node.destroy_node()
         rclpy.shutdown()
 
