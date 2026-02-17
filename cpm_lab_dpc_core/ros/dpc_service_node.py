@@ -90,9 +90,10 @@ class DPCServiceNode(Node):
 
         # Load dataset and initialize DPC
         self._data = TrajectoryDataset(self._cfg)
+        output_dir = os.path.join(os.getcwd(), "outputs")
         self._data_logger = DataLogger(
             logging_freq_hz=float(getattr(self._cfg.experiment, "control_freq_hz", 100.0)),
-            output_folder=str("/home/parallels/outputs"),
+            output_folder=str(output_dir),
             duration_sec=float(getattr(self._cfg.experiment, "duration_sec", 50.0)),
             plot_yaw_arrows=bool(getattr(self._cfg.experiment, "plot_yaw_arrows", False)),
             yaw_arrow_stride=int(getattr(self._cfg.experiment, "yaw_arrow_stride", 25)),
@@ -118,6 +119,11 @@ class DPCServiceNode(Node):
         self.get_logger().info(
             f"Initialization horizon: {self._init_h}, Prediction horizon: {self._pred_h}"
         )
+
+    def _advance_history(self, y_k: np.ndarray, accl: float = 0.0, delta: float = 0.0) -> None:
+        self._y_hist.append(y_k)
+        self._u_hist.append(np.array([float(accl), float(delta)], dtype=float))
+        self._ctrl_step += 1
 
     def _handle(self, req: ComputeControlCommand.Request, res: ComputeControlCommand.Response):
         # Defaults (safe)
@@ -208,6 +214,7 @@ class DPCServiceNode(Node):
                     "Reference starts in the future (insufficient past context). Rejecting.",
                     throttle_duration_sec=1.0,
                 )
+                self._advance_history(y_k, accl=0.0, delta=0.0)
                 return res
 
             if t_max < t_end:
@@ -215,6 +222,7 @@ class DPCServiceNode(Node):
                     "Reference does not cover full prediction horizon. Rejecting.",
                     throttle_duration_sec=1.0,
                 )
+                self._advance_history(y_k, accl=0.0, delta=0.0)
                 return res
 
             # Interpolate reference at pred_h points into the future
@@ -243,6 +251,7 @@ class DPCServiceNode(Node):
                         f"Target time {t_target} outside reference window [{t_min}, {t_max}]. Rejecting.",
                         throttle_duration_sec=1.0,
                     )
+                    self._advance_history(y_k, accl=0.0, delta=0.0)
                     return res
 
                 # Linear interpolation between start and end
@@ -274,11 +283,6 @@ class DPCServiceNode(Node):
             # Build reference trajectory: shape (4, pred_h) = [x; y; speed; yaw]
             ref_traj = np.array([ref_x_interp, ref_y_interp, ref_v_interp, ref_yaw_interp], dtype=float)
 
-            self.get_logger().info(
-                f"DPC input shapes: U0={U0.shape}, Y0={Y0.shape}, ref={ref_traj.shape}",
-                throttle_duration_sec=5.0
-            )
-
             # Call DPC planner
             accl_seq, delta_seq, pred_x, pred_y, *_ = self._dpc.plan(
                 initial_inputs=U0,
@@ -293,16 +297,13 @@ class DPCServiceNode(Node):
             delta = float(np.asarray(delta_seq).reshape(-1)[0])
 
             # Update history
-            self._y_hist.append(y_k)
-            u_k = np.array([accl, delta], dtype=float)
-            self._u_hist.append(u_k)
-
-            self._ctrl_step += 1
+            self._advance_history(y_k, accl=accl, delta=delta)
 
         except Exception as e:
             self.get_logger().error(f"DPC plan() threw exception: {e}", throttle_duration_sec=1.0)
             import traceback
             self.get_logger().error(traceback.format_exc())
+            self._advance_history(y_k, accl=0.0, delta=0.0)
             return res
 
         # Sanity check outputs
@@ -324,9 +325,8 @@ def main():
     import experiment
     config_dir = os.path.join(os.path.dirname(experiment.__file__), "config")
 
-    # Absolute path to your data
-    dpc_repo_root = "/home/parallels/dev/ros2-workspace-lab/src/high-level-controller/cpm_lab_dpc_core"
-    data_dir = os.path.join(dpc_repo_root, "data/vehicle")
+    data_dir = os.path.join(
+        os.getcwd(), "src/high-level-controller/cpm_lab_dpc_core/data/vehicle")
 
     print(f"Loading Hydra config from: {config_dir}")
     print(f"Using data directory: {data_dir}")

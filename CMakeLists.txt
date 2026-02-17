@@ -18,7 +18,7 @@ install(DIRECTORY
   reference
   experiment
   data
-  DESTINATION lib/python3.10/site-packages
+  DESTINATION ${PYTHON_INSTALL_DIR}
   PATTERN "*.pyc" EXCLUDE
   PATTERN "__pycache__" EXCLUDE
   PATTERN "*.egg-info" EXCLUDE
