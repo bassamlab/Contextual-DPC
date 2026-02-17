@@ -44,14 +44,51 @@ class ExperimentLogger:
         self,
         *,
         t: float,
-        # TODO: add DPC-specific fields here
+        initial_inputs: Optional[np.ndarray] = None,
+        initial_outputs: Optional[np.ndarray] = None,
+        future_inputs: Optional[np.ndarray] = None,
+        future_outputs: Optional[np.ndarray] = None,
+        trajectory_weights: Optional[np.ndarray] = None,
+        input_matrix_past: Optional[np.ndarray] = None,
+        input_matrix_future: Optional[np.ndarray] = None,
+        output_matrix_past: Optional[np.ndarray] = None,
+        output_matrix_future: Optional[np.ndarray] = None,
+        input_slack_past: Optional[np.ndarray] = None,
+        input_slack_future: Optional[np.ndarray] = None,
+        output_slack_past: Optional[np.ndarray] = None,
+        output_slack_future: Optional[np.ndarray] = None,
     ) -> None:
         if self._dpc_buf is None:
             self._dpc_buf = {
                 "time": [],
-                # TODO: add DPC-specific fields here
+                "initial_inputs": [],
+                "initial_outputs": [],
+                "future_inputs": [],
+                "future_outputs": [],
+                "trajectory_weights": [],
+                "input_matrix_past": [],
+                "input_matrix_future": [],
+                "output_matrix_past": [],
+                "output_matrix_future": [],
+                "input_slack_past": [],
+                "input_slack_future": [],
+                "output_slack_past": [],
+                "output_slack_future": [],
             }
         self._dpc_buf["time"].append(t)
+        self._dpc_buf["initial_inputs"].append(initial_inputs)
+        self._dpc_buf["initial_outputs"].append(initial_outputs)
+        self._dpc_buf["future_inputs"].append(future_inputs)
+        self._dpc_buf["future_outputs"].append(future_outputs)
+        self._dpc_buf["trajectory_weights"].append(trajectory_weights)
+        self._dpc_buf["input_matrix_past"].append(input_matrix_past)
+        self._dpc_buf["input_matrix_future"].append(input_matrix_future)
+        self._dpc_buf["output_matrix_past"].append(output_matrix_past)
+        self._dpc_buf["output_matrix_future"].append(output_matrix_future)
+        self._dpc_buf["input_slack_past"].append(input_slack_past)
+        self._dpc_buf["input_slack_future"].append(input_slack_future)
+        self._dpc_buf["output_slack_past"].append(output_slack_past)
+        self._dpc_buf["output_slack_future"].append(output_slack_future)
 
     # ------------------------------------------------------------------
     # Properties
@@ -89,7 +126,19 @@ class ExperimentLogger:
             buf = self._dpc_buf
             dpc_arrays = dict(
                 time=np.asarray(buf["time"]),
-                # TODO: add DPC-specific fields here
+                initial_inputs=_opt(buf["initial_inputs"]),
+                initial_outputs=_opt(buf["initial_outputs"]),
+                future_inputs=_opt(buf["future_inputs"]),
+                future_outputs=_opt(buf["future_outputs"]),
+                trajectory_weights=_opt(buf["trajectory_weights"]),
+                input_matrix_past=_opt(buf["input_matrix_past"]),
+                input_matrix_future=_opt(buf["input_matrix_future"]),
+                output_matrix_past=_opt(buf["output_matrix_past"]),
+                output_matrix_future=_opt(buf["output_matrix_future"]),
+                input_slack_past=_opt(buf["input_slack_past"]),
+                input_slack_future=_opt(buf["input_slack_future"]),
+                output_slack_past=_opt(buf["output_slack_past"]),
+                output_slack_future=_opt(buf["output_slack_future"]),
             )
 
         self._log = ExperimentLog(
