@@ -1,29 +1,23 @@
 from typing import Optional
-
 import numpy as np
-from pathlib import Path
-
 from experiment_logging.experiment_log import ExperimentLog
 
 
 class ExperimentLogger:
+
     def __init__(self):
         self.reset()
 
     def reset(self) -> None:
-        self._buf = {
-            "time": [],
-            "state": [],
-            "input": [],
-            "reference": [],
-            "output": [],
-            "input_rate": [],
-            "slack": [],
-            "trajectory_weights": [],
-        }
+        self._experiment_buf = None
+        self._dpc_buf = None
         self._log = None
 
-    def log_step(
+    # ------------------------------------------------------------------
+    # Logging
+    # ------------------------------------------------------------------
+
+    def log_experiment_step(
         self,
         *,
         t: float,
@@ -31,33 +25,76 @@ class ExperimentLogger:
         input: np.ndarray,
         reference: Optional[np.ndarray] = None,
         output: Optional[np.ndarray] = None,
-        input_rate: Optional[np.ndarray] = None,
-        slack: Optional[np.ndarray] = None,
-        trajectory_weights: Optional[np.ndarray] = None,
     ) -> None:
-        self._buf["time"].append(t)
-        self._buf["state"].append(state)
-        self._buf["input"].append(input)
-        self._buf["reference"].append(reference)
-        self._buf["output"].append(output)
-        self._buf["input_rate"].append(input_rate)
-        self._buf["slack"].append(slack)
-        self._buf["trajectory_weights"].append(trajectory_weights)
+        if self._experiment_buf is None:
+            self._experiment_buf = {
+                "time": [],
+                "state": [],
+                "input": [],
+                "reference": [],
+                "output": [],
+            }
+        self._experiment_buf["time"].append(t)
+        self._experiment_buf["state"].append(state)
+        self._experiment_buf["input"].append(input)
+        self._experiment_buf["reference"].append(reference)
+        self._experiment_buf["output"].append(output)
+
+    def log_dpc_step(
+        self,
+        *,
+        t: float,
+        # TODO: add DPC-specific fields here
+    ) -> None:
+        if self._dpc_buf is None:
+            self._dpc_buf = {
+                "time": [],
+                # TODO: add DPC-specific fields here
+            }
+        self._dpc_buf["time"].append(t)
+
+    # ------------------------------------------------------------------
+    # Properties
+    # ------------------------------------------------------------------
+
+    @property
+    def has_experiment_steps(self) -> bool:
+        return self._experiment_buf is not None
+
+    @property
+    def has_dpc_steps(self) -> bool:
+        return self._dpc_buf is not None
+
+    # ------------------------------------------------------------------
+    # Finalize
+    # ------------------------------------------------------------------
 
     def finalize(self, context: dict) -> ExperimentLog:
         def _opt(arr):
             return None if all(v is None for v in arr) else np.asarray(arr)
 
+        experiment_arrays = None
+        if self.has_experiment_steps:
+            buf = self._experiment_buf
+            experiment_arrays = dict(
+                time=np.asarray(buf["time"]),
+                state=np.asarray(buf["state"]),
+                input=np.asarray(buf["input"]),
+                reference=_opt(buf["reference"]),
+                output=_opt(buf["output"]),
+            )
+
+        dpc_arrays = None
+        if self.has_dpc_steps:
+            buf = self._dpc_buf
+            dpc_arrays = dict(
+                time=np.asarray(buf["time"]),
+                # TODO: add DPC-specific fields here
+            )
+
         self._log = ExperimentLog(
-            time=np.asarray(self._buf["time"]),
-            state=np.asarray(self._buf["state"]),
-            input=np.asarray(self._buf["input"]),
-            reference=_opt(self._buf["reference"]),
-            output=_opt(self._buf["output"]),
-            input_rate=_opt(self._buf["input_rate"]),
-            slack=_opt(self._buf["slack"]),
-            trajectory_weights=_opt(self._buf["trajectory_weights"]),
+            experiment=experiment_arrays,
+            dpc=dpc_arrays,
             context=context,
         )
         return self._log
-

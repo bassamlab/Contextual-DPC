@@ -331,7 +331,7 @@ class BaseVehicleExperiment:
             control=control,
             extra_data=None,
         )
-        self.experiment_logger.log_step(
+        self.experiment_logger.log_experiment_step(
             t=timestamp_s,
             state=state,
             input=control,
