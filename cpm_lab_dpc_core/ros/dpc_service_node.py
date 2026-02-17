@@ -100,8 +100,8 @@ class DPCServiceNode(Node):
             yaw_arrow_stride=int(getattr(self._cfg.experiment, "yaw_arrow_stride", 25)),
             yaw_arrow_length=float(getattr(self._cfg.experiment, "yaw_arrow_length", 0.4)),
         )
-        self._logger = ExperimentLogger()
-        self._dpc = VehicleDPC(data=self._data, cfg=self._cfg, data_logger=self._logger)
+        self.dpc_logger = ExperimentLogger()
+        self._dpc = VehicleDPC(data=self._data, cfg=self._cfg, data_logger=self.dpc_logger)
 
         # Initialize history buffers (like VehicleDPCEval)
         ctrl = self._cfg.controller
@@ -348,11 +348,14 @@ def main():
 
     try:
         rclpy.spin(node)
+    except KeyboardInterrupt:
+        pass  # expected on Ctrl+C, don't let it propagate
     finally:
-        log = node._logger.finalize(context=OmegaConf.to_container(cfg, resolve=True))
+        log = node.dpc_logger.finalize(context=OmegaConf.to_container(cfg, resolve=True))
         log.save("dpc_run.npz")
         node.destroy_node()
-        rclpy.shutdown()
+        if rclpy.ok():
+            rclpy.shutdown()
 
 
 if __name__ == "__main__":

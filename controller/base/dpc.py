@@ -392,6 +392,7 @@ class DPC:
             t=sim_time if sim_time is not None else time.time(),
             initial_inputs=self.initial_inputs.value,
             initial_outputs=self.initial_outputs.value,
+            reference_trajectory=self.reference_trajectory.value,
             future_inputs=self.future_inputs.value,
             future_outputs=self.future_outputs.value,
             trajectory_weights=self.trajectory_weights.value,

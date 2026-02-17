@@ -17,6 +17,7 @@ install(DIRECTORY
   util
   reference
   experiment
+  experiment_logging
   data
   DESTINATION ${PYTHON_INSTALL_DIR}
   PATTERN "*.pyc" EXCLUDE
