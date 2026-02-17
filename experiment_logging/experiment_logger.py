@@ -46,7 +46,7 @@ class ExperimentLogger:
         t: float,
         initial_inputs: Optional[np.ndarray] = None,
         initial_outputs: Optional[np.ndarray] = None,
-        reference: Optional[np.ndarray] = None,
+        reference_trajectory: Optional[np.ndarray] = None,
         future_inputs: Optional[np.ndarray] = None,
         future_outputs: Optional[np.ndarray] = None,
         trajectory_weights: Optional[np.ndarray] = None,
@@ -64,7 +64,7 @@ class ExperimentLogger:
                 "time": [],
                 "initial_inputs": [],
                 "initial_outputs": [],
-                "reference": [],
+                "reference_trajectory": [],
                 "future_inputs": [],
                 "future_outputs": [],
                 "trajectory_weights": [],
@@ -80,7 +80,7 @@ class ExperimentLogger:
         self._dpc_buf["time"].append(t)
         self._dpc_buf["initial_inputs"].append(initial_inputs)
         self._dpc_buf["initial_outputs"].append(initial_outputs)
-        self._dpc_buf["reference"].append(reference)
+        self._dpc_buf["reference_trajectory"].append(reference_trajectory)
         self._dpc_buf["future_inputs"].append(future_inputs)
         self._dpc_buf["future_outputs"].append(future_outputs)
         self._dpc_buf["trajectory_weights"].append(trajectory_weights)
@@ -131,7 +131,7 @@ class ExperimentLogger:
                 time=np.asarray(buf["time"]),
                 initial_inputs=_opt(buf["initial_inputs"]),
                 initial_outputs=_opt(buf["initial_outputs"]),
-                reference=_opt(buf["reference"]),
+                reference_trajectory=_opt(buf["reference_trajectory"]),
                 future_inputs=_opt(buf["future_inputs"]),
                 future_outputs=_opt(buf["future_outputs"]),
                 trajectory_weights=_opt(buf["trajectory_weights"]),
