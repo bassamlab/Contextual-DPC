@@ -256,16 +256,15 @@ class DPCServiceNode(Node):
                     self._advance_history(y_k, accl=0.0, delta=0.0)
                     return res
 
-                # Linear interpolation between start and end
-                t_start = t[start_idx]
-                t_end = t[end_idx]
+                seg_t_start = t[start_idx]
+                seg_t_end = t[end_idx]
 
-                if abs(t_end - t_start) < 1e-6:
-                    t_end = t_start + 1e-6
+                if abs(seg_t_end - seg_t_start) < 1e-6:
+                    seg_t_end = seg_t_start + 1e-6
 
                 interp = _hermite_interpolate(
-                    t_start=t_start,
-                    t_end=t_end,
+                    t_start=seg_t_start,
+                    t_end=seg_t_end,
                     t_target=t_target,
                     x_start=rx[start_idx],
                     y_start=ry[start_idx],
