@@ -3,7 +3,7 @@ alignment:
   method: pose
 
 normalization:
-  enabled: true
+  enabled: false
   method: z_score
 
 online_trajectory_update:

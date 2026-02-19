@@ -163,7 +163,7 @@ class LogReplayer:
         artists["yaw_pred"] = self._yaw_quiver(ax, out_xy, pred_yaw, stride=pred_stride, L=L)
 
         # --- axis limits & title ---
-        lim = 20.0
+        lim = 2.0
         ax.set_xlim(ini_xy[-1, 0] - lim, ini_xy[-1, 0] + lim)
         ax.set_ylim(ini_xy[-1, 1] - lim, ini_xy[-1, 1] + lim)
 
