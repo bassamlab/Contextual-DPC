@@ -400,6 +400,10 @@ class DPC:
             input_matrix_future=self.input_matrix_future.value,
             output_matrix_past=self.output_matrix_past.value,
             output_matrix_future=self.output_matrix_future.value,
+            input_slack_past=self.input_slack_past.value,
+            input_slack_future=self.input_slack_future.value,
+            output_slack_past=self.output_slack_past.value,
+            output_slack_future=self.output_slack_future.value,
         )
 
         return (
