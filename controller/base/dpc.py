@@ -337,9 +337,9 @@ class DPC:
         self.initial_outputs.value = initial_outputs
 
         # Diagnostic + logging
-        is_solvable = self.diagnostic_assessment()
-        self.log.debug("Solving DPC problem (prepare inputs/params)", extra=deepcopy(is_solvable))
-        DPC_plan_log['[DPC]_solve-ability'] = is_solvable
+        #is_solvable = self.diagnostic_assessment()
+        #self.log.debug("Solving DPC problem (prepare inputs/params)", extra=deepcopy(is_solvable))
+        #DPC_plan_log['[DPC]_solve-ability'] = is_solvable
 
         # Offline data sampling if enabled
         if ctrl.path_sampling.online_sampling:
@@ -353,10 +353,22 @@ class DPC:
                 initial_outputs=np.matrix.flatten(self.initial_outputs.value, order="F"),
                 reference_future=np.matrix.flatten(self.reference_trajectory.value, order="F"),
             )
-            DPC_plan_log['[DPC]_online_sampling_solve-ability'] = self.diagnostic_assessment()
+#            DPC_plan_log['[DPC]_online_sampling_solve-ability'] = self.diagnostic_assessment()
 
         # Single solve (captures stdout/stderr); verbosity controlled by config
-        primary_result = self._solve_with_capture(solver_kwargs={"warm_start": True, "ignore_dpp": True})
+        primary_result = self._solve_with_capture(
+            solver_kwargs={
+                "warm_start": True,
+                "ignore_dpp": True,
+                "eps_abs": 1e-3,
+                "eps_rel": 1e-3,
+                "max_iter": 1500,
+                "polish": False,
+                "check_termination": 25,
+                "adaptive_rho": True,
+            }
+        )
+
 
         # Log captured text and time for primary attempt
         self.log.debug("Captured CVXPY output (primary solve)",
