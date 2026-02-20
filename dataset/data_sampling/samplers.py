@@ -499,14 +499,16 @@ def _euclidean_distance_weighted(
     diffs_y_f = (output_matrix_future - output_reference[:, None]) * output_weights[:, None]
     dists_y_f = np.linalg.norm(diffs_y_f, axis=0)
 
+    # combine inputs and outputs
+    dists_past = dists_u_p + dists_y_p
+    dists_future = dists_u_f + dists_y_f
+
     # z-score normalize each component
     eps = 1e-12
-    dists_u_p_norm = (dists_u_p - np.mean(dists_u_p)) / (np.std(dists_u_p) + eps)
-    dists_y_p_norm = (dists_y_p - np.mean(dists_y_p)) / (np.std(dists_y_p) + eps)
-    dists_u_f_norm = (dists_u_f - np.mean(dists_u_f)) / (np.std(dists_u_f) + eps)
-    dists_y_f_norm = (dists_y_f - np.mean(dists_y_f)) / (np.std(dists_y_f) + eps)
+    dists_past_norm = (dists_past - np.mean(dists_past)) / (np.std(dists_past) + eps)
+    dists_future_norm = (dists_future - np.mean(dists_future)) / (np.std(dists_future) + eps)
 
-    dists = dists_u_p_norm + dists_y_p_norm + dists_u_f_norm + dists_y_f_norm
+    dists = dists_past_norm + dists_future_norm
 
     log.debug(
         "_default_stacked_distance: N=%d mean=%.4f std=%.4f min=%.4f max=%.4f",
@@ -705,9 +707,16 @@ def contextual_sampling(
         debug=debug,
     )
 
+    temperature = 1.0
+    probabilities = np.exp(-dists / (temperature + 1e-12))
+    probabilities /= np.sum(probabilities)
+
+    rng = np.random.default_rng(seed)
+    
     # choose smallest distances (closest to current / reference)
-    indices = np.argsort(dists)[:num_samples]
-    indices = np.sort(indices)
+    #indices = np.argsort(dists)[:num_samples]
+    #indices = np.sort(indices)
+    indices = rng.choice(dists.shape[0], size=num_samples, replace=False, p=probabilities)
 
     if debug and outdir is not None:
         distances = dists.copy()
