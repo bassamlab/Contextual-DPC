@@ -488,10 +488,10 @@ class DPC:
                 np.isinf(self.output_matrix_past.value))
 
             # --- Rank and condition number (always run) ---
-            result["input_matrix_past_rank"] = np.linalg.matrix_rank(self.input_matrix_past.value)
-            result["output_matrix_past_rank"] = np.linalg.matrix_rank(self.output_matrix_past.value)
-            result["input_matrix_past_cond"] = np.linalg.cond(self.input_matrix_past.value)
-            result["output_matrix_past_cond"] = np.linalg.cond(self.output_matrix_past.value)
+#            result["input_matrix_past_rank"] = np.linalg.matrix_rank(self.input_matrix_past.value)
+#            result["output_matrix_past_rank"] = np.linalg.matrix_rank(self.output_matrix_past.value)
+#            result["input_matrix_past_cond"] = np.linalg.cond(self.input_matrix_past.value)
+#            result["output_matrix_past_cond"] = np.linalg.cond(self.output_matrix_past.value)
 
             # --- SVD singular values for near rank-deficiency (debug only) ---
             if self.config.controller.debug_matrix_rank:
