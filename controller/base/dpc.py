@@ -233,8 +233,8 @@ class DPC:
             self.input_matrix_past @ self.trajectory_weights == cvxpy.vec(self.initial_inputs) + cvxpy.vec(self.input_slack_past),
             self.output_matrix_past @ self.trajectory_weights
             == cvxpy.vec(self.initial_outputs) + cvxpy.vec(self.output_slack_past),
-            self.input_matrix_future @ self.trajectory_weights == cvxpy.vec(self.future_inputs)+ cvxpy.vec(self.input_slack_future),
-            self.output_matrix_future @ self.trajectory_weights == cvxpy.vec(self.future_outputs)+ cvxpy.vec(self.output_slack_future),
+            self.input_matrix_future @ self.trajectory_weights == cvxpy.vec(self.future_inputs), #+ cvxpy.vec(self.input_slack_future),
+            self.output_matrix_future @ self.trajectory_weights == cvxpy.vec(self.future_outputs) #+ cvxpy.vec(self.output_slack_future),
         ]
         constraints += [cvxpy.sum(self.trajectory_weights) == 1]
         #constraints += [self.trajectory_weights >= 0]
