@@ -192,6 +192,14 @@ class TrajectoryDataset:
             else:
                 viz_once = bool(getattr(pconf, "visualize_once", False))
 
+        # extract optional seed (used by stochastic samplers)
+        seed = None
+        if pconf is not None:
+            if isinstance(pconf, dict):
+                seed = pconf.get("seed", None)
+            else:
+                seed = getattr(pconf, "seed", None)
+
         # extract other path sampling params (distribution, percentile_scale, clip_percentiles, seed)
         path_kwargs = {}
         if (method or "").lower() in ("path", "path-distance"):
@@ -200,7 +208,6 @@ class TrajectoryDataset:
                 distribution_params = {}
                 percentile_scale = 50.0
                 clip_percentiles = None
-                seed = None
             else:
                 if isinstance(pconf, dict):
                     distribution_name = pconf.get("distribution", {}).get("name", "gaussian")
@@ -210,7 +217,6 @@ class TrajectoryDataset:
                     clip_upper = pconf.get("clip_upper", None)
                     clip_percentiles = (clip_lower,
                                         clip_upper) if clip_lower is not None and clip_upper is not None else None
-                    seed = pconf.get("seed", None)
                 else:
                     distribution_name = getattr(getattr(pconf, "distribution", {}), "name", None) or getattr(pconf,
                                                                                                              "distribution",
@@ -227,7 +233,6 @@ class TrajectoryDataset:
                     clip_upper = getattr(pconf, "clip_upper", None)
                     clip_percentiles = (clip_lower,
                                         clip_upper) if clip_lower is not None and clip_upper is not None else None
-                    seed = getattr(pconf, "seed", None)
 
             spread_func = get_spread_func(distribution_name, **(distribution_params or {}))
             path_kwargs = dict(
@@ -250,6 +255,7 @@ class TrajectoryDataset:
                 debug=debug,
                 outdir=outdir,
                 viz_once=viz_once,
+                seed=seed,
             )
         elif method_lower == "leverage":
             selected_indices = deterministic_leverage_score_sampling(

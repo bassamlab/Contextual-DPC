@@ -528,6 +528,7 @@ def random_sampling(
     debug: bool = False,
     outdir: Optional[str] = None,
     viz_once: bool = False,
+    seed: Optional[int] = None,
 ) -> NDArray[np.int_]:
     stacked = _vstack_if_needed(
         full_input_matrix_past,
@@ -538,7 +539,8 @@ def random_sampling(
     num_cols = stacked.shape[1]
     if num_columns_to_sample > num_cols:
         raise ValueError("num_columns_to_sample cannot exceed available columns.")
-    selected = np.random.choice(num_cols, size=num_columns_to_sample, replace=False)
+    rng = np.random.default_rng(seed) if seed is not None else np.random.default_rng()
+    selected = rng.choice(num_cols, size=num_columns_to_sample, replace=False)
     selected = np.sort(selected)
 
     if debug and outdir is not None:
@@ -669,6 +671,7 @@ def contextual_sampling(
     output_weight_matrix: Optional[NDArray[np.float64]] = None,
     input_weight_matrix: Optional[NDArray[np.float64]] = None,
     distance_func: Optional[Callable[..., NDArray[np.float64]]] = None,
+    seed: Optional[int] = 0,
     debug: bool = False,
     outdir: Optional[str] = None,
     viz_once: bool = False,
