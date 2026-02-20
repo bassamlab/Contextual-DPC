@@ -50,6 +50,8 @@ class LogReplayer:
             "reference_trajectory": _get("reference_trajectory"),
             "future_inputs":        _get("future_inputs"),
             "future_outputs":       _get("future_outputs"),
+            "output_slack_past":    _get("output_slack_past"),
+            "output_slack_future":  _get("output_slack_future"),
             "output_matrix_past":   _get("output_matrix_past"),
             "output_matrix_future": _get("output_matrix_future"),
         }
@@ -69,6 +71,8 @@ class LogReplayer:
         init_line,  = ax.plot([], [], "g.-",  label="initial outputs")
         ref_line,   = ax.plot([], [], "b.-",  label="reference")
         pred_line,  = ax.plot([], [], "r.-",  label="predicted outputs")
+        init_ws_line, = ax.plot([], [], "g--", alpha=0.9, label="initial outputs (+slack)")
+        pred_ws_line, = ax.plot([], [], "r--", alpha=0.9, label="predicted outputs (+slack)")
 
         ax.legend()
         ax.set_xlabel("x [m]")
@@ -79,6 +83,8 @@ class LogReplayer:
             "init": init_line,
             "ref":  ref_line,
             "pred": pred_line,
+            "init_ws": init_ws_line,
+            "pred_ws": pred_ws_line,
             "past": [],
             "fut":  [],
             "yaw_ref":  [],
@@ -108,8 +114,24 @@ class LogReplayer:
         num_outputs = self._num_outputs
 
         ref = np.asarray(s["reference_trajectory"])   # (num_outputs, T)
-        ini = np.asarray(s["initial_outputs"])         # (num_outputs, T)
-        out = np.asarray(s["future_outputs"])          # (num_outputs, T)
+        ini = np.asarray(s["initial_outputs"])        # (num_outputs, T)
+        out = np.asarray(s["future_outputs"])         # (num_outputs, T)
+        ini_slack = s.get("output_slack_past")
+        out_slack = s.get("output_slack_future")
+
+        def _reshape_output_block(v):
+            if v is None:
+                return None
+            a = np.asarray(v)
+            if a.ndim == 2 and a.shape[0] == num_outputs:
+                return a
+            flat = a.reshape(-1, order="F")
+            if flat.size % num_outputs != 0:
+                return None
+            return flat.reshape((num_outputs, flat.size // num_outputs), order="F")
+
+        ini_slack = _reshape_output_block(ini_slack)
+        out_slack = _reshape_output_block(out_slack)
 
         ini_xy = ini[0:2, :].T
         out_xy = out[0:2, :].T
@@ -118,6 +140,20 @@ class LogReplayer:
         artists["init"].set_data(ini_xy[:, 0], ini_xy[:, 1])
         artists["ref"].set_data(ref_xy[:, 0], ref_xy[:, 1])
         artists["pred"].set_data(out_xy[:, 0], out_xy[:, 1])
+
+        if ini_slack is not None and ini_slack.shape == ini.shape:
+            ini_ws = ini + ini_slack
+            ini_ws_xy = ini_ws[0:2, :].T
+            artists["init_ws"].set_data(ini_ws_xy[:, 0], ini_ws_xy[:, 1])
+        else:
+            artists["init_ws"].set_data([], [])
+
+        if out_slack is not None and out_slack.shape == out.shape:
+            out_ws = out + out_slack
+            out_ws_xy = out_ws[0:2, :].T
+            artists["pred_ws"].set_data(out_ws_xy[:, 0], out_ws_xy[:, 1])
+        else:
+            artists["pred_ws"].set_data([], [])
 
         # --- clear old sample lines ---
         for ln in artists["past"]:
