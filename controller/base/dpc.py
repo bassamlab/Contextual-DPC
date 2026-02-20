@@ -199,9 +199,13 @@ class DPC:
                           })
 
         # slack weights
-        trajectory_weight_penalty = ctrl.lambda_g
-        output_slack_penalty = ctrl.lambda_sigma
-        input_slack_penalty = ctrl.lambda_sigma
+        self.lambda_g_param = cvxpy.Parameter(nonneg=True)
+        self.lambda_g_param.value = ctrl.lambda_g
+        self.lambda_sigma_param = cvxpy.Parameter(nonneg=True)
+        self.lambda_sigma_param.value = ctrl.lambda_sigma
+        trajectory_weight_penalty = self.lambda_g_param
+        output_slack_penalty = self.lambda_sigma_param
+        input_slack_penalty = self.lambda_sigma_param
 
         # setting objective
         objective += cvxpy.quad_form(cvxpy.vec(self.future_inputs), R_block)
@@ -335,6 +339,13 @@ class DPC:
         self.reference_trajectory.value = reference_trajectory
         self.initial_inputs.value = initial_inputs
         self.initial_outputs.value = initial_outputs
+
+        #ref_distance = np.linalg.norm(reference_trajectory[:,0] - initial_outputs[:, -1])
+        #expected_distance = np.linalg.norm(initial_outputs[:, -2] - initial_outputs[:, -1])
+        #alpha = 1/expected_distance if expected_distance > 1e-1 else 10.0
+        #scale = 1.0 + alpha * ref_distance
+        #self.lambda_g_param.value = ctrl.lambda_g * scale
+        #self.lambda_sigma_param.value = ctrl.lambda_sigma * scale
 
         # Diagnostic + logging
         #is_solvable = self.diagnostic_assessment()
