@@ -223,20 +223,19 @@ class DPC:
         objective += ctrl.num_traj * input_slack_penalty * cvxpy.quad_form(
             cvxpy.vec(self.input_slack_past), np.diag(np.ones(ctrl.num_inputs * ctrl.initialization_horizon))
         )
-        objective += ctrl.num_traj * output_slack_penalty * cvxpy.quad_form(
-            cvxpy.vec(self.output_slack_future),
-            np.diag(np.ones(self.output_dim * ctrl.prediction_horizon)),
-        )
-        objective += ctrl.num_traj * input_slack_penalty * cvxpy.quad_form(
-            cvxpy.vec(self.input_slack_future), np.diag(np.ones(ctrl.num_inputs * ctrl.prediction_horizon))
-        )
+        #objective += ctrl.num_traj * output_slack_penalty * cvxpy.quad_form(
+        #    cvxpy.vec(self.output_slack_future),
+        #    np.diag(np.ones(self.output_dim * ctrl.prediction_horizon)),
+        #)
+        #objective += ctrl.num_traj * input_slack_penalty * cvxpy.quad_form(
+        #    cvxpy.vec(self.input_slack_future), np.diag(np.ones(ctrl.num_inputs * ctrl.prediction_horizon))
+        #
 
         # setting constraints
         constraints = []  # Create constraints array
         constraints += [
-            self.input_matrix_past @ self.trajectory_weights == cvxpy.vec(self.initial_inputs), #+ cvxpy.vec(self.input_slack_past),
-            self.output_matrix_past @ self.trajectory_weights
-            == cvxpy.vec(self.initial_outputs) + cvxpy.vec(self.output_slack_past),
+            self.input_matrix_past @ self.trajectory_weights == cvxpy.vec(self.initial_inputs) + cvxpy.vec(self.input_slack_past),
+            self.output_matrix_past @ self.trajectory_weights == cvxpy.vec(self.initial_outputs) + cvxpy.vec(self.output_slack_past),
             self.input_matrix_future @ self.trajectory_weights == cvxpy.vec(self.future_inputs), #+ cvxpy.vec(self.input_slack_future),
             self.output_matrix_future @ self.trajectory_weights == cvxpy.vec(self.future_outputs) #+ cvxpy.vec(self.output_slack_future),
         ]
@@ -371,10 +370,10 @@ class DPC:
             solver_kwargs={
                 "warm_start": False,
                 "ignore_dpp": True,
-                "eps_abs": 1e-3,
-                "eps_rel": 1e-3,
-                "max_iter": 1500,
-                "polish": False,
+                "eps_abs": 1e-6,
+                "eps_rel": 1e-6,
+                "max_iter": 10000,
+                "polish": True,
                 "check_termination": 25,
                 "adaptive_rho": True,
             }
@@ -395,21 +394,24 @@ class DPC:
                                   primary_result["cvx_text"])
             DPC_plan_log['[DPC]_solution_type'] = 'exception'
             # Re-raise to preserve behavior of the original code
-            primary_result["exception"]
+            raise primary_result["exception"]
 
-        # Inspect status and return solution or fallback without any retry
-        if getattr(self.dpc_problem, "status", None) in (cvxpy.OPTIMAL, cvxpy.OPTIMAL_INACCURATE):
+        # Strict success criterion: only OPTIMAL is accepted.
+        status = getattr(self.dpc_problem, "status", None)
+        if status == cvxpy.OPTIMAL:
             # Successful/usable solution
             future_inputs, future_outputs, trajectory_weights, output_matrix_past, output_matrix_future = self._extract_solution()
             DPC_plan_log['[DPC]_solution_type'] = 'optimal'
             self.log.debug("DPC solver returned optimal result",
                               extra={"status": self.dpc_problem.status, "sim_step": sim_step, "sim_time": sim_time})
         else:
-            # Non-optimal result -> no retry, return fallback
             DPC_plan_log['[DPC]_solution_type'] = 'non-optimal'
-            self.log.warning("DPC solver status not optimal",
-                                extra={"status": self.dpc_problem.status, "sim_step": sim_step, "sim_time": sim_time})
-            return None, None, None, None, None
+            msg = (
+                f"DPC solver did not return OPTIMAL (status={status}). "
+                f"sim_step={sim_step}, sim_time={sim_time}"
+            )
+            self.log.error(msg, extra={"status": status, "sim_step": sim_step, "sim_time": sim_time})
+            raise RuntimeError(msg)
 
         self.data_logger.log_dpc_step(
             t=sim_time if sim_time is not None else time.time(),
