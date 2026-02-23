@@ -234,7 +234,7 @@ class DPC:
         # setting constraints
         constraints = []  # Create constraints array
         constraints += [
-            self.input_matrix_past @ self.trajectory_weights == cvxpy.vec(self.initial_inputs) + cvxpy.vec(self.input_slack_past),
+            self.input_matrix_past @ self.trajectory_weights == cvxpy.vec(self.initial_inputs), #+ cvxpy.vec(self.input_slack_past),
             self.output_matrix_past @ self.trajectory_weights
             == cvxpy.vec(self.initial_outputs) + cvxpy.vec(self.output_slack_past),
             self.input_matrix_future @ self.trajectory_weights == cvxpy.vec(self.future_inputs), #+ cvxpy.vec(self.input_slack_future),
@@ -369,7 +369,7 @@ class DPC:
         # Single solve (captures stdout/stderr); verbosity controlled by config
         primary_result = self._solve_with_capture(
             solver_kwargs={
-                "warm_start": True,
+                "warm_start": False,
                 "ignore_dpp": True,
                 "eps_abs": 1e-3,
                 "eps_rel": 1e-3,
