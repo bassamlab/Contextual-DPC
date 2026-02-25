@@ -61,10 +61,10 @@ def test_solve_dpc_problem_shapes(dpc_controller):
 def test_solve_dpc_problem_returns_none_on_fail(monkeypatch, dpc_controller):
     # Patch 'solve' to do nothing
     monkeypatch.setattr(
-        dpc_controller.dpc_problem, "solve", lambda *a, **kw: None
+        dpc_controller.problem, "solve", lambda *a, **kw: None
     )
     # Patch 'status' property to always return 'infeasible'
-    type(dpc_controller.dpc_problem).status = property(lambda self: "infeasible")
+    type(dpc_controller.problem).status = property(lambda self: "infeasible")
     config = dpc_controller.config
     reference_trajectory = np.random.randn(config.NUM_OUTPUTS, config.PREDICTION_HORIZON)
     initial_inputs = np.random.randn(config.NUM_INPUTS, config.INITIALIZATION_HORIZON)

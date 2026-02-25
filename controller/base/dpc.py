@@ -65,7 +65,7 @@ class DPC(PredictiveController):
                        extra={"cvxpy_output": primary_result["cvx_text"],
                               "sim_step": sim_step, "sim_time": sim_time,
                               "elapsed_s": primary_result["elapsed"],
-                              "cvxpy_status": getattr(self.dpc_problem, "status", None)})
+                              "cvxpy_status": getattr(self.problem, "status", None)})
         DPC_plan_log['[DPC]_problem_solve_time'] = primary_result["elapsed"]
 
         if primary_result["status"] == "exception":
@@ -77,13 +77,13 @@ class DPC(PredictiveController):
             raise primary_result["exception"]
 
         # Strict success criterion: only OPTIMAL is accepted.
-        status = getattr(self.dpc_problem, "status", None)
+        status = getattr(self.problem, "status", None)
         if status == cvxpy.OPTIMAL:
             # Successful/usable solution
             future_inputs, future_outputs, trajectory_weights, output_matrix_past, output_matrix_future = self._extract_solution()
             DPC_plan_log['[DPC]_solution_type'] = 'optimal'
             self.log.debug("DPC solver returned optimal result",
-                           extra={"status": self.dpc_problem.status, "sim_step": sim_step, "sim_time": sim_time})
+                           extra={"status": self.problem.status, "sim_step": sim_step, "sim_time": sim_time})
         else:
             DPC_plan_log['[DPC]_solution_type'] = 'non-optimal'
             msg = (
