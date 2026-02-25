@@ -47,7 +47,7 @@ def test_solve_dpc_problem_shapes(dpc_controller):
     initial_outputs = np.random.randn(config.NUM_OUTPUTS, config.INITIALIZATION_HORIZON)
 
     future_inputs, future_outputs, trajectory_weights, output_matrix_past, output_matrix_future = (
-        dpc_controller.solve_dpc_problem(reference_trajectory, initial_inputs, initial_outputs)
+        dpc_controller.solve(reference_trajectory, initial_inputs, initial_outputs)
     )
 
     # Check output shapes
@@ -70,7 +70,7 @@ def test_solve_dpc_problem_returns_none_on_fail(monkeypatch, dpc_controller):
     initial_inputs = np.random.randn(config.NUM_INPUTS, config.INITIALIZATION_HORIZON)
     initial_outputs = np.random.randn(config.NUM_OUTPUTS, config.INITIALIZATION_HORIZON)
 
-    future_inputs, future_outputs, *_ = dpc_controller.solve_dpc_problem(
+    future_inputs, future_outputs, *_ = dpc_controller.solve(
         reference_trajectory, initial_inputs, initial_outputs
     )
     assert future_inputs is None or future_outputs is None

@@ -146,7 +146,7 @@ class DroneDPC:
                    "sim_time": sim_time})
 
         # Call the solver directly and let unexpected exceptions propagate so real bugs aren't swallowed.
-        result = self.dpc.solve_dpc_problem(
+        result = self.dpc.solve(
             reference_trajectory, initial_inputs, initial_outputs, sim_step=ctrl_step, sim_time=sim_time
         )
 
@@ -229,7 +229,7 @@ class DroneDPC:
             out.append(lst)
         return np.array(out)
 
-    def drone_constraints(self, initial_incremental_inputs, initial_extended_outputs, inputs, outputs):
+    def drone_constraints(self, inputs, outputs):
         constraints = []
         horizon = inputs.shape[1]
         num_inputs = inputs.shape[0]

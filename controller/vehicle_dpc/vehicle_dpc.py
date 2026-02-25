@@ -7,7 +7,8 @@ import cvxpy
 import numpy as np
 
 # controller
-from controller.base.dpc import DPC, DPCWeights
+from controller.base.predictive_controller import PredictiveControllerWeights
+from controller.base.dpc import DPC
 from dataset.data_processing.matrix_ops import (
     get_nparray_from_matrix,
 )
@@ -87,7 +88,7 @@ class VehicleDPC:
         self.r_k = np.array(self.ctrl.r_k)
         self.r_dk = np.array(self.ctrl.r_dk)
 
-        self.dpc_weights = DPCWeights(
+        self.dpc_weights = PredictiveControllerWeights(
             q_k=self.q_k,
             q_fk=self.q_fk,
             r_k=self.r_k,
@@ -196,7 +197,7 @@ class VehicleDPC:
                    "sim_time": sim_time})
 
         # Call the solver directly and let unexpected exceptions propagate so real bugs aren't swallowed.
-        result = self.dpc.solve_dpc_problem(
+        result = self.dpc.solve(
             reference_trajectory, initial_inputs, initial_outputs, sim_step=ctrl_step, sim_time=sim_time
         )
 
@@ -282,7 +283,7 @@ class VehicleDPC:
             out.append(lst)
         return np.array(out)
 
-    def vehicle_constraints(self, initial_incremental_inputs, initial_extended_outputs, inputs, outputs):
+    def vehicle_constraints(self, inputs, outputs):
         """
         Constraints in the SAME coordinate system as `inputs/outputs` entering the solver
         """
