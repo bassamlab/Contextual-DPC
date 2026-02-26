@@ -10,7 +10,7 @@ from controller.base.predictive_controller import PredictiveController  # adjust
 topic = 'dpc'
 
 @dataclass
-class DPCInitialState:
+class DPCInitialCondition:
     initial_inputs: np.ndarray
     initial_outputs: np.ndarray
 
@@ -19,7 +19,7 @@ class DPC(PredictiveController):
         self.log = logging.getLogger(topic)  # override logger name before super().__init__
         super().__init__(*args, **kwargs)
 
-    def solve(self, reference_trajectory, initial_state, sim_step=None, sim_time=None):
+    def solve(self, reference_trajectory, initial_condition, sim_step=None, sim_time=None):
         """
                 Solve the DPC problem with clearer, non-redundant handling of solver calls.
 
@@ -38,7 +38,7 @@ class DPC(PredictiveController):
 
         # Assign Parameter values
 
-        self._update_variables(reference_trajectory, initial_state)
+        self._update_variables(reference_trajectory, initial_condition)
 
         # ref_distance = np.linalg.norm(reference_trajectory[:,0] - initial_outputs[:, -1])
         # expected_distance = np.linalg.norm(initial_outputs[:, -2] - initial_outputs[:, -1])
@@ -50,14 +50,15 @@ class DPC(PredictiveController):
         # Single solve (captures stdout/stderr); verbosity controlled by config
         primary_result = self._solve_with_capture(
             solver_kwargs={
-                "warm_start": False,
-                "ignore_dpp": True,
-                "eps_abs": 1e-6,
-                "eps_rel": 1e-6,
-                "max_iter": 10000,
-                "polish": True,
-                "check_termination": 25,
-                "adaptive_rho": True,
+                "solver": "OSQP",
+                #"warm_start": False,
+                #"ignore_dpp": True,
+                #"eps_abs": 1e-6,
+                #"eps_rel": 1e-6,
+                #"max_iter": 10000,
+                #"polish": True,
+                #"check_termination": 25,
+                #"adaptive_rho": True,
             }
         )
 
@@ -212,14 +213,14 @@ class DPC(PredictiveController):
 
         return constraints
 
-    def _update_variables(self, reference_trajectory, initial_state):
-        super()._update_variables(reference_trajectory, initial_state)
+    def _update_variables(self, reference_trajectory, initial_condition):
+        super()._update_variables(reference_trajectory, initial_condition)
 
         ctrl = self.config.controller
 
         # Converting inputs
-        initial_inputs = np.array(initial_state.initial_inputs)
-        initial_outputs = np.array(initial_state.initial_outputs)
+        initial_inputs = np.array(initial_condition.initial_inputs)
+        initial_outputs = np.array(initial_condition.initial_outputs)
 
         self.initial_inputs.value = initial_inputs
         self.initial_outputs.value = initial_outputs

@@ -139,7 +139,7 @@ class PredictiveController(ABC):
     def _build_model(self, constraints):
         return constraints
 
-    def _update_variables(self, reference_trajectory, initial_state):
+    def _update_variables(self, reference_trajectory, initial_condition):
         self.reference_trajectory.value = reference_trajectory
 
     def initialize_problem(self):
@@ -201,14 +201,14 @@ class PredictiveController(ABC):
         try:
             with contextlib.redirect_stdout(captured), contextlib.redirect_stderr(captured):
                 # keep consistent solver selection; allow caller to change verbosity/warm_start
-                self.problem.solve(solver=cvxpy.OSQP, verbose=self.config.controller.debug_LQR, **solver_kwargs)
+                self.problem.solve(**solver_kwargs)
             elapsed = time.time() - start_time
             return {"status": "ok", "exception": None, "cvx_text": captured.getvalue(), "elapsed": elapsed}
         except Exception as exc:
             elapsed = time.time() - start_time
             return {"status": "exception", "exception": exc, "cvx_text": captured.getvalue(), "elapsed": elapsed}
 
-    def solve(self, reference_trajectory, initial_state, sim_step=None, sim_time=None):
+    def solve(self, reference_trajectory, initial_condition, sim_step=None, sim_time=None):
         pass
 
     def default_constraint_callback(self, future_inputs, future_outputs):
