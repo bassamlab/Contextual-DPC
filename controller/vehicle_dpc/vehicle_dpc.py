@@ -8,7 +8,7 @@ import numpy as np
 
 # controller
 from controller.base.predictive_controller import PredictiveControllerWeights
-from controller.base.dpc import DPC
+from controller.base.dpc import DPC, DPCInitialState
 from dataset.data_processing.matrix_ops import (
     get_nparray_from_matrix,
 )
@@ -196,9 +196,12 @@ class VehicleDPC:
             extra={"reference_shape": getattr(reference_trajectory, "shape", None), "sim_step": ctrl_step,
                    "sim_time": sim_time})
 
+        # build intial state
+        initial_state = DPCInitialState(initial_inputs, initial_outputs)
+
         # Call the solver directly and let unexpected exceptions propagate so real bugs aren't swallowed.
         result = self.dpc.solve(
-            reference_trajectory, initial_inputs, initial_outputs, sim_step=ctrl_step, sim_time=sim_time
+            reference_trajectory, initial_state, sim_step=ctrl_step, sim_time=sim_time
         )
 
         # Handle solver signalling failure via None (or tuple containing None) with a fallback.

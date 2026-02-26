@@ -83,7 +83,7 @@ class PredictiveController(ABC):
         self.output_dim = output_dim
         self.weights = weights
         self.data = data
-        self.log.debug("Initializing DPC instance", extra={"output_dim": output_dim})
+        self.log.debug("Initializing predictive controller instance", extra={"output_dim": output_dim})
 
         # Pre-declare attributes to avoid "attribute-defined-outside-__init__" warnings
         # Optimization variables (cvxpy.Variable) and parameters (cvxpy.Parameter)
@@ -94,12 +94,9 @@ class PredictiveController(ABC):
 
         # bookkeeping and solver
         self.problem = None
-        self.base_indices = None
         self.constraint_callback = None
         self.constraint_matrix = None
 
-        # initialize from provided data
-        # Divide into past/future matrices
         ctrl = self.config.controller
 
         if constraint_callback is not None:
@@ -107,13 +104,10 @@ class PredictiveController(ABC):
         else:
             self.constraint_callback = self.default_constraint_callback
 
-        # loading variables
-        self.base_indices = None
-
-        # initializing DPC problem
-        self.log.info("Calling initialize_dpc_problem()")
+        # initializing problem
+        self.log.info("Calling initialize_problem()")
         self.initialize_problem()
-        self.log.info("initialize_dpc_problem() completed successfully")
+        self.log.info("initialize_problem() completed successfully")
 
     def _init_variables(self):
         ctrl = self.config.controller
@@ -145,19 +139,18 @@ class PredictiveController(ABC):
     def _build_model(self, constraints):
         return constraints
 
-    def _update_variables(self, *args, **kwargs):
-        pass
+    def _update_variables(self, reference_trajectory, initial_state):
+        self.reference_trajectory.value = reference_trajectory
 
     def initialize_problem(self):
         ctrl = self.config.controller
 
         self.log.debug(
-            "Initializing DPC cvxpy problem parameters",
+            "Initializing cvxpy problem parameters",
             extra={
                 "initialization_horizon": ctrl.initialization_horizon,
                 "prediction_horizon": ctrl.prediction_horizon,
                 "num_inputs": ctrl.num_inputs,
-                "num_traj": ctrl.num_traj,
             }
         )
         self._init_variables()
@@ -181,9 +174,7 @@ class PredictiveController(ABC):
             raise
 
         self.problem = cvxpy.Problem(cvxpy.Minimize(objective), constraints)
-        self.log.debug("DPC optimization problem created", extra={
-            "problem_is_dcp": self.problem.is_dcp() if hasattr(self.problem, "is_dcp") else None},
-                       )
+        self.log.debug("Optimization problem created")
 
     def _extract_solution(self):
         """Read solution-related cvxpy Parameters/Variables once."""
@@ -217,8 +208,7 @@ class PredictiveController(ABC):
             elapsed = time.time() - start_time
             return {"status": "exception", "exception": exc, "cvx_text": captured.getvalue(), "elapsed": elapsed}
 
-    @abstractmethod
-    def solve(self, *args, **kwargs):
+    def solve(self, reference_trajectory, initial_state, sim_step=None, sim_time=None):
         pass
 
     def default_constraint_callback(self, future_inputs, future_outputs):

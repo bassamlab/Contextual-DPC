@@ -1,17 +1,25 @@
 import logging
+from dataclasses import dataclass
+
 import cvxpy
 import numpy as np
+import time
 
 from controller.base.predictive_controller import PredictiveController  # adjust import path as needed
 
 topic = 'dpc'
+
+@dataclass
+class DPCInitialState:
+    initial_inputs: np.ndarray
+    initial_outputs: np.ndarray
 
 class DPC(PredictiveController):
     def __init__(self, *args, **kwargs):
         self.log = logging.getLogger(topic)  # override logger name before super().__init__
         super().__init__(*args, **kwargs)
 
-    def solve(self, reference_trajectory, initial_inputs, initial_outputs, sim_step=None, sim_time=None):
+    def solve(self, reference_trajectory, initial_state, sim_step=None, sim_time=None):
         """
                 Solve the DPC problem with clearer, non-redundant handling of solver calls.
 
@@ -29,8 +37,8 @@ class DPC(PredictiveController):
         #    raise RuntimeError("DPC was not initialized correctly; cvxpy parameters are missing.")
 
         # Assign Parameter values
-        self.reference_trajectory.value = reference_trajectory
-        self._update_variables(initial_inputs, initial_outputs)
+
+        self._update_variables(reference_trajectory, initial_state)
 
         # ref_distance = np.linalg.norm(reference_trajectory[:,0] - initial_outputs[:, -1])
         # expected_distance = np.linalg.norm(initial_outputs[:, -2] - initial_outputs[:, -1])
@@ -38,13 +46,6 @@ class DPC(PredictiveController):
         # scale = 1.0 + alpha * ref_distance
         # self.lambda_g_param.value = ctrl.lambda_g * scale
         # self.lambda_sigma_param.value = ctrl.lambda_sigma * scale
-
-        # Diagnostic + logging
-        # is_solvable = self.diagnostic_assessment()
-        # self.log.debug("Solving DPC problem (prepare inputs/params)", extra=deepcopy(is_solvable))
-        # DPC_plan_log['[DPC]_solve-ability'] = is_solvable
-
-        #            DPC_plan_log['[DPC]_online_sampling_solve-ability'] = self.diagnostic_assessment()
 
         # Single solve (captures stdout/stderr); verbosity controlled by config
         primary_result = self._solve_with_capture(
@@ -211,12 +212,14 @@ class DPC(PredictiveController):
 
         return constraints
 
-    def _update_variables(self, initial_inputs, initial_outputs):
+    def _update_variables(self, reference_trajectory, initial_state):
+        super()._update_variables(reference_trajectory, initial_state)
+
         ctrl = self.config.controller
 
         # Converting inputs
-        initial_inputs = np.array(initial_inputs)
-        initial_outputs = np.array(initial_outputs)
+        initial_inputs = np.array(initial_state.initial_inputs)
+        initial_outputs = np.array(initial_state.initial_outputs)
 
         self.initial_inputs.value = initial_inputs
         self.initial_outputs.value = initial_outputs
