@@ -67,7 +67,7 @@ ConstraintCallback = Callable[
 class PredictiveController(ABC):
     def __init__(
             self,
-            data: TrajectoryDataset,
+            model: TrajectoryDataset,
             config: Any,
             output_dim: int,
             weights: PredictiveControllerWeights,
@@ -82,7 +82,7 @@ class PredictiveController(ABC):
         self.config = config
         self.output_dim = output_dim
         self.weights = weights
-        self.data = data
+        self.model = model
         self.log.debug("Initializing predictive controller instance", extra={"output_dim": output_dim})
 
         # Pre-declare attributes to avoid "attribute-defined-outside-__init__" warnings

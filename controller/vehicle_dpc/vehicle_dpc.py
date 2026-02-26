@@ -135,7 +135,7 @@ class VehicleDPC:
 
         # Pass the logger into the DPC implementation so it logs to the run-scoped file
         self.dpc = DPC(
-            data=data,
+            model=data,
             config=self.cfg,
             output_dim=self.output_dim,
             weights=self.dpc_weights,

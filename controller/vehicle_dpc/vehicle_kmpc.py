@@ -17,6 +17,9 @@ from dataset.alignment import get_align_fcn, get_unalign_fcn
 
 # plot imports
 import matplotlib
+
+from model.affine_model import AffineModel
+
 matplotlib.use('Agg')  # MOVE THIS BEFORE importing pyplot
 import matplotlib.pyplot as plt
 
@@ -27,10 +30,8 @@ from experiment.vehicle.vehicle_data_logger import CustomVehicleLogger as DataLo
 import logging
 topic = 'vehicle_kmpc' # topic for logger
 
-class VehicleKMPC(LinearMPC):
-    def __init__(self, cfg,
-                 data_logger: Optional[DataLogger] = None
-                 ):
+class VehicleKMPC:
+    def __init__(self, cfg, data_logger: Optional[DataLogger] = None):
         self.cfg = cfg
         self.ctrl = self.cfg.controller
         self.debug_save_dir = "/tmp/kmpc_debug"
@@ -81,8 +82,11 @@ class VehicleKMPC(LinearMPC):
         self.y_max = y_max[: self.output_dim]
         self.max_delta_step = max_delta_step
 
+        model = AffineModel()
+
         # Pass the logger into the DPC implementation so it logs to the run-scoped file
         self.linear_mpc = LinearMPC(
+            model=model,
             config=self.cfg,
             output_dim=self.output_dim,
             weights=self.weights,

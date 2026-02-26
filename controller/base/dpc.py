@@ -209,7 +209,7 @@ class DPC(PredictiveController):
                 self.input_matrix_past.value, self.input_matrix_future.value,
                 self.output_matrix_past.value, self.output_matrix_future.value,
                 meta
-            ] = self.data.select_trajectories(self.config)
+            ] = self.model.select_trajectories(self.config)
 
         return constraints
 
@@ -231,7 +231,7 @@ class DPC(PredictiveController):
                 self.input_matrix_past.value, self.input_matrix_future.value,
                 self.output_matrix_past.value, self.output_matrix_future.value,
                 meta
-            ] = self.data.select_trajectories(
+            ] = self.model.select_trajectories(
                 self.config,
                 initial_inputs=np.matrix.flatten(self.initial_inputs.value, order="F"),
                 initial_outputs=np.matrix.flatten(self.initial_outputs.value, order="F"),
