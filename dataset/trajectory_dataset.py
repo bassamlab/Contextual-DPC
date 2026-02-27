@@ -453,6 +453,7 @@ class TrajectoryDataset:
     ) -> tuple:
         # Setting parameters
         controller = config["controller"]
+        dataset = config["dataset"]
         preprocess_conf = self._load_controller_options(controller)
         preprocess_options = dict(controller.get("preprocess_options", {}) or {})
         log = logging.getLogger(topic)
@@ -462,7 +463,7 @@ class TrajectoryDataset:
         num_outputs = int(controller["num_outputs"])
         pred_horizon = int(controller["prediction_horizon"])
         init_horizon = int(controller["initialization_horizon"])
-        normalization = bool(controller.get("normalization", False))
+        normalization = self.normalize
         alignment = self.align
         type = controller.get("alignment_conf", {}).get("type")
         control_affine = bool(controller.get("control_affine", False))
