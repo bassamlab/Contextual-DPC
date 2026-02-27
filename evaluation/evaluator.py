@@ -15,8 +15,9 @@ class Evaluator:
 
     def evaluate(self, log) -> Dict[str, Any]:
         results: Dict[str, Any] = {}
+        log = log.experiment
 
-        T = int(log.state.shape[0])
+        T = int(log["state"].shape[0])
         results["num_steps"] = T
 
         discard_first = int(getattr(self.cfg, "discard_first", 0))
@@ -25,7 +26,7 @@ class Evaluator:
         # input energy (works without reference)
         if T > 0:
             results["valid_steps"] = int(max(0, T - discard_first))
-            results["input_energy"] = float(np.sum(log.input[discard_first:] ** 2))
+            results["input_energy"] = float(np.sum(log["input"][discard_first:] ** 2))
         else:
             results["valid_steps"] = 0
             results["input_energy"] = 0.0
@@ -42,9 +43,9 @@ class Evaluator:
             results["tracking_mae"] = None
             return results
 
-        x = log.state
-        r = log.reference
-        u = log.input
+        x = log["state"]
+        r = log["reference"]
+        u = log["input"]
         alignment = getattr(self.cfg, "reference_alignment", "next")
 
         if alignment == "next":
