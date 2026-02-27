@@ -64,6 +64,8 @@ class F1TenthMultibodySimulation(VehicleSimulation):
         self.simulation_timestep = float(getattr(self.cfg.experiment, "simulation_timestep", 0.01))
         self.n_simulation_steps = int(self.timestep/self.simulation_timestep)
 
+        self.friction = float(self.cfg.simulation.friction)
+
         # steering velocity limit (same fallback logic as your BaseVehicleExperiment)
         if hasattr(self.cfg, "controller") and hasattr(self.cfg.controller, "action_interface"):
             self.max_steerv = float(getattr(self.cfg.controller.action_interface, "steerv_max", 1.0))
@@ -94,7 +96,7 @@ class F1TenthMultibodySimulation(VehicleSimulation):
         self.env = gym.make(self.env_id, **kwargs)
 
         # set friction
-        mu_scale = 1.0
+        mu_scale = self.friction
 
         if kwargs["model"] == 'MB':
             for agent in self.env.sim.agents:
