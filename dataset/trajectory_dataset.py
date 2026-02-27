@@ -348,7 +348,8 @@ class TrajectoryDataset:
 
         log = logging.getLogger("data")
         debug_log = []
-        data_dir = Path(cfg.experiment.data_dir)
+        data_dir = Path(cfg.dataset.path)
+        merge_data = cfg.dataset.merge_data
         wanted_preprocess = self._load_controller_options(cfg.controller)
 
         # gather candidate run folders
@@ -361,6 +362,7 @@ class TrajectoryDataset:
             debug_log.append(f"Found {len(candidate_dirs)} candidate run folders in {data_dir}")
 
         best_raw = None
+        all_raws = []
         for run_folder in candidate_dirs:
             if not run_folder.exists():
                 debug_log.append(f"Missing folder {run_folder}; skipping")
@@ -425,10 +427,14 @@ class TrajectoryDataset:
                 if best_raw is None:
                     best_raw = cfile
                     debug_log.append(f"Keeping {best_raw} as fallback raw")
+                if merge_data:
+                    all_raws.append(cfile)
+                    debug_log.append(f"Merging {cfile} into all_raws")
 
         # no preprocessed match -> preprocess best_raw if found
-        if best_raw:
-            data = np.load(best_raw)
+        raw_files = all_raws if merge_data else [best_raw]
+        if raw_files:
+            data = [np.load(file) for file in raw_files]
             out_dir = Path(best_raw).parent / "preprocessed"
             out_dir.mkdir(exist_ok=True)
             now_str = datetime.now().strftime("%Y-%m-%dT%H-%M-%S")
@@ -444,7 +450,7 @@ class TrajectoryDataset:
 
     def _preprocess_data(
             self,
-            raw_data: np.ndarray,
+            raw_data: list,
             config: dict,
             out_dir: str,
             now_str: str,
@@ -483,8 +489,6 @@ class TrajectoryDataset:
             "step_results": [],
         }
 
-        data = np.copy(raw_data[:, 2:])  # Dropping first two columns of the dataset (dataset specific)
-
         # ------------------------------------------------------------------------------
         # Hankel matrix initialization and control affine setting
         # ------------------------------------------------------------------------------
@@ -492,9 +496,17 @@ class TrajectoryDataset:
 
         output_dim = num_outputs
         log.info("[preprocess_data] Standard IO matrices.")
-        in_mat, out_mat = make_input_output_matrices(
-            data, init_horizon, pred_horizon, num_inputs, stride=stride
-        )
+        in_mats, out_mats = [], []
+        for raw in raw_data:
+            data = np.copy(raw[:, 2:]) # first two columns are time and agent id and therefore dropped
+            in_mat, out_mat = make_input_output_matrices(
+                data, init_horizon, pred_horizon, num_inputs, stride=stride
+            )
+            in_mats.append(in_mat)
+            out_mats.append(out_mat)
+
+        in_mat = np.hstack(in_mats)
+        out_mat = np.hstack(out_mats)
         meta["pipeline"].append("standard_io_matrix")
         meta["step_results"].append({
             "input_matrix_shape": in_mat.shape,

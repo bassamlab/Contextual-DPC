@@ -25,10 +25,6 @@ user_debug_gui: false
 colab: false
 plot: false
 
-#data
-data_dir: "data/vehicle"
-train_data: ""
-
 #Trajectory and position
 dlk: 2.0
 
@@ -49,7 +45,6 @@ observation_config:
   type: dynamic_state
 
 # data collection
-dataset_root: data/vehicle/new_data
 save_format: npy     # npy recommended
 log_every_n_steps: 10  # dataset sample every 0.1s (0.01*10)
 logging_freq_hz: 10

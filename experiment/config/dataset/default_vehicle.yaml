@@ -1,3 +1,6 @@
+path: data/vehicle/2026-02-27_17-15-23_
+merge_data: true # load and merge all datasets in the specified path
+
 alignment:
   enabled: true
   method: pose
