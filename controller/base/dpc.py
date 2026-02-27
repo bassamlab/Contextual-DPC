@@ -1,4 +1,5 @@
 import logging
+from copy import deepcopy
 from dataclasses import dataclass
 
 import cvxpy
@@ -97,20 +98,20 @@ class DPC(PredictiveController):
 
         self.data_logger.log_dpc_step(
             t=sim_time if sim_time is not None else time.time(),
-            initial_inputs=self.initial_inputs.value,
-            initial_outputs=self.initial_outputs.value,
-            reference_trajectory=self.reference_trajectory.value,
-            future_inputs=self.future_inputs.value,
-            future_outputs=self.future_outputs.value,
-            trajectory_weights=self.trajectory_weights.value,
-            input_matrix_past=self.input_matrix_past.value,
-            input_matrix_future=self.input_matrix_future.value,
-            output_matrix_past=self.output_matrix_past.value,
-            output_matrix_future=self.output_matrix_future.value,
-            input_slack_past=self.input_slack_past.value,
-            input_slack_future=self.input_slack_future.value,
-            output_slack_past=self.output_slack_past.value,
-            output_slack_future=self.output_slack_future.value,
+            initial_inputs=deepcopy(self.initial_inputs.value),
+            initial_outputs=deepcopy(self.initial_outputs.value),
+            reference_trajectory=deepcopy(self.reference_trajectory.value),
+            future_inputs=deepcopy(self.future_inputs.value),
+            future_outputs=deepcopy(self.future_outputs.value),
+            trajectory_weights=deepcopy(self.trajectory_weights.value),
+            input_matrix_past=deepcopy(self.input_matrix_past.value),
+            input_matrix_future=deepcopy(self.input_matrix_future.value),
+            output_matrix_past=deepcopy(self.output_matrix_past.value),
+            output_matrix_future=deepcopy(self.output_matrix_future.value),
+            input_slack_past=deepcopy(self.input_slack_past.value),
+            input_slack_future=deepcopy(self.input_slack_future.value),
+            output_slack_past=deepcopy(self.output_slack_past.value),
+            output_slack_future=deepcopy(self.output_slack_future.value),
         )
 
         return (
