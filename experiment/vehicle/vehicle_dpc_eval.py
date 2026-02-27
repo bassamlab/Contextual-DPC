@@ -44,7 +44,7 @@ class VehicleDPCEval(BaseVehicleExperiment):
             raise RuntimeError("VehicleDPCEval requires preprocessed data, but data is None.")
 
         # instantiate DPC
-        self.vehicle_dpc = VehicleDPC(data=self.data, cfg=self.cfg, data_logger=self.data_logger)
+        self.vehicle_dpc = VehicleDPC(data=self.data, cfg=self.cfg, data_logger=self.experiment_logger)
 
         # horizons
         ctrl = self.cfg.controller
