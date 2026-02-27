@@ -177,9 +177,9 @@ class VehicleDPC:
             "sim_step": ctrl_step, "sim_time": sim_time,
         })
 
+        x0 = deepcopy(initial_outputs[:, -1])
         if self.align:
             u0 = deepcopy(initial_inputs[:, -1])
-            x0 = deepcopy(initial_outputs[:, -1])
             initial_outputs = self.align_fcn(initial_outputs, x0)
             reference_trajectory = self.align_fcn(reference_trajectory, x0)
             self.log.debug("Aligned initial inputs/outputs/reference", extra={"u0_shape": getattr(u0, "shape", None), "x0_shape": getattr(x0, "shape", None)})
@@ -235,14 +235,15 @@ class VehicleDPC:
         #input, output handling based on settings
         #todo notably we do not denormalize self, figure out if this affects the result
         if self.normalize:
-            # initial_inputs = denormalize_inputs(initial_inputs, self.input_mean, self.input_std, self.output_dim)
+            initial_inputs = self.denormalize_fcn(initial_inputs, self.input_mean, self.input_std, self.ctrl.num_inputs)
             initial_outputs = self.denormalize_fcn(initial_outputs, self.output_mean, self.output_std, self.output_dim)
             inputs = self.denormalize_fcn(inputs, self.input_mean, self.input_std, self.ctrl.num_inputs)
             outputs = self.denormalize_fcn(outputs, self.output_mean, self.output_std, self.output_dim)
+            reference_trajectory = self.denormalize_fcn(reference_trajectory, self.output_mean, self.output_std, self.output_dim)
         if self.align:
-            # initial_inputs = unalign_vehicle_inputs(initial_inputs, u0, x0)
             initial_outputs = self.unalign_fcn(initial_outputs, x0)
             outputs = self.unalign_fcn(outputs, x0)
+            reference_trajectory = self.unalign_fcn(reference_trajectory, x0)
 
         accl = get_nparray_from_matrix(inputs[0, :])
         steer = get_nparray_from_matrix(inputs[1, :])
