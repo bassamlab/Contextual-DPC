@@ -1,6 +1,6 @@
 # Path sampling settings
-online_sampling: false
-sampling: random
+online_sampling: true
+sampling: contextual
 distribution:
   name: gaussian
   params:
