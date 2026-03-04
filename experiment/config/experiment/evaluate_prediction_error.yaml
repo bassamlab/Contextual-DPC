@@ -1,0 +1,15 @@
+name: EvaluatePredictionError
+_target_: evaluation.multisurface_dpc.evaluate_prediction_error.EvaluatePredictionError
+
+datasets:
+  mu_03: data/vehicle/2026-02-27_17-15-23_/+experiment=vehicle_collect_data,experiment.duration_sec=1000,simulation.friction=0.3
+  mu_06: data/vehicle/2026-02-27_17-15-23_/+experiment=vehicle_collect_data,experiment.duration_sec=1000,simulation.friction=0.6
+  mu_07: data/vehicle/2026-02-27_17-15-23_/+experiment=vehicle_collect_data,experiment.duration_sec=1000,simulation.friction=0.7
+  mu_08: data/vehicle/2026-02-27_17-15-23_/+experiment=vehicle_collect_data,experiment.duration_sec=1000,simulation.friction=0.8
+  mu_10: data/vehicle/2026-02-27_17-15-23_/+experiment=vehicle_collect_data,experiment.duration_sec=1000,simulation.friction=1.0
+
+seed: 3141592
+validation_split: 0.2
+
+control_freq_hz: 10
+simulation_freq_hz: 100
