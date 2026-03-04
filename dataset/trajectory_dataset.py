@@ -4,8 +4,11 @@ from copy import copy, deepcopy
 from typing import Any, Tuple, Dict, Optional
 from datetime import datetime
 from pathlib import Path
+
+import cvxpy
 import numpy as np
 import yaml
+from numba.cuda.initialize import initialize_all
 from numpy.typing import NDArray
 
 from omegaconf import DictConfig, OmegaConf
@@ -53,6 +56,7 @@ class TrajectoryDataset:
         self.normalize_dataset_fcn = get_normalize_dataset_fcn(normalization_method)
 
         self.init_horizon = cfg.controller.initialization_horizon
+        self.prediction_horizon = cfg.controller.prediction_horizon
         self.num_inputs = cfg.controller.num_inputs
         self.num_outputs = cfg.controller.num_outputs
 
@@ -60,6 +64,8 @@ class TrajectoryDataset:
         self.input_matrix = _data["input_matrix"]
         self.output_matrix = _data["output_matrix"]
         self.normalization_stats = _data["normalization_stats"]
+
+        self.Up = None
 
     # legacy interface
     def __getitem__(self, key):
@@ -139,12 +145,85 @@ class TrajectoryDataset:
             [self.output_matrix, output_column]
         )
 
+    def predict_future_outputs(self, past_inputs, past_outputs, future_inputs):
+        num_traj = self.cfg.controller.num_traj
+        if self.Up is None:
+            self.Up = cvxpy.Parameter((self.init_horizon * self.num_inputs, num_traj))
+            self.Yp = cvxpy.Parameter((self.init_horizon * self.num_outputs, num_traj))
+            self.Uf = cvxpy.Parameter((self.prediction_horizon * self.num_inputs, num_traj))
+            self.Yf = cvxpy.Parameter((self.prediction_horizon * self.num_outputs, num_traj))
+
+            self.uini = cvxpy.Parameter(past_inputs.shape)
+            self.yini = cvxpy.Parameter(past_outputs.shape)
+            self.ufut = cvxpy.Parameter(future_inputs.shape)
+
+            self.g = cvxpy.Variable(self.Up.shape[1])  # N = number of Hankel columns
+            self.s_u = cvxpy.Variable(self.init_horizon * self.num_inputs)  # past input slack
+            self.s_y = cvxpy.Variable(self.init_horizon * self.num_outputs)  # past output slack
+
+        if self.cfg.controller.path_sampling.online_sampling:
+            [
+                self.Up.value, self.Uf.value,
+                self.Yp.value, self.Yf.value,
+                meta
+            ] = self.select_trajectories(
+                self.cfg,
+                initial_inputs=np.matrix.flatten(past_inputs, order="F"),
+                initial_outputs=np.matrix.flatten(past_outputs, order="F"),
+                reference_inputs=np.matrix.flatten(future_inputs, order="F"),
+            )
+
+
+        self.uini.value = past_inputs
+        self.yini.value = past_outputs
+        self.ufut.value = future_inputs
+
+
+
+
+
+        constraints = []
+        constraints += [
+            self.Up @ self.g == self.uini + self.s_u,  # past inputs match (with slack)
+            self.Yp @ self.g == self.yini + self.s_y,  # past outputs match (with slack)
+            self.Uf @ self.g == self.ufut  # future inputs match (hard constraint)
+        ]
+
+        # Regularization weights (nonnegative scalars)
+        lambda_g = 1.0
+        lambda_su = 10.0
+        lambda_sy = 10.0
+
+        objective = 0.0
+        objective += (
+                lambda_g
+                * cvxpy.quad_form(self.g, np.diag(np.ones(num_traj)))
+                * num_traj
+        )
+        objective += num_traj * lambda_sy * cvxpy.quad_form(
+            cvxpy.vec(self.s_y),
+            np.diag(np.ones(self.num_outputs * self.init_horizon)),
+        )
+        objective += num_traj * lambda_su * cvxpy.quad_form(
+            cvxpy.vec(self.s_u), np.diag(np.ones(self.num_inputs * self.init_horizon))
+        )
+
+        prob = cvxpy.Problem(cvxpy.Minimize(objective), constraints)
+        prob.solve(solver=cvxpy.OSQP)  # or solver=cp.ECOS / cp.SCS depending on your setup
+
+        # Predicted future outputs:
+        predicted_future_outputs = self.Yf @ self.g
+
+        return predicted_future_outputs.value
+
+
     # todo make this an class to keep setting stored
     def select_trajectories(self,
                             cfg: Any,
                             sampling_method_override: Optional[str] = None,
                             initial_inputs: Optional[NDArray[np.float64]] = None,
                             initial_outputs: Optional[NDArray[np.float64]] = None,
+                            reference_inputs: Optional[NDArray[np.float64]] = None,
                             reference_future: Optional[NDArray[np.float64]] = None,
                             outdir: Optional[str] = None,
                             ) -> Tuple[
@@ -278,8 +357,8 @@ class TrajectoryDataset:
                 viz_once=viz_once,
             )
         elif method_lower == "contextual":
-            if initial_outputs is None or reference_future is None:
-                raise ValueError("Contextual sampling requires initial_outputs and reference_future")
+            if initial_outputs is None or initial_inputs is None:
+                raise ValueError("Contextual sampling requires initial_inputs and outputs")
             selected_indices = contextual_sampling(
                 reduced_input_matrix_past,
                 reduced_input_matrix_future,
@@ -288,6 +367,7 @@ class TrajectoryDataset:
                 initial_inputs,
                 initial_outputs,
                 selected_trajectory_count,
+                input_reference=reference_inputs,
                 output_reference=reference_future,
                 input_weight_matrix=ctrl.r_k,
                 output_weight_matrix=ctrl.q_k,

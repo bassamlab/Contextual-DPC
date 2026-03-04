@@ -425,16 +425,6 @@ def _euclidean_distance_weighted(
     if initial_outputs.ndim != 1 or initial_outputs.shape[0] != Yo_p:
         raise ValueError("initial_outputs must be 1D and match the row count of output_matrix_past")
 
-    if input_reference is None:
-        input_reference = np.zeros(Ui_f, dtype=np.float64)
-    if output_reference is None:
-        output_reference = np.zeros(Yo_f, dtype=np.float64)
-
-    if input_reference.ndim != 1 or input_reference.shape[0] != Ui_f:
-        raise ValueError("input_reference must be 1D and match the row count of input_matrix_future")
-    if output_reference.ndim != 1 or output_reference.shape[0] != Yo_f:
-        raise ValueError("output_reference must be 1D and match the row count of output_matrix_future")
-
     # --- build per-row weights for future inputs ---
     if input_weight_matrix is None:
         input_weights = np.ones(Ui_f, dtype=np.float64)
@@ -492,12 +482,16 @@ def _euclidean_distance_weighted(
     dists_y_p = np.linalg.norm(diffs_y_p, axis=0)
 
     # --- component distances: future inputs (weighted) ---
-    diffs_u_f = (input_matrix_future - input_reference[:, None]) * input_weights[:, None]
-    dists_u_f = np.linalg.norm(diffs_u_f, axis=0)
+    dists_u_f = np.zeros(N, dtype=np.float64)
+    if input_reference is not None:
+        diffs_u_f = (input_matrix_future - input_reference[:, None]) * input_weights[:, None]
+        dists_u_f = np.linalg.norm(diffs_u_f, axis=0)
 
     # --- component distances: future outputs (weighted) ---
-    diffs_y_f = (output_matrix_future - output_reference[:, None]) * output_weights[:, None]
-    dists_y_f = np.linalg.norm(diffs_y_f, axis=0)
+    dists_y_f = np.zeros(N, dtype=np.float64)
+    if output_reference is not None:
+        diffs_y_f = (output_matrix_future - output_reference[:, None]) * output_weights[:, None]
+        dists_y_f = np.linalg.norm(diffs_y_f, axis=0)
 
     # combine inputs and outputs
     dists_past = dists_u_p + dists_y_p
@@ -707,7 +701,7 @@ def contextual_sampling(
         debug=debug,
     )
 
-    temperature = 1.0
+    temperature = 0.1
     probabilities = np.exp(-dists / (temperature + 1e-12))
     probabilities /= np.sum(probabilities)
 
