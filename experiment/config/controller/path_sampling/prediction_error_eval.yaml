@@ -1,5 +1,5 @@
 # Path sampling settings
-online_sampling: true
+online_sampling: false
 sampling: random
 distribution:
   name: gaussian

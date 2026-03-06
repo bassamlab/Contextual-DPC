@@ -9,36 +9,36 @@ defaults:
   - path_sampling/prediction_error_eval
 
 # ---------- DPC core ----------
-num_traj: 200            # like old script: NUM_TRAJ
+num_traj: 50            # like old script: NUM_TRAJ
 lambda_g: 1.0            # like old script: LAMBDA_G
 lambda_sigma: 10.0      # like old script: LAMBDA_SIGMA
 
 # Horizons (match whatever your old vehicle_dpc used; adjust if needed)
-initialization_horizon: 15
-prediction_horizon: 15
+initialization_horizon: 10
+prediction_horizon: 10
 
 # ---------- Cost matrices ----------
 # num_inputs = 2  (steering, accel)
 r_k:
-  - [1.0, 0.0]
-  - [0.0, 1.0]
+  - [0.0, 0.0]
+  - [0.0, 0.0]
 
 r_dk:
-  - [1.0, 0.0]
-  - [0.0, 1.0]
+  - [0.0, 0.0]
+  - [0.0, 0.0]
 
 # num_outputs = 4 (x, y, v, yaw)
 q_k:
   - [1.0, 0.0, 0.0, 0.0]
   - [0.0, 1.0, 0.0, 0.0]
-  - [0.0, 0.0, 1.0, 0.0]
-  - [0.0, 0.0, 0.0, 1.0]
+  - [0.0, 0.0, 0.0, 0.0]
+  - [0.0, 0.0, 0.0, 0.0]
 
 q_fk:
   - [1.0, 0.0, 0.0, 0.0]
   - [0.0, 1.0, 0.0, 0.0]
-  - [0.0, 0.0, 1.0, 0.0]
-  - [0.0, 0.0, 0.0, 1.0]
+  - [0.0, 0.0, 0.0, 0.0]
+  - [0.0, 0.0, 0.0, 0.0]
 
 # ---------- Vehicle I/O definition ----------
 # Old dataset format:
