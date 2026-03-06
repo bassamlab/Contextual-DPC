@@ -1,0 +1,85 @@
+# @package _global_
+defaults:
+  - /controller: fullscale_controller
+  - /dataset: vehicle_dpc_eval_multisurface
+  - /system: vehicle
+  - /evaluation: default
+
+experiment:
+  _target_: experiment.vehicle.vehicle_dpc_eval.VehicleDPCEval
+  name: VehicleDPCEval
+
+  #Base_drone_experiment
+  #These configuration parameters will override the dataclass inside the experiment script
+  num_vehicles: 1
+
+  #simulation configurations
+  duration_sec: 30
+  timestep: 0.1
+  simulation_timestep: 0.01
+  obstacles: false
+  crash_error_threshold: 1.5
+
+  #Controller parameters
+  simulation_freq_hz: 100
+  control_freq_hz: 10
+
+  #plotting & results
+  #runtime
+  render: false
+  gui: false
+  record_video: false
+  user_debug_gui: false
+  colab: false
+  plot: false
+
+  #Trajectory and position
+  dlk: 2.0
+
+  #simulation parameters
+  NOISE: false
+  position_noise: 0.0005
+  orientation_noise: 0.002
+  velocity_noise: 0.005
+
+  # env
+  track:
+    name: Custom
+    root: "scenario/vehicle"
+    start_idx: 0
+  friction:
+    mu: 1.0
+    dynamic: False
+  render_mode: human_fast
+  control_input: accl
+  observation_config:
+    type: dynamic_state
+
+  # data collection
+  save_format: npy     # npy recommended
+  log_every_n_steps: 10  # dataset sample every 0.1s (0.01*10)
+  logging_freq_hz: 10
+
+  measurement_noise: false
+  noise:
+    position_std: 0.05
+    velocity_std: 0.05
+    heading_std: 0.01
+
+  # disable training data loading
+  load_data: true
+  allow_no_data: false
+
+  # outputs
+  save_stats: false
+  plot_trajectories: false
+
+  save_data_columns:
+    - t
+    - agent id
+    - accel
+    - steering
+    - x
+    - y
+    - v
+    - yaw

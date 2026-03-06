@@ -1,61 +1,74 @@
-name: VehicleCollectData
-_target_: experiment.vehicle.collect_data.VehicleCollectData
+# @package _global_
+defaults:
+  - /controller: prediction_error_eval
+  - /dataset: default_vehicle
+  - /system: vehicle
+  - /evaluation: default
 
-# runtime
-duration_sec: 500.0
-timestep: 0.1
-simulation_timestep: 0.01
 
-control_freq_hz: 10.0
-simulation_freq_hz: 100.0
-dlk: 2.0
+experiment:
+  name: VehicleCollectData
+  _target_: experiment.vehicle.collect_data.VehicleCollectData
 
-# env
-track:
-  name: SaoPauloFullscale
-  root: "scenario/vehicle"
-  start_idx: 0
-render_mode: null
-control_input: accl
-observation_config:
-  type: dynamic_state
+  # runtime
+  duration_sec: 500.0
+  timestep: 0.1
+  simulation_timestep: 0.01
 
-# data collection
-dataset_root: data/vehicle/new_data
-save_format: npy     # npy recommended
-log_freq_hz: 10
+  control_freq_hz: 10.0
+  simulation_freq_hz: 100.0
+  dlk: 2.0
 
-measurement_noise: false
-noise:
-  position_std: 0.05
-  velocity_std: 0.05
-  heading_std: 0.01
+  # env
+  track:
+    name: SaoPauloFullscale
+    root: "scenario/vehicle"
+    start_idx: 0
+  render_mode: null
+  control_input: accl
+  observation_config:
+    type: dynamic_state
 
-# random driving distribution
-random_policy:
-  update_every_n_steps: 50   # change mean targets every 1s (old: i%100)
-  steer_mean_range: [-0.4189, 0.4189]
-  vel_mean_range: [5.0, 25.0]
-  steer_sigma: 0.1
-  vel_sigma: 0.5
-  max_accl: 8.0
-  max_steerv: 3.14159
+  friction:
+    dynamic: False
+    mu: 1.0
 
-# disable training data loading
-load_data: false
-allow_no_data: true
+  # data collection
+  dataset_root: data/vehicle/new_data
+  save_format: npy     # npy recommended
+  log_freq_hz: 10
 
-# outputs
-save_flight: false
-save_stats: false
-plot_trajectories: false
+  measurement_noise: false
+  noise:
+    position_std: 0.05
+    velocity_std: 0.05
+    heading_std: 0.01
 
-save_data_columns:
-  - t
-  - agent id
-  - accel
-  - steering
-  - x
-  - y
-  - v
-  - yaw
+  # random driving distribution
+  random_policy:
+    update_every_n_steps: 50   # change mean targets every 1s (old: i%100)
+    steer_mean_range: [-0.4189, 0.4189]
+    vel_mean_range: [5.0, 25.0]
+    steer_sigma: 0.1
+    vel_sigma: 0.5
+    max_accl: 8.0
+    max_steerv: 3.14159
+
+  # disable training data loading
+  load_data: false
+  allow_no_data: true
+
+  # outputs
+  save_flight: false
+  save_stats: false
+  plot_trajectories: false
+
+  save_data_columns:
+    - t
+    - agent id
+    - accel
+    - steering
+    - x
+    - y
+    - v
+    - yaw

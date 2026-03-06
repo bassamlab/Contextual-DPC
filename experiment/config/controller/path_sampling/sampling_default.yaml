@@ -1,6 +1,6 @@
 # Path sampling settings
-online_sampling: false
-sampling: random
+online_sampling: true
+sampling: contextual
 distribution:
   name: gaussian
   params:
@@ -8,6 +8,8 @@ distribution:
 percentile_scale: 6
 clip_lower: 1.0
 clip_upper: 90.0
+
+
 # Debug
 sampling_debug: true
 visualize_once: true # if debug is true, will only visualize one sampling instead of everything

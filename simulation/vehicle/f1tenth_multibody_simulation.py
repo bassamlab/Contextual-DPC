@@ -1,6 +1,7 @@
 # f1tenth_multibody_simulation.py
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple, Callable
 from pyglet import gl
@@ -64,7 +65,8 @@ class F1TenthMultibodySimulation(VehicleSimulation):
         self.simulation_timestep = float(getattr(self.cfg.experiment, "simulation_timestep", 0.01))
         self.n_simulation_steps = int(self.timestep/self.simulation_timestep)
 
-        self.friction = float(self.cfg.simulation.friction)
+        self.dynamic_friction = float(getattr(cfg.experiment.friction, "dynamic", False))
+        self.mu = float(getattr(cfg.experiment.friction, "mu", 1.0))
 
         # steering velocity limit (same fallback logic as your BaseVehicleExperiment)
         if hasattr(self.cfg, "controller") and hasattr(self.cfg.controller, "action_interface"):
@@ -95,22 +97,17 @@ class F1TenthMultibodySimulation(VehicleSimulation):
         # Create env
         self.env = gym.make(self.env_id, **kwargs)
 
-        # set friction
-        mu_scale = self.friction
-
-        if kwargs["model"] == 'MB':
+        if self.dynamic_friction:
+            tpamap_path = str(track_dir / "friction_data" / f"{name}_track_tpamap.csv")
+            tpadata_path = str(track_dir / "friction_data" / f"{name}_track_tpadata.json")
+            self.tpamap = np.loadtxt(tpamap_path, delimiter=';', skiprows=1)
+            with open(tpadata_path) as f:
+                self.tpadata = json.load(f)
+        else:
+            mu = self.mu
             for agent in self.env.sim.agents:
-                params = dict(agent.params)  # copy to avoid mutating shared dict
-
-                # scale lateral friction
-                params["tire_p_dy1"] *= mu_scale
-                params["tire_p_dy3"] *= mu_scale
-
-                # scale longitudinal friction
-                params["tire_p_dx1"] *= mu_scale
-                params["tire_p_dx3"] *= mu_scale
-
-                agent.update_params(params)
+                agent.params['tire_p_dy1'] = mu * 0.9
+                agent.params['tire_p_dx1'] = mu
 
         # Optional: disable early termination if supported
         self.env.unwrapped._check_done = lambda: (False, [])
@@ -171,6 +168,14 @@ class F1TenthMultibodySimulation(VehicleSimulation):
 
         for i in range(self.n_simulation_steps):
             obs, reward, done, info = self.env.step(action_env)
+
+        if self.dynamic_friction:
+            pos = np.array([obs["poses_x"][0], obs["poses_y"][0]])
+            min_id = np.argmin(np.linalg.norm(self.tpamap[:, :2] - pos, axis=1))
+            mu = self.tpadata[str(min_id)][0]
+            for agent in self.env.sim.agents:
+                agent.params['tire_p_dy1'] = mu * 0.9
+                agent.params['tire_p_dx1'] = mu
 
 
         terminated = bool(done)

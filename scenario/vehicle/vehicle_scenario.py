@@ -69,6 +69,7 @@ class VehicleScenario:
         if self.raceline_csv is not None:
             self.raceline_data, self.raceline_cols = self._load_csv_matrix(self.raceline_csv)
             self.raceline_col_idx = {name: i for i, name in enumerate(self.raceline_cols)}
+            self.raceline_data[:, 3] += np.pi / 2
         else:
             self.raceline = None
 

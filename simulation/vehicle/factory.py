@@ -4,7 +4,7 @@ from typing import Any, Optional
 from .vehicle_simulation import VehicleSimulation
 
 def make_vehicle_simulation(cfg: Any, *, track: Optional[Any] = None) -> VehicleSimulation:
-    backend = cfg.simulation.backend
+    backend = cfg.system.simulation.backend
 
     if backend == "f1tenth":
         from .f1tenth_simulation import F1TenthSimulation  # local import by design

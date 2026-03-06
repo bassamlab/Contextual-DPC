@@ -1,9 +1,3 @@
-# @package _global_
-
-defaults:
-  - /controller: cpm_lab_controller
-  - /dataset: default_vehicle
 system_name: vehicle
 simulation:
   backend: f1tenth_multibody
-  friction: 1.0

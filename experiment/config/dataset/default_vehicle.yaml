@@ -1,4 +1,4 @@
-path: data/vehicle/2026-02-27_17-15-23_
+path: data/vehicle/2026-03-06_16-59-04_+experiment=vehicle_collect_data,experiment.duration_sec=1000
 merge_data: true # load and merge all datasets in the specified path
 
 alignment:
@@ -10,5 +10,5 @@ normalization:
   method: z_score
 
 online_trajectory_update:
-  enabled: false
-  method: reservoir
+  enabled: False
+  method: append

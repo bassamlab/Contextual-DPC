@@ -1,0 +1,14 @@
+path: data/vehicle/2026-03-06_17-22-05_
+merge_data: true # load and merge all datasets in the specified path
+
+alignment:
+  enabled: true
+  method: pose
+
+normalization:
+  enabled: false
+  method: z_score
+
+online_trajectory_update:
+  enabled: False
+  method: append

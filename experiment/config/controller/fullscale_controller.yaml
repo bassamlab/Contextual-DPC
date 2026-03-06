@@ -10,29 +10,29 @@ defaults:
 
 # ---------- DPC core ----------
 num_traj: 100            # like old script: NUM_TRAJ
-lambda_g: 100.1            # like old script: LAMBDA_G
-lambda_sigma: 10.1      # like old script: LAMBDA_SIGMA
+lambda_g: 10.1            # like old script: LAMBDA_G
+lambda_sigma: 0.1      # like old script: LAMBDA_SIGMA
 
 # Horizons (match whatever your old vehicle_dpc used; adjust if needed)
-initialization_horizon: 15
-prediction_horizon: 15
+initialization_horizon: 20
+prediction_horizon: 10
 
 # ---------- Cost matrices ----------
 # num_inputs = 2  (steering, accel)
 r_k:
-  - [0.0, 0.0]
-  - [0.0, 0.0]
+  - [0.1, 0.0]
+  - [0.0, 0.1]
 
 r_dk:
-  - [0.0, 0.0]
-  - [0.0, 0.0]
+  - [0.1, 0.0]
+  - [0.0, 0.1]
 
 # num_outputs = 4 (x, y, v, yaw)
 q_k:
   - [10.0, 0.0, 0.0, 0.0]
   - [0.0, 10.0, 0.0, 0.0]
-  - [0.0, 0.0, 0.1, 0.0]
-  - [0.0, 0.0, 0.0, 10.1]
+  - [0.0, 0.0, 1.1, 0.0]
+  - [0.0, 0.0, 0.0, 100.1]
 
 q_fk:
   - [10.0, 0.0, 0.0, 0.0]
