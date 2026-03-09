@@ -24,8 +24,8 @@ class VehicleReferenceGenerator:
         self._ref_x = self.scenario.raceline_data[:, idx["x_m"]]
         self._ref_y = self.scenario.raceline_data[:, idx["y_m"]]
         self._ref_yaw = self.scenario.raceline_data[:, idx["psi_rad"]]
-        raw_v = self.scenario.raceline_data[:, idx["vx_mps"]]
-        self._ref_speed = np.clip(raw_v, 0.0, 15)
+        self._ref_speed = self.scenario.raceline_data[:, idx["vx_mps"]]
+        #self._ref_speed = np.clip(self._ref_speed, 0.0, 15)
 
         self._ref_xy = np.column_stack([self._ref_x, self._ref_y])
 
@@ -102,7 +102,7 @@ class VehicleReferenceGenerator:
             ind_list = np.array([int(ind)], dtype=int)
         else:
             ind_list = int(ind) + np.insert(
-                np.cumsum(np.repeat(dind, pred_h)),
+                np.cumsum(np.repeat(dind, pred_h+1)),
                 0,
                 0,
             ).astype(int)
@@ -110,8 +110,8 @@ class VehicleReferenceGenerator:
         ind_list = np.mod(ind_list, ncourse)
 
         ref = np.zeros((4, pred_h), dtype=float)
-        ref[0, :] = self._ref_x[ind_list[1:]]
-        ref[1, :] = self._ref_y[ind_list[1:]]
-        ref[2, :] = self._ref_speed[ind_list[1:]]
-        ref[3, :] = ref_yaw[ind_list[1:]]
+        ref[0, :] = self._ref_x[ind_list[2:]]
+        ref[1, :] = self._ref_y[ind_list[2:]]
+        ref[2, :] = self._ref_speed[ind_list[2:]]
+        ref[3, :] = ref_yaw[ind_list[2:]]
         return ref

@@ -81,7 +81,7 @@ class VehicleDPCEval(BaseVehicleExperiment):
 
         # warmup until buffers are full
         if len(self._u_hist) < init_h or len(self._y_hist) < init_h:
-            return 4.0, 0.0
+            return 0.0, 0.0
 
         # build initial matrices (nu, init_h), (ny, init_h)
         U0 = np.stack(list(self._u_hist), axis=1)  # [accl, delta]

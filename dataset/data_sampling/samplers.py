@@ -23,9 +23,13 @@ from pathlib import Path
 import re
 
 import numpy as np
+from matplotlib import pyplot as plt
 from numpy.typing import NDArray
 
 import logging
+
+from util.visualize import plot_selection
+
 topic = 'trajectory_sampling'
 
 # todo refscore is an redundant option with scale, remove refscore to lower parameters
@@ -474,35 +478,36 @@ def _euclidean_distance_weighted(
             raise ValueError("output_weight_matrix must be 1D (channel or per-row) or a square diagonal matrix")
 
     # --- component distances: past inputs ---
-    diffs_u_p = input_matrix_past - initial_inputs[:, None]
+    diffs_u_p = (input_matrix_past - initial_inputs[:, None])# * input_weights[:, None]
     dists_u_p = np.linalg.norm(diffs_u_p, axis=0)
 
     # --- component distances: past outputs ---
-    diffs_y_p = output_matrix_past - initial_outputs[:, None]
+    diffs_y_p = (output_matrix_past - initial_outputs[:, None])# * output_weights[:, None]
     dists_y_p = np.linalg.norm(diffs_y_p, axis=0)
 
     # --- component distances: future inputs (weighted) ---
     dists_u_f = np.zeros(N, dtype=np.float64)
     if input_reference is not None:
-        diffs_u_f = (input_matrix_future - input_reference[:, None]) * input_weights[:, None]
+        diffs_u_f = (input_matrix_future - input_reference[:, None])# * input_weights[:, None]
         dists_u_f = np.linalg.norm(diffs_u_f, axis=0)
 
     # --- component distances: future outputs (weighted) ---
     dists_y_f = np.zeros(N, dtype=np.float64)
     if output_reference is not None:
-        diffs_y_f = (output_matrix_future - output_reference[:, None]) * output_weights[:, None]
+        diffs_y_f = (output_matrix_future - output_reference[:, None])# * output_weights[:, None]
         dists_y_f = np.linalg.norm(diffs_y_f, axis=0)
 
+
     # combine inputs and outputs
-    dists_past = dists_u_p + dists_y_p
-    dists_future = dists_u_f + dists_y_f
+    dists_past = dists_y_p + dists_u_p
+    dists_future = dists_y_f + dists_u_f
 
     # z-score normalize each component
     eps = 1e-12
-    dists_past_norm = (dists_past - np.mean(dists_past)) / (np.std(dists_past) + eps)
-    dists_future_norm = (dists_future - np.mean(dists_future)) / (np.std(dists_future) + eps)
+    dists_past = (dists_past - np.mean(dists_past)) / (np.std(dists_past) + eps)
+    dists_future = (dists_future - np.mean(dists_future)) / (np.std(dists_future) + eps)
 
-    dists = dists_past_norm + dists_future_norm
+    dists = dists_past + dists_future
 
     log.debug(
         "_default_stacked_distance: N=%d mean=%.4f std=%.4f min=%.4f max=%.4f",
@@ -701,7 +706,7 @@ def contextual_sampling(
         debug=debug,
     )
 
-    temperature = 0.1
+    temperature = 0.5
     probabilities = np.exp(-dists / (temperature + 1e-12))
     probabilities /= np.sum(probabilities)
 
@@ -736,6 +741,10 @@ def contextual_sampling(
             "extra_text": "contextual: unified stacked distances (sorted)",
         }
         _save_diagnostics(outdir, "sampling_contextual", arrays, viz_once=viz_once)
+
+    #fig, ax = plt.subplots()
+    #plot_selection(ax, output_matrix_past, output_matrix_future, indices, initial_outputs=initial_outputs, reference_outputs=output_reference, title="Selection")
+    #plt.show()
 
     return indices
 

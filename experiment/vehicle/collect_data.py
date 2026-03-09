@@ -33,6 +33,8 @@ class VehicleCollectData(BaseVehicleExperiment):
         self.data_rows = []  # list of lists
         self._start_wall = None
 
+        self.delta_prev = 0.0
+
     # ------------------ control policy ------------------
 
     def main_step_control(self, i: int, obs: Dict[str, Any], ref = None) -> Tuple[float, float]:
@@ -49,17 +51,26 @@ class VehicleCollectData(BaseVehicleExperiment):
         steer_sigma = float(self.cfg.experiment.random_policy.steer_sigma)
         vel_sigma   = float(self.cfg.experiment.random_policy.vel_sigma)
         max_accl    = float(self.cfg.experiment.random_policy.max_accl)
+        min_accl = float(self.cfg.experiment.random_policy.min_accl)
+        max_steerv = float(getattr(self.cfg.experiment.random_policy, "max_steerv", 3.2))
+        dt_ctrl = float(getattr(self.cfg.experiment, "timestep", 0.1))
 
         # sample desired steering position + desired speed
-        steerpos = float(np.random.normal(self._rp.steer_mean, steer_sigma))
+        steerpos_raw = float(np.random.normal(self._rp.steer_mean, steer_sigma))
         v_des    = float(np.random.normal(self._rp.vel_mean, vel_sigma))
 
         v_meas = float(agent.get("linear_vel_x", 0.0))
-        delta  = float(agent.get("delta", 0.0))
+
+        # Clamp steering rate
+        max_delta_change = max_steerv * dt_ctrl
+        #delta_max = min(0.4189, (max(v_des, 1.0) / 9.07) ** (-1.0 / 0.369))
+        delta_max = 0.4189
+        steerpos = float(np.clip(steerpos_raw, self.delta_prev - max_delta_change, self.delta_prev + max_delta_change))
+        steerpos = np.clip(steerpos, -delta_max, delta_max)
+        self.delta_prev = steerpos
 
         # same logic as before:
-        dt_ctrl = self.control_every_n_steps * float(getattr(self.cfg.experiment, "timestep", 0.01))
-        accl = np.clip((v_des - v_meas), -max_accl, max_accl)
+        accl = np.clip((v_des - v_meas), min_accl, max_accl)
 
         return float(accl), float(steerpos)
 

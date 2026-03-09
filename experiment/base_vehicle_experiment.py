@@ -113,11 +113,11 @@ class BaseVehicleExperiment:
 
         for i in range(final_i):
             start_time = time.time()
-            self.cli_update(start_time, i, final_i)
 
             # --- compute control ---
             ref = self.reference_generator.get_reference(obs, self.cfg.controller.prediction_horizon)
             action = self.step_control(i, obs, ref)  # returns [[steerpos, accl]]
+            self.cli_update(start_time, i, final_i, obs, ref)
             # else: hold last action
             agent_obs = obs.get("agent_0", obs)
             self.log_step(i, agent_obs, action)
@@ -147,14 +147,13 @@ class BaseVehicleExperiment:
 
     # ------------------ CLI Progress ------------------
 
-    def cli_update(self, start_time: float, i: int, final_i: int) -> None:
+    def cli_update(self, start_time: float, i: int, final_i: int, obs=None, ref=None) -> None:
         settings = self.cfg.get("progress_bar", {})
         if not settings.get("value", False):
             return
 
         min_period = float(settings.get("min_period_sec", 0.2))
 
-        # Always print on first and last step
         if i != 0 and i != final_i - 1:
             if start_time < self.last_progress_time + min_period:
                 return
@@ -166,9 +165,18 @@ class BaseVehicleExperiment:
         bar_width = int(settings.get("bar_width", 30))
         filled = int(round(bar_width * frac))
         bar = "█" * filled + "─" * (bar_width - filled)
+
+        speed_str = ""
+        if obs is not None and ref is not None:
+            v_actual = obs.get("linear_vel_x", 0.0)
+            v_ref = float(ref[2, 0]) if ref.shape[0] > 2 else 0.0
+            accl = self._accl
+            steer = self._steerpos
+            speed_str = f"  v={v_actual:.1f}/{v_ref:.1f} m/s  a={accl:.1f}  δ={steer:.3f}"
+
         end = "\n" if i >= final_i - 1 else ""
         print(
-            f"\rSimulation progress: |{bar}| {percent:6.2f}% ({i + 1}/{final_i})",
+            f"\r|{bar}| {percent:5.1f}% ({i + 1}/{final_i}){speed_str}",
             end=end,
             flush=True,
         )
@@ -365,7 +373,8 @@ class BaseVehicleExperiment:
         folder.mkdir(parents=True, exist_ok=True)
 
         now_str = datetime.now().strftime("%Y-%m-%dT%H-%M-%S")
-        filename_experiment_log = f"experiment_log_{now_str}"
+        #filename_experiment_log = f"experiment_log_{now_str}"
+        filename_experiment_log = f"experiment_log"
         filename_legacy_inputs_outputs = f"inputs_outputs_{now_str}"
         filename_results = f"results_{now_str}"
 

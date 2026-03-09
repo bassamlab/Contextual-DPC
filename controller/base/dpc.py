@@ -180,6 +180,13 @@ class DPC(PredictiveController):
         objective += ctrl.num_traj * input_slack_penalty * cvxpy.quad_form(
             cvxpy.vec(self.input_slack_past), np.diag(np.ones(ctrl.num_inputs * ctrl.initialization_horizon))
         )
+        # Penalize change from last initial input to first future input
+        last_initial_input = self.initial_inputs[:, -1]
+        first_future_input = self.future_inputs[:, 0]
+        objective += ctrl.num_traj * cvxpy.quad_form(
+            first_future_input - last_initial_input,
+            self.weights.r_dk
+        )
         #objective += ctrl.num_traj * output_slack_penalty * cvxpy.quad_form(
         #    cvxpy.vec(self.output_slack_future),
         #    np.diag(np.ones(self.output_dim * ctrl.prediction_horizon)),
@@ -196,13 +203,15 @@ class DPC(PredictiveController):
         ctrl = self.config.controller
 
         constraints += [
-            self.input_matrix_past @ self.trajectory_weights == cvxpy.vec(self.initial_inputs) + cvxpy.vec(self.input_slack_past),
+            self.input_matrix_past @ self.trajectory_weights == cvxpy.vec(self.initial_inputs), #+ cvxpy.vec(self.input_slack_past),
             self.output_matrix_past @ self.trajectory_weights == cvxpy.vec(self.initial_outputs) + cvxpy.vec(self.output_slack_past),
             self.input_matrix_future @ self.trajectory_weights == cvxpy.vec(self.future_inputs), #+ cvxpy.vec(self.input_slack_future),
             self.output_matrix_future @ self.trajectory_weights == cvxpy.vec(self.future_outputs) #+ cvxpy.vec(self.output_slack_future),
         ]
         constraints += [cvxpy.sum(self.trajectory_weights) == 1]
         #constraints += [self.trajectory_weights >= 0]
+
+        constraints += [self.output_slack_past[:, -1] == 0]
 
         # Offline data sampling (if not online)
         if not ctrl.path_sampling.online_sampling:

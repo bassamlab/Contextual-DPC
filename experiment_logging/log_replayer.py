@@ -64,31 +64,75 @@ class LogReplayer:
         if self._debug_fig is not None:
             return
 
-        fig, ax = plt.subplots(figsize=(10, 8))
+        fig = plt.figure(figsize=(12, 12))
+        gs = fig.add_gridspec(3, 2, height_ratios=[3, 1, 1], hspace=0.3)
+
+        ax_xy = fig.add_subplot(gs[0, :])
+        ax_speed = fig.add_subplot(gs[1, 0])
+        ax_steer = fig.add_subplot(gs[1, 1])
+        ax_accel = fig.add_subplot(gs[2, 0])
+
         self._debug_fig = fig
-        self._debug_ax = ax
+        self._debug_ax = ax_xy
+        self._debug_ax_speed = ax_speed
+        self._debug_ax_steer = ax_steer
+        self._debug_ax_accel = ax_accel
 
-        init_line,  = ax.plot([], [], "g.-",  label="initial outputs")
-        ref_line,   = ax.plot([], [], "b.-",  label="reference")
-        pred_line,  = ax.plot([], [], "r.-",  label="predicted outputs")
-        init_ws_line, = ax.plot([], [], "g--", alpha=0.9, label="initial outputs (+slack)")
-        pred_ws_line, = ax.plot([], [], "r--", alpha=0.9, label="predicted outputs (+slack)")
+        # xy plot artists (same as before)
+        init_line, = ax_xy.plot([], [], "g.-", label="initial outputs")
+        ref_line, = ax_xy.plot([], [], "b.-", label="reference")
+        pred_line, = ax_xy.plot([], [], "r.-", label="predicted outputs")
+        init_ws_line, = ax_xy.plot([], [], "g--", alpha=0.9, label="initial outputs (+slack)")
+        pred_ws_line, = ax_xy.plot([], [], "r--", alpha=0.9, label="predicted outputs (+slack)")
+        ax_xy.legend()
+        ax_xy.set_xlabel("x [m]")
+        ax_xy.set_ylabel("y [m]")
+        ax_xy.set_aspect("equal", adjustable="box")
 
-        ax.legend()
-        ax.set_xlabel("x [m]")
-        ax.set_ylabel("y [m]")
-        ax.set_aspect("equal", adjustable="box")
+        # speed plot artists
+        speed_ref, = ax_speed.plot([], [], "b.-", label="reference")
+        speed_ini, = ax_speed.plot([], [], "g.-", label="initial")
+        speed_ini_ws, = ax_speed.plot([], [], "g--", alpha=0.9, label="initial (+slack)")
+        speed_pred, = ax_speed.plot([], [], "r.-", label="predicted")
+        ax_speed.set_ylabel("v [m/s]")
+        ax_speed.set_xlabel("step")
+        ax_speed.legend(fontsize=8)
+        ax_speed.set_title("Speed profile")
+
+        # steering plot artists
+        steer_ini, = ax_steer.plot([], [], "g.-", label="initial")
+        steer_pred, = ax_steer.plot([], [], "r.-", label="planned")
+        ax_steer.set_ylabel("δ [rad]")
+        ax_steer.set_xlabel("step")
+        ax_steer.legend(fontsize=8)
+        ax_steer.set_title("Steering angle")
+
+        # acceleration plot artists
+        accel_ini, = ax_accel.plot([], [], "g.-", label="initial")
+        accel_pred, = ax_accel.plot([], [], "r.-", label="planned")
+        ax_accel.set_ylabel("a [m/s²]")
+        ax_accel.set_xlabel("step")
+        ax_accel.legend(fontsize=8)
+        ax_accel.set_title("Acceleration")
 
         self._debug_artists = {
             "init": init_line,
-            "ref":  ref_line,
+            "ref": ref_line,
             "pred": pred_line,
             "init_ws": init_ws_line,
             "pred_ws": pred_ws_line,
             "past": [],
-            "fut":  [],
-            "yaw_ref":  [],
+            "fut": [],
+            "yaw_ref": [],
             "yaw_pred": [],
+            "speed_ref": speed_ref,
+            "speed_ini": speed_ini,
+            "speed_ini_ws": speed_ini_ws,
+            "speed_pred": speed_pred,
+            "steer_ini": steer_ini,
+            "steer_pred": steer_pred,
+            "accel_ini": accel_ini,
+            "accel_pred": accel_pred,
         }
 
     # ------------------------------------------------------------------
@@ -199,7 +243,7 @@ class LogReplayer:
         artists["yaw_pred"] = self._yaw_quiver(ax, out_xy, pred_yaw, stride=pred_stride, L=L)
 
         # --- axis limits & title ---
-        lim = 2.0
+        lim = 5.0
         ax.set_xlim(ini_xy[-1, 0] - lim, ini_xy[-1, 0] + lim)
         ax.set_ylim(ini_xy[-1, 1] - lim, ini_xy[-1, 1] + lim)
 
@@ -208,6 +252,51 @@ class LogReplayer:
             title += f" | step={sim_step}"
         title += f" | t={s['t']:.2f}s"
         ax.set_title(title)
+
+        # --- speed, steering, acceleration profiles ---
+        num_inputs = 2  # [steer, accel]
+
+        # Speed (index 2 in outputs)
+        ini_v = ini[2, :]
+        out_v = out[2, :]
+        ref_v = ref[2, :]
+        t_ini = np.arange(-len(ini_v), 0)
+        t_fut = np.arange(len(out_v))
+
+        artists["speed_ini"].set_data(t_ini, ini_v)
+        artists["speed_pred"].set_data(t_fut, out_v)
+        artists["speed_ref"].set_data(t_fut, ref_v)
+        self._debug_ax_speed.relim()
+        self._debug_ax_speed.autoscale_view()
+
+        # Inputs: initial and future
+        ini_inputs = s.get("initial_inputs")
+        fut_inputs = s.get("future_inputs")
+
+        if ini_inputs is not None and fut_inputs is not None:
+            ini_inputs = np.asarray(ini_inputs)
+            fut_inputs = np.asarray(fut_inputs)
+
+            # Steering (input index 0)
+            t_ini_u = np.arange(-ini_inputs.shape[1], 0)
+            t_fut_u = np.arange(fut_inputs.shape[1])
+
+            artists["steer_ini"].set_data(t_ini_u, ini_inputs[0, :])
+            artists["steer_pred"].set_data(t_fut_u, fut_inputs[0, :])
+            self._debug_ax_steer.relim()
+            self._debug_ax_steer.autoscale_view()
+
+            # Acceleration (input index 1)
+            artists["accel_ini"].set_data(t_ini_u, ini_inputs[1, :])
+            artists["accel_pred"].set_data(t_fut_u, fut_inputs[1, :])
+            self._debug_ax_accel.relim()
+            self._debug_ax_accel.autoscale_view()
+
+        if ini_slack is not None and ini_slack.shape == ini.shape:
+            ini_ws_v = ini[2, :] + ini_slack[2, :]
+            artists["speed_ini_ws"].set_data(t_ini, ini_ws_v)
+        else:
+            artists["speed_ini_ws"].set_data([], [])
 
     @staticmethod
     def _yaw_quiver(ax, xy, yaw, stride=1, L=0.5, alpha=0.8, linewidth=0.8):

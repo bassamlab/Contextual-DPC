@@ -97,8 +97,9 @@ class VehicleScenario:
         x = float(data[idx, 1])
         y = float(data[idx, 2])
         yaw = float(data[idx, 3]) if data.shape[1] > 3 else 0.0
+        v = float(data[idx, 5])
 
-        return np.array([[x, y, yaw]], dtype=float)
+        return np.array([[x, y, yaw, 0.0, v]], dtype=float)
 
     # ---------- helpers ----------
 

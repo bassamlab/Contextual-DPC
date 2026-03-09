@@ -57,7 +57,7 @@ class F1TenthMultibodySimulation(VehicleSimulation):
         self.env = None
         self._last_delta = 0.0  # from obs["delta"], used for action conversion
 
-        sim_freq_hz = float(getattr(self.cfg.experiment, "simulation_freq_hz", 100.0))
+        sim_freq_hz = float(getattr(self.cfg.experiment, "simulation_freq_hz", 1000.0))
         control_freq_hz = float(getattr(self.cfg.experiment, "control_freq_hz", 10.0))
         self.control_every_n_steps = max(1, int(round(sim_freq_hz / control_freq_hz)))
 
@@ -67,12 +67,6 @@ class F1TenthMultibodySimulation(VehicleSimulation):
 
         self.dynamic_friction = float(getattr(cfg.experiment.friction, "dynamic", False))
         self.mu = float(getattr(cfg.experiment.friction, "mu", 1.0))
-
-        # steering velocity limit (same fallback logic as your BaseVehicleExperiment)
-        if hasattr(self.cfg, "controller") and hasattr(self.cfg.controller, "action_interface"):
-            self.max_steerv = float(getattr(self.cfg.controller.action_interface, "steerv_max", 1.0))
-        else:
-            self.max_steerv = float(getattr(self.cfg.experiment.random_policy, "max_steerv", 1.0))
 
         name = str(cfg.experiment.track.name)
         root = Path(cfg.experiment.track.root)
@@ -89,7 +83,7 @@ class F1TenthMultibodySimulation(VehicleSimulation):
         kwargs["num_agents"] = self.num_agents
         kwargs["map_ext"] = map_ext
         kwargs["map"] = map_path
-        kwargs["timestep"] = 0.01
+        kwargs["timestep"] = 1/sim_freq_hz
         kwargs["model"] = 'MB'
         kwargs["drive_control_mode"] = "acc"
         kwargs["steering_control_mode"] = "angle"
@@ -137,22 +131,8 @@ class F1TenthMultibodySimulation(VehicleSimulation):
             except Exception:
                 pass
 
-        if poses is None:
-            initial_states = np.zeros((self.num_agents, 3), dtype=float)
-        else:
-            p = np.asarray(poses, dtype=float)
-            if p.ndim == 1 and p.shape[0] == 3:
-                initial_states = p.reshape(1, 3)
-            elif p.ndim == 2 and p.shape[1] == 3:
-                initial_states = p
-            else:
-                raise ValueError("poses must have shape (3,) or (N,3) with columns [x, y, yaw].")
-
-        if initial_states.shape[0] != self.num_agents:
-            raise ValueError(
-                f"poses has {initial_states.shape[0]} rows but env was created with num_agents={self.num_agents}."
-            )
-
+        initial_states = np.zeros((self.num_agents, 7), dtype=float)
+        initial_states[:, :5] = poses
         obs, _reward, _done, info = self.env.reset(initial_states)
         return self._standardize_obs(obs), info
 
