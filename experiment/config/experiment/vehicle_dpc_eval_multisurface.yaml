@@ -14,14 +14,14 @@ experiment:
   num_vehicles: 1
 
   #simulation configurations
-  duration_sec: 30
+  duration_sec: 500
   timestep: 0.1
-  simulation_timestep: 0.01
+  simulation_timestep: 0.001
   obstacles: false
   crash_error_threshold: 1.5
 
   #Controller parameters
-  simulation_freq_hz: 100
+  simulation_freq_hz: 1000
   control_freq_hz: 10
 
   #plotting & results
@@ -48,8 +48,8 @@ experiment:
     root: "scenario/vehicle"
     start_idx: 0
   friction:
-    mu: 1.0
-    dynamic: False
+    mu: 0.5
+    dynamic: true
   render_mode: human_fast
   control_input: accl
   observation_config:

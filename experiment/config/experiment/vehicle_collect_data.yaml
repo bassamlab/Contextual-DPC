@@ -1,6 +1,6 @@
 # @package _global_
 defaults:
-  - /controller: prediction_error_eval
+  - /controller: default_vehicle_dpc_controller
   - /dataset: default_vehicle
   - /system: vehicle
   - /evaluation: default
@@ -11,12 +11,12 @@ experiment:
   _target_: experiment.vehicle.collect_data.VehicleCollectData
 
   # runtime
-  duration_sec: 500.0
+  duration_sec: 1000.0
   timestep: 0.1
-  simulation_timestep: 0.01
+  simulation_timestep: 0.001
 
   control_freq_hz: 10.0
-  simulation_freq_hz: 100.0
+  simulation_freq_hz: 1000.0
   dlk: 2.0
 
   # env
@@ -30,8 +30,8 @@ experiment:
     type: dynamic_state
 
   friction:
-    dynamic: False
-    mu: 1.0
+    dynamic: false
+    mu: 0.5
 
   # data collection
   dataset_root: data/vehicle/new_data
@@ -46,12 +46,15 @@ experiment:
 
   # random driving distribution
   random_policy:
-    update_every_n_steps: 50   # change mean targets every 1s (old: i%100)
+    update_every_n_steps: 100   # change mean targets every 1s (old: i%100)
     steer_mean_range: [-0.4189, 0.4189]
-    vel_mean_range: [5.0, 25.0]
+    #steer_mean_range: [-0.05, 0.05]
+    vel_mean_range: [8.0, 25.0]
+    #vel_mean_range: [15.0, 25.0]
     steer_sigma: 0.1
     vel_sigma: 0.5
-    max_accl: 8.0
+    max_accl: 11.5
+    min_accl: -45.0
     max_steerv: 3.14159
 
   # disable training data loading

@@ -1,4 +1,4 @@
-path: data/vehicle/2026-03-06_17-22-05_
+path: data/vehicle/multisurface_eval
 merge_data: true # load and merge all datasets in the specified path
 
 alignment:
@@ -6,9 +6,9 @@ alignment:
   method: pose
 
 normalization:
-  enabled: false
+  enabled: true
   method: z_score
 
 online_trajectory_update:
-  enabled: False
+  enabled: false
   method: append

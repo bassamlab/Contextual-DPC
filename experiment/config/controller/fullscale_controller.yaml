@@ -11,11 +11,11 @@ defaults:
 # ---------- DPC core ----------
 num_traj: 100            # like old script: NUM_TRAJ
 lambda_g: 10.1            # like old script: LAMBDA_G
-lambda_sigma: 0.1      # like old script: LAMBDA_SIGMA
+lambda_sigma: 100.0     # like old script: LAMBDA_SIGMA
 
 # Horizons (match whatever your old vehicle_dpc used; adjust if needed)
-initialization_horizon: 20
-prediction_horizon: 10
+initialization_horizon: 10
+prediction_horizon: 30
 
 # ---------- Cost matrices ----------
 # num_inputs = 2  (steering, accel)
@@ -24,21 +24,21 @@ r_k:
   - [0.0, 0.1]
 
 r_dk:
-  - [0.1, 0.0]
-  - [0.0, 0.1]
+  - [1.0, 0.0]
+  - [0.0, 1.0]
 
 # num_outputs = 4 (x, y, v, yaw)
 q_k:
-  - [10.0, 0.0, 0.0, 0.0]
-  - [0.0, 10.0, 0.0, 0.0]
-  - [0.0, 0.0, 1.1, 0.0]
-  - [0.0, 0.0, 0.0, 100.1]
+  - [1.1, 0.0, 0.0, 0.0]
+  - [0.0, 10.1, 0.0, 0.0]
+  - [0.0, 0.0, 10.1, 0.0]
+  - [0.0, 0.0, 0.0, 10.1]
 
 q_fk:
-  - [10.0, 0.0, 0.0, 0.0]
-  - [0.0, 10.0, 0.0, 0.0]
-  - [0.0, 0.0, 0.0, 0.0]
-  - [0.0, 0.0, 0.0, 0.0]
+  - [1.1, 0.0, 0.0, 0.0]
+  - [0.0, 10.1, 0.0, 0.0]
+  - [0.0, 0.0, 10.1, 0.0]
+  - [0.0, 0.0, 0.0, 10.1]
 
 # ---------- Vehicle I/O definition ----------
 # Old dataset format:
@@ -52,12 +52,12 @@ output_names: ["pose_x", "pose_y", "linear_vel_x", "pose_theta"]
 
 # ---------- Constraints in physical units ----------
 # These are the classic F1TENTH bounds (from env params in your logs / old code)
-u_min: [-8.0,  -0.4189]    # accl, delta
-u_max: [ 8.0,   0.4189]
+u_min: [-45.0,  -0.4189]    # accl, delta
+u_max: [ 11.5,   0.4189]
 
 # broad, safe defaults; tighten later
-y_min: [-1.0e9, -1.0e9, -5.0, -3.141592653589793]
-y_max: [ 1.0e9,  1.0e9, 25.0,  3.141592653589793]
+y_min: [-1.0e9, -1.0e9,  0.0, -6]
+y_max: [ 1.0e9,  1.0e9, 25.0,  6]
 
 # ---------- Action interface to the env ----------
 # Keep old script conversion:
