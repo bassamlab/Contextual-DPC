@@ -107,14 +107,14 @@ class VehicleDPCEval(BaseVehicleExperiment):
 
     # ------------------ Buffer building happens here ------------------
 
-    def log_step(self, i: int, obs: Dict[str, Any], action: np.ndarray, *, reference: Union[np.ndarray, None] = None) -> None:
+    def log_step(self, i: int, obs: Dict[str, Any], action: np.ndarray, *, reference: Union[np.ndarray, None] = None, progress = None) -> None:
         """
         Called at control rate by your base run loop.
         We use it to:
           1) keep existing CSV logging (super)
           2) append measured y_k and applied u_k (in DPC convention)
         """
-        super().log_step(i, obs, action, reference=self._ref_log)
+        super().log_step(i, obs, action, reference=self._ref_log, progress=progress)
 
         # outputs y_k = [x, y, v, yaw]
         x = float(obs["pose_x"])

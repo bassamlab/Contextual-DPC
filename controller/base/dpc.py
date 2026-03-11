@@ -51,7 +51,7 @@ class DPC(PredictiveController):
         # Single solve (captures stdout/stderr); verbosity controlled by config
         primary_result = self._solve_with_capture(
             solver_kwargs={
-                "solver": "OSQP",
+                #"solver": "CPLEX",
                 #"warm_start": False,
                 #"ignore_dpp": True,
                 #"eps_abs": 1e-6,

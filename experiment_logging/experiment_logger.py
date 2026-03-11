@@ -12,15 +12,27 @@ class ExperimentLogger:
         self._experiment_buf = None
         self._dpc_buf = None
         self._log = None
+        self._context = {}
 
     # ------------------------------------------------------------------
     # Logging
     # ------------------------------------------------------------------
 
+    def log_context(self, context: dict) -> None:
+        if not hasattr(self, "_context") or self._context is None:
+            self._context = {}
+
+        for k, v in context.items():
+            if isinstance(v, np.ndarray):
+                self._context[k] = v
+            else:
+                self._context[k] = np.asarray(v) if isinstance(v, (list, tuple)) else v
+
     def log_experiment_step(
         self,
         *,
         t: float,
+        progress: float,
         state: np.ndarray,
         input: np.ndarray,
         reference: Optional[np.ndarray] = None,
@@ -29,12 +41,14 @@ class ExperimentLogger:
         if self._experiment_buf is None:
             self._experiment_buf = {
                 "time": [],
+                "progress": [],
                 "state": [],
                 "input": [],
                 "reference": [],
                 "output": [],
             }
         self._experiment_buf["time"].append(t)
+        self._experiment_buf["progress"].append(progress)
         self._experiment_buf["state"].append(state)
         self._experiment_buf["input"].append(input)
         self._experiment_buf["reference"].append(reference)
@@ -113,11 +127,18 @@ class ExperimentLogger:
         def _opt(arr):
             return None if all(v is None for v in arr) else np.asarray(arr)
 
+        merged_context = {}
+        if hasattr(self, "_context") and self._context is not None:
+            merged_context.update(self._context)
+        if context is not None:
+            merged_context.update(context)
+
         experiment_arrays = None
         if self.has_experiment_steps:
             buf = self._experiment_buf
             experiment_arrays = dict(
                 time=np.asarray(buf["time"]),
+                progress=np.asarray(buf["progress"]),
                 state=np.asarray(buf["state"]),
                 input=np.asarray(buf["input"]),
                 reference=_opt(buf["reference"]),
@@ -148,6 +169,6 @@ class ExperimentLogger:
         self._log = ExperimentLog(
             experiment=experiment_arrays,
             dpc=dpc_arrays,
-            context=context,
+            context=merged_context,
         )
         return self._log

@@ -31,7 +31,7 @@ experiment:
 
   friction:
     dynamic: false
-    mu: 0.5
+    mu: 1.1
 
   # data collection
   dataset_root: data/vehicle/new_data

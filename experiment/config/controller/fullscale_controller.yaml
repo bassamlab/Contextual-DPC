@@ -9,7 +9,7 @@ defaults:
   - path_sampling/sampling_default
 
 # ---------- DPC core ----------
-num_traj: 100            # like old script: NUM_TRAJ
+num_traj: 200            # like old script: NUM_TRAJ
 lambda_g: 10.1            # like old script: LAMBDA_G
 lambda_sigma: 100.0     # like old script: LAMBDA_SIGMA
 
@@ -29,13 +29,13 @@ r_dk:
 
 # num_outputs = 4 (x, y, v, yaw)
 q_k:
-  - [1.1, 0.0, 0.0, 0.0]
+  - [0.1, 0.0, 0.0, 0.0]
   - [0.0, 10.1, 0.0, 0.0]
   - [0.0, 0.0, 10.1, 0.0]
   - [0.0, 0.0, 0.0, 10.1]
 
 q_fk:
-  - [1.1, 0.0, 0.0, 0.0]
+  - [0.1, 0.0, 0.0, 0.0]
   - [0.0, 10.1, 0.0, 0.0]
   - [0.0, 0.0, 10.1, 0.0]
   - [0.0, 0.0, 0.0, 10.1]

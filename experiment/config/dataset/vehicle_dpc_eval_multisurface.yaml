@@ -1,5 +1,5 @@
-path: data/vehicle/multisurface_eval
-merge_data: true # load and merge all datasets in the specified path
+path: data/vehicle/simulation/2026-03-10_12-16-07_+experiment=vehicle_collect_data
+merge_data: false # load and merge all datasets in the specified path
 
 alignment:
   enabled: true

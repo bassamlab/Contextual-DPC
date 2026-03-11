@@ -48,8 +48,8 @@ experiment:
     root: "scenario/vehicle"
     start_idx: 0
   friction:
-    mu: 0.5
-    dynamic: true
+    mu: 1.1
+    dynamic: false
   render_mode: human_fast
   control_input: accl
   observation_config:

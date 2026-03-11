@@ -111,16 +111,18 @@ class BaseVehicleExperiment:
         dt = float(getattr(self.cfg.experiment, "timestep", 0.1))
         final_i = int(duration_sec / dt)
 
+        self.log_context()
+
         for i in range(final_i):
             start_time = time.time()
 
             # --- compute control ---
-            ref = self.reference_generator.get_reference(obs, self.cfg.controller.prediction_horizon)
+            ref, progress = self.reference_generator.get_reference(obs, self.cfg.controller.prediction_horizon)
             action = self.step_control(i, obs, ref)  # returns [[steerpos, accl]]
             self.cli_update(start_time, i, final_i, obs, ref)
             # else: hold last action
             agent_obs = obs.get("agent_0", obs)
-            self.log_step(i, agent_obs, action)
+            self.log_step(i, agent_obs, action, progress=progress)
             if self.cfg.dataset.online_trajectory_update.enabled:
                 self.online_trajectory_updater.push_sample(action, obs_array)
                 self.online_trajectory_updater.update(self.data)
@@ -307,7 +309,7 @@ class BaseVehicleExperiment:
 
     # ------------------ Logging / render / sync ------------------
 
-    def log_step(self, i: int, obs: Dict[str, Any], action: np.ndarray, *, reference: Union[np.ndarray, None] = None) -> None:
+    def log_step(self, i: int, obs: Dict[str, Any], action: np.ndarray, *, reference: Union[np.ndarray, None] = None, progress = None) -> None:
         """
         Log one vehicle timestep.
         """
@@ -341,11 +343,21 @@ class BaseVehicleExperiment:
         )
         self.experiment_logger.log_experiment_step(
             t=timestamp_s,
+            progress=progress,
             state=state,
             input=control,
             reference=reference,
             # optional: trajectory_weights=g, etc
         )
+
+    def log_context(self):
+        raceline = self.reference_generator.get_raceline()
+
+        context = {
+            "raceline": raceline,
+        }
+
+        self.experiment_logger.log_context(context)
 
     def render_step(self) -> None:
         # Render iff the environment was created with a render_mode

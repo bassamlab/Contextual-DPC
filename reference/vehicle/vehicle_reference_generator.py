@@ -21,6 +21,7 @@ class VehicleReferenceGenerator:
         # raceline reference arrays
         idx = self.scenario.raceline_col_idx
 
+        self._progress = self.scenario.raceline_data[:, 0]
         self._ref_x = self.scenario.raceline_data[:, idx["x_m"]]
         self._ref_y = self.scenario.raceline_data[:, idx["y_m"]]
         self._ref_yaw = self.scenario.raceline_data[:, idx["psi_rad"]]
@@ -114,4 +115,11 @@ class VehicleReferenceGenerator:
         ref[1, :] = self._ref_y[ind_list[2:]]
         ref[2, :] = self._ref_speed[ind_list[2:]]
         ref[3, :] = ref_yaw[ind_list[2:]]
-        return ref
+
+        progress = self._progress[ind_list[0]]
+
+        return ref, progress
+
+    def get_raceline(self):
+        return [self._progress, self._ref_x, self._ref_y, self._ref_speed, self._ref_yaw]
+
