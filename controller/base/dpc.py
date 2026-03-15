@@ -211,7 +211,7 @@ class DPC(PredictiveController):
         constraints += [cvxpy.sum(self.trajectory_weights) == 1]
         #constraints += [self.trajectory_weights >= 0]
 
-        constraints += [self.output_slack_past[:, -1] == 0]
+        #constraints += [self.output_slack_past[:, -1] == 0]
 
         # Offline data sampling (if not online)
         if not ctrl.path_sampling.online_sampling:
