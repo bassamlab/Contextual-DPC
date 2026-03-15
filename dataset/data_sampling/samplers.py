@@ -706,7 +706,7 @@ def contextual_sampling(
         debug=debug,
     )
 
-    temperature = 0.5
+    temperature = 1.0
     probabilities = np.exp(-dists / (temperature + 1e-12))
     probabilities /= np.sum(probabilities)
 
