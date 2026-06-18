@@ -9,12 +9,12 @@ defaults:
   - path_sampling/prediction_error_eval
 
 # ---------- DPC core ----------
-num_traj: 50            # like old script: NUM_TRAJ
-lambda_g: 1.0            # like old script: LAMBDA_G
-lambda_sigma: 10.0      # like old script: LAMBDA_SIGMA
+num_traj: 100            # like old script: NUM_TRAJ
+lambda_g: 1.1            # like old script: LAMBDA_G
+lambda_sigma: 10.1      # like old script: LAMBDA_SIGMA
 
 # Horizons (match whatever your old vehicle_dpc used; adjust if needed)
-initialization_horizon: 10
+initialization_horizon: 5
 prediction_horizon: 10
 
 # ---------- Cost matrices ----------

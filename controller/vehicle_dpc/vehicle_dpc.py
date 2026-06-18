@@ -223,7 +223,7 @@ class VehicleDPC:
                        "sim_step": ctrl_step}
             )
         else:
-            (inputs, outputs, trajectory_weights, output_matrix_past, output_matrix_future) = result
+            (inputs, outputs, trajectory_weights, output_matrix_past, output_matrix_future, meta) = result
 
         if self.ctrl.debug_plot.enabled and self.ctrl.debug_plot.raw:
 
@@ -273,7 +273,7 @@ class VehicleDPC:
             self.debug_plot(self.ref_path, initial_inputs, initial_outputs,
                             inputs, outputs, self.output_dim,
                             sim_step=ctrl_step, sim_time=sim_time)
-        return accl, steer, x, y, v,yaw
+        return accl, steer, x, y, v,yaw, meta
 
     def deques_to_padded_array(deques, pad_value=0.0):
         horizon = max((len(dq) for dq in deques), default=0)

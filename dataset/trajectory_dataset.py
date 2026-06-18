@@ -64,6 +64,9 @@ class TrajectoryDataset:
         self.input_matrix = _data["input_matrix"]
         self.output_matrix = _data["output_matrix"]
         self.normalization_stats = _data["normalization_stats"]
+        self.dataset_labels = np.array(_data["dataset_labels"])
+
+        print(f"Number of trajectories in dataset: {self.input_matrix.shape[1]}")
 
         self.Up = None
 
@@ -514,6 +517,7 @@ class TrajectoryDataset:
         # no preprocessed match -> preprocess best_raw if found
         raw_files = all_raws if merge_data else [best_raw]
         if raw_files:
+            print(f"Found {len(raw_files)} compatible raw files: {', '.join(str(f) for f in raw_files)}")
             data = [np.load(file) for file in raw_files]
             out_dir = Path(best_raw).parent / "preprocessed"
             out_dir.mkdir(exist_ok=True)
@@ -577,16 +581,20 @@ class TrajectoryDataset:
         output_dim = num_outputs
         log.info("[preprocess_data] Standard IO matrices.")
         in_mats, out_mats = [], []
-        for raw in raw_data:
-            data = np.copy(raw[:, 2:]) # first two columns are time and agent id and therefore dropped
+        dataset_labels = []  # ADD THIS
+
+        for i, raw in enumerate(raw_data):
+            data = np.copy(raw[:, 2:])
             in_mat, out_mat = make_input_output_matrices(
                 data, init_horizon, pred_horizon, num_inputs, stride=stride
             )
             in_mats.append(in_mat)
             out_mats.append(out_mat)
+            dataset_labels.append(np.full(in_mat.shape[1], i, dtype=int))  # ADD THIS
 
         in_mat = np.hstack(in_mats)
         out_mat = np.hstack(out_mats)
+        dataset_labels = np.hstack(dataset_labels)
         meta["pipeline"].append("standard_io_matrix")
         meta["step_results"].append({
             "input_matrix_shape": in_mat.shape,
@@ -676,6 +684,7 @@ class TrajectoryDataset:
         processed_data = {
             "input_matrix": in_mat,
             "output_matrix": out_mat,
+            "dataset_labels": dataset_labels,
             "normalization_stats": normalization_stats,
             "preprocess_config": preprocess_conf,
             "preprocess_params": meta["params"],

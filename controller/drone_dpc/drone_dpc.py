@@ -172,7 +172,7 @@ class DroneDPC:
                        "sim_step": ctrl_step}
             )
         else:
-            (inputs, outputs, trajectory_weights, output_matrix_past, output_matrix_future) = result
+            (inputs, outputs, trajectory_weights, output_matrix_past, output_matrix_future, meta) = result
 
         #debug plot
         if self.ctrl.plot_selected_trajectories:

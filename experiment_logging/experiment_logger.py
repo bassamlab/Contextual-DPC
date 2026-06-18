@@ -72,6 +72,7 @@ class ExperimentLogger:
         input_slack_future: Optional[np.ndarray] = None,
         output_slack_past: Optional[np.ndarray] = None,
         output_slack_future: Optional[np.ndarray] = None,
+        dataset_labels: Optional[np.ndarray] = None,
     ) -> None:
         if self._dpc_buf is None:
             self._dpc_buf = {
@@ -90,6 +91,7 @@ class ExperimentLogger:
                 "input_slack_future": [],
                 "output_slack_past": [],
                 "output_slack_future": [],
+                "dataset_labels": [],
             }
         self._dpc_buf["time"].append(t)
         self._dpc_buf["initial_inputs"].append(initial_inputs)
@@ -106,6 +108,7 @@ class ExperimentLogger:
         self._dpc_buf["input_slack_future"].append(input_slack_future)
         self._dpc_buf["output_slack_past"].append(output_slack_past)
         self._dpc_buf["output_slack_future"].append(output_slack_future)
+        self._dpc_buf["dataset_labels"].append(dataset_labels)
 
     # ------------------------------------------------------------------
     # Properties
@@ -164,6 +167,7 @@ class ExperimentLogger:
                 input_slack_future=_opt(buf["input_slack_future"]),
                 output_slack_past=_opt(buf["output_slack_past"]),
                 output_slack_future=_opt(buf["output_slack_future"]),
+                dataset_labels=_opt(buf["dataset_labels"]),
             )
 
         self._log = ExperimentLog(

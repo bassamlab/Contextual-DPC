@@ -117,7 +117,7 @@ class DeePCprediction(BaseDroneExperiment):
             #  - But it is not truly predicting the output, but rather comparing to PID
             #making prediction
             #try:
-            roll, pitch, yaw, thrust, x_pred, y_pred, z_pred = self.planner.plan(
+            roll, pitch, yaw, thrust, x_pred, y_pred, z_pred, *_ = self.planner.plan(
                 initial_inputs=initial_inputs,
                 initial_outputs=initial_outputs,
                 reference_trajectory=reference_traj,
@@ -167,7 +167,7 @@ class DeePCprediction(BaseDroneExperiment):
             f"[debug_drone] At max MAE idx {max_mae_idx} (t_rel {target['t_rel']}), rerunning and plotting via planner.plan")
         self.planner.debug_drone = True
         # Rerun planner at this index, to get the latest reliable dynamic output
-        roll, pitch, yaw, thrust, x, y, z = self.planner.plan(
+        roll, pitch, yaw, thrust, x, y, z, *_ = self.planner.plan(
             target["initial_inputs"],
             target["initial_outputs"],
             target["reference_traj"]

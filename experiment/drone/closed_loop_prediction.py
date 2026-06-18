@@ -90,7 +90,7 @@ class ClosedLoopPrediction(BaseDroneExperiment):
             )
             # Pass sim_step (i) and sim_time to planner.plan so logs contain them
             sim_time = i / self.env.CTRL_FREQ if getattr(self, "env", None) and getattr(self.env, "CTRL_FREQ", None) else None
-            self.roll, self.pitch, self.yaw, self.thrust, self.pred_x, self.pred_y, self.pred_z = self.planner.plan(
+            self.roll, self.pitch, self.yaw, self.thrust, self.pred_x, self.pred_y, self.pred_z, *_ = self.planner.plan(
                 initial_inputs=inputs_array,
                 initial_outputs=outputs_array,
                 reference_trajectory=reference_traj,

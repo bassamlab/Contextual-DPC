@@ -112,7 +112,39 @@ class DPC(PredictiveController):
             input_slack_future=deepcopy(self.input_slack_future.value),
             output_slack_past=deepcopy(self.output_slack_past.value),
             output_slack_future=deepcopy(self.output_slack_future.value),
+            dataset_labels=deepcopy(self.model.dataset_labels[self.meta["selected_indices"]]),
         )
+        selected_labels = self.model.dataset_labels[self.meta["selected_indices"]]
+        selected_weights = self.trajectory_weights.value
+
+        unique_labels = np.unique(selected_labels)
+
+        # usage = np.array([
+        #     np.sum(np.abs(selected_weights[selected_labels == lab]))
+        #     for lab in unique_labels
+        # ])
+        # usage_fraction = usage / usage.sum()
+
+        usage = np.array([
+            sum(
+                np.linalg.norm(matrix[:, selected_labels == lab] @ selected_weights[selected_labels == lab]) ** 2
+                for matrix in [self.output_matrix_past.value, self.output_matrix_future.value]
+            )
+            for lab in unique_labels
+        ])
+        usage_fraction = usage / usage.sum()
+
+        counts = np.array([
+            np.sum(selected_labels == lab)
+            for lab in unique_labels
+        ])
+        data_fraction = counts / counts.sum()
+
+        meta = {"usage_fraction": usage_fraction, "data_fraction": data_fraction, "unique_labels": unique_labels}
+
+        # for lab, df, uf in zip(unique_labels, data_fraction, usage_fraction):
+        #     print(f"dataset {lab}: data_fraction={df:.4%}, usage_fraction={uf:.4%}")
+        # print(f"dataset {unique_labels[0]}: data_fraction={data_fraction[0]:.4%}, usage_fraction={usage_fraction[0]:.4%}")
 
         return (
             future_inputs,
@@ -120,6 +152,7 @@ class DPC(PredictiveController):
             trajectory_weights,
             output_matrix_past,
             output_matrix_future,
+            meta,
         )
 
     def _init_variables(self):
@@ -240,7 +273,7 @@ class DPC(PredictiveController):
             [
                 self.input_matrix_past.value, self.input_matrix_future.value,
                 self.output_matrix_past.value, self.output_matrix_future.value,
-                meta
+                self.meta
             ] = self.model.select_trajectories(
                 self.config,
                 initial_inputs=np.matrix.flatten(self.initial_inputs.value, order="F"),
