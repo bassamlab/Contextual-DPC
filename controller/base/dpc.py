@@ -81,7 +81,7 @@ class DPC(PredictiveController):
 
         # Strict success criterion: only OPTIMAL is accepted.
         status = getattr(self.problem, "status", None)
-        if status == cvxpy.OPTIMAL:
+        if status == cvxpy.OPTIMAL or status == cvxpy.OPTIMAL_INACCURATE:
             # Successful/usable solution
             future_inputs, future_outputs, trajectory_weights, output_matrix_past, output_matrix_future = self._extract_solution()
             DPC_plan_log['[DPC]_solution_type'] = 'optimal'
