@@ -51,6 +51,8 @@ class DPC(PredictiveController):
         # Single solve (captures stdout/stderr); verbosity controlled by config
         primary_result = self._solve_with_capture(
             solver_kwargs={
+                # Start OSQP from the previous step's solution (cvxpy's solve() defaults to False).
+                "warm_start": True,
                 #"solver": "CPLEX",
                 #"warm_start": False,
                 #"ignore_dpp": True,
@@ -236,7 +238,10 @@ class DPC(PredictiveController):
         ctrl = self.config.controller
 
         constraints += [
-            self.input_matrix_past @ self.trajectory_weights == cvxpy.vec(self.initial_inputs), #+ cvxpy.vec(self.input_slack_past),
+            # controller.input_slack (default false = paper formulation, U_p g = u_ini) relaxes the past-input
+            # consistency with the penalized slack sigma_u, as the lab controller needs at 50 Hz.
+            self.input_matrix_past @ self.trajectory_weights == cvxpy.vec(self.initial_inputs)
+            + (cvxpy.vec(self.input_slack_past) if ctrl.get("input_slack", False) else 0),
             self.output_matrix_past @ self.trajectory_weights == cvxpy.vec(self.initial_outputs) + cvxpy.vec(self.output_slack_past),
             self.input_matrix_future @ self.trajectory_weights == cvxpy.vec(self.future_inputs), #+ cvxpy.vec(self.input_slack_future),
             self.output_matrix_future @ self.trajectory_weights == cvxpy.vec(self.future_outputs) #+ cvxpy.vec(self.output_slack_future),

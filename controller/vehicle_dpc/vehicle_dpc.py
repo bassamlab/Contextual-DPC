@@ -21,14 +21,16 @@ import matplotlib.pyplot as plt
 
 from dataset.normalization import get_normalize_trajectory_fcn, get_denormalize_trajectory_fcn
 from dataset.trajectory_dataset import TrajectoryDataset
-# logging imports
-from experiment.vehicle.vehicle_data_logger import CustomVehicleLogger as DataLogger
+# logging imports (type hint only; the simulation logger needs pandas, which the lab runtime lacks)
+from typing import TYPE_CHECKING
+if TYPE_CHECKING:
+    from experiment.vehicle.vehicle_data_logger import CustomVehicleLogger as DataLogger
 import logging
 topic = 'vehicle_dpc' # topic for logger
 
 class VehicleDPC:
     def __init__(self, data: TrajectoryDataset, cfg,
-                 data_logger: Optional[DataLogger] = None
+                 data_logger: Optional['DataLogger'] = None
                  ):
         self.cfg = cfg
         self.ctrl = self.cfg.controller

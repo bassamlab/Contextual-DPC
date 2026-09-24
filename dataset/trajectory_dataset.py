@@ -8,7 +8,6 @@ from pathlib import Path
 import cvxpy
 import numpy as np
 import yaml
-from numba.cuda.initialize import initialize_all
 from numpy.typing import NDArray
 
 from omegaconf import DictConfig, OmegaConf
@@ -493,7 +492,9 @@ class TrajectoryDataset:
                         if not mismatch:
                             matches.append((npy_candidate, actual_pre, yfile))
 
-                if matches:
+                # A cached preprocessed match only represents this one run folder, so it must not
+                # short-circuit merge_data (which wants every compatible raw run combined).
+                if matches and not merge_data:
                     matches.sort(key=lambda tup: tup[0].stat().st_mtime, reverse=True)
                     npy_file, actual_preprocess, yfile = matches[0]
                     loaded = np.load(npy_file, allow_pickle=True)
