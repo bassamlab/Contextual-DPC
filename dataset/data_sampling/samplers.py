@@ -658,6 +658,57 @@ def leverage_score_sampling_stochastic(
     return selected
 
 
+def evidence_weights(
+    input_matrix_past: NDArray[np.float64],
+    output_matrix_past: NDArray[np.float64],
+    initial_inputs: NDArray[np.float64],
+    initial_outputs: NDArray[np.float64],
+    labels: NDArray[np.int_],
+    *,
+    neighbours: int = 40,
+    ridge: float = 1e-3,
+    scale: Any = 0.3,
+    prior_log_weights: Optional[NDArray[np.float64]] = None,
+    forgetting: float = 0.0,
+    floor: float = 0.01,
+) -> Tuple[NDArray[np.int_], NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]]:
+    """
+    Evidence of each dataset (label) for the current initial window.
+
+    For every label, the `neighbours` columns closest to the initial window (L2 over past inputs and outputs) are
+    combined to fit the window: min ||A g - w||^2 + ridge ||g||^2 s.t. sum(g) = 1 (closed form via the KKT system).
+    The RMS residual r_k gives a Gaussian log-likelihood -r_k^2 / (2 scale^2), where `scale` is the residual level of
+    matching data (discrepancy principle). scale="auto" uses the best fit of the current window, min_k r_k, as that
+    level, so the likelihood depends only on the residual ratios r_k / min_j r_j. With forgetting > 0 the log-posterior accumulates over calls,
+    L_t = forgetting * L_{t-1} + loglik_t. Weights are the normalized posterior, mixed with a uniform floor so every
+    dataset stays reachable.
+
+    Returns (unique_labels, weights, residuals, log_posterior).
+    """
+    w = np.concatenate([initial_inputs, initial_outputs])
+    H = np.vstack([input_matrix_past, output_matrix_past])
+    dist = np.linalg.norm(H - w[:, None], axis=0)
+    unique = np.unique(labels)
+    residuals = np.empty(len(unique))
+    for n, k in enumerate(unique):
+        idx = np.flatnonzero(labels == k)
+        m = min(neighbours, idx.size)
+        near = idx[np.argpartition(dist[idx], m - 1)[:m]] if m < idx.size else idx
+        A = H[:, near]
+        K = np.block([[A.T @ A + ridge * np.eye(m), np.ones((m, 1))], [np.ones((1, m)), np.zeros((1, 1))]])
+        g = np.linalg.solve(K, np.r_[A.T @ w, 1.0])[:m]
+        residuals[n] = np.linalg.norm(A @ g - w) / np.sqrt(w.size)
+    s_ = max(float(residuals.min()), 1e-9) if str(scale).lower() == "auto" else float(scale)
+    loglik = -residuals ** 2 / (2.0 * s_ ** 2)
+    log_post = loglik if prior_log_weights is None or prior_log_weights.shape != loglik.shape \
+        else forgetting * prior_log_weights + loglik
+    log_post = log_post - log_post.max()
+    post = np.exp(log_post)
+    post /= post.sum()
+    weights = (1.0 - floor) * post + floor / len(unique)
+    return unique, weights, residuals, log_post
+
+
 def contextual_sampling(
     input_matrix_past: NDArray[np.float64],
     input_matrix_future: NDArray[np.float64],
@@ -672,6 +723,7 @@ def contextual_sampling(
     output_weight_matrix: Optional[NDArray[np.float64]] = None,
     input_weight_matrix: Optional[NDArray[np.float64]] = None,
     distance_func: Optional[Callable[..., NDArray[np.float64]]] = None,
+    column_weights: Optional[NDArray[np.float64]] = None,
     seed: Optional[int] = 0,
     debug: bool = False,
     outdir: Optional[str] = None,
@@ -708,6 +760,8 @@ def contextual_sampling(
 
     temperature = 1.0
     probabilities = np.exp(-dists / (temperature + 1e-12))
+    if column_weights is not None:  # e.g. evidence weight of each column's dataset (evidence_weights)
+        probabilities = probabilities * column_weights
     probabilities /= np.sum(probabilities)
 
     rng = np.random.default_rng(seed)

@@ -1,0 +1,12 @@
+# fullscale_controller with evidence-weighted contextual sampling (see path_sampling/sampling_default.yaml).
+# CPM lab (2026-10-09, 50 Hz, forgetting 0.965 = ~0.6 s memory): weight on the matching tyre set 0.75-0.95 on held-out
+# recordings, pooled usage fraction in fast corners 0.68 vs 0.24 without evidence. At 10 Hz the same ~0.6 s memory is
+# forgetting 0.965^5 = 0.84.
+defaults:
+  - /controller/fullscale_controller@_here_
+  - _self_
+
+path_sampling:
+  evidence:
+    enabled: true
+    forgetting: 0.84

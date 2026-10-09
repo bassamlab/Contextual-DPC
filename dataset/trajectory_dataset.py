@@ -25,6 +25,7 @@ from dataset.data_sampling.samplers import (
     deterministic_leverage_score_sampling,
     leverage_score_sampling_stochastic,
     contextual_sampling,
+    evidence_weights,
     path_distance_sampling,
 )
 from dataset.alignment import get_align_fcn, get_matrix_align_fcn
@@ -323,6 +324,7 @@ class TrajectoryDataset:
                 seed=seed,
             )
 
+        evidence_meta = None
         # todo make a better selection function
         # Dispatch to samplers; samplers themselves handle debug/outdir visualization and viz_once.
         method_lower = (method or "none").lower()
@@ -361,6 +363,22 @@ class TrajectoryDataset:
         elif method_lower == "contextual":
             if initial_outputs is None or initial_inputs is None:
                 raise ValueError("Contextual sampling requires initial_inputs and outputs")
+            # Optional evidence weighting (controller.path_sampling.evidence.enabled): datasets that explain the
+            # current initial window better are drawn more often (see samplers.evidence_weights).
+            column_weights = None
+            ev = pconf.get("evidence", None) if pconf is not None else None
+            if ev is not None and bool(ev.get("enabled", False)):
+                labels = np.asarray(self.dataset_labels)
+                ev_labels, ev_weights, ev_residuals, ev_log_post = evidence_weights(
+                    reduced_input_matrix_past, reduced_output_matrix_past, initial_inputs, initial_outputs, labels,
+                    neighbours=int(ev.get("neighbours", 40)), ridge=float(ev.get("ridge", 1e-3)),
+                    scale=ev.get("scale", 0.3), prior_log_weights=getattr(self, "_evidence_log_post", None),
+                    forgetting=float(ev.get("forgetting", 0.0)), floor=float(ev.get("floor", 0.01)),
+                )
+                self._evidence_log_post = ev_log_post
+                column_weights = ev_weights[np.searchsorted(ev_labels, labels)]
+                evidence_meta = {"evidence_labels": ev_labels, "evidence_weights": ev_weights,
+                                 "evidence_residuals": ev_residuals}
             selected_indices = contextual_sampling(
                 reduced_input_matrix_past,
                 reduced_input_matrix_future,
@@ -373,6 +391,7 @@ class TrajectoryDataset:
                 output_reference=reference_future,
                 input_weight_matrix=ctrl.r_k,
                 output_weight_matrix=ctrl.q_k,
+                column_weights=column_weights,
                 debug=debug,
                 outdir=outdir,
                 viz_once=viz_once,
@@ -403,6 +422,8 @@ class TrajectoryDataset:
             "selected_indices": selected_indices,
             "selected_trajectory_count": int(selected_trajectory_count),
         }
+        if evidence_meta is not None:
+            meta.update(evidence_meta)
 
         # Assemble output matrices
         input_matrix_past_value = reduced_input_matrix_past[:, selected_indices]

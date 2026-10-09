@@ -115,6 +115,11 @@ class DPC(PredictiveController):
             output_slack_past=deepcopy(self.output_slack_past.value),
             output_slack_future=deepcopy(self.output_slack_future.value),
             dataset_labels=deepcopy(self.model.dataset_labels[self.meta["selected_indices"]]),
+            # evidence-weighted sampling only: posterior weight and fit residual per dataset label
+            **({"evidence_labels": np.asarray(self.meta["evidence_labels"]),
+                "evidence_weights": np.asarray(self.meta["evidence_weights"]),
+                "evidence_residuals": np.asarray(self.meta["evidence_residuals"])}
+               if "evidence_weights" in self.meta else {}),
         )
         selected_labels = self.model.dataset_labels[self.meta["selected_indices"]]
         selected_weights = self.trajectory_weights.value

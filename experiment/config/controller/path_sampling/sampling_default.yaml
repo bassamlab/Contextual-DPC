@@ -9,6 +9,16 @@ percentile_scale: 6
 clip_lower: 1.0
 clip_upper: 90.0
 
+# Evidence-weighted contextual sampling (samplers.evidence_weights): per dataset label, the nearest columns fit the
+# initial window; the residuals give a posterior over the datasets that weights the contextual draw. Off by default.
+evidence:
+  enabled: false
+  neighbours: 20      # nearest columns per dataset for the fit
+  ridge: 0.1          # ridge on the fit weights (sum g = 1)
+  scale: auto         # likelihood scale; auto = best fit of the current window (discrepancy principle)
+  forgetting: 0.0     # per sampling call: L_t = forgetting * L_{t-1} + loglik_t
+  floor: 0.01         # share of the uniform weight, keeps every dataset reachable
+
 
 # Debug
 sampling_debug: true
