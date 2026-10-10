@@ -70,8 +70,8 @@ dispatch `sampling: segment` in `trajectory_dataset.py`).
 
 ## Offline checks that need no vehicle
 
-`evaluation/exploratory/segment_sampling/` in the multisurface-racing repo (paths and rates are
-hard-coded for the sim data):
+`evaluation/exploratory/segment_sampling/offline/` in the multisurface-racing repo (paths and rates are
+hard-coded for the sim data; the folder's README indexes all diagnostics and results):
 - `offline_tuning.py`: share of the selected columns from the matching dataset in corners. Predicted
   the closed-loop ranking of the friction separation in simulation.
 - `offline_qp_replay.py`: runs the real controller on recorded windows. Does **not** predict
