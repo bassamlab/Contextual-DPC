@@ -709,6 +709,68 @@ def evidence_weights(
     return unique, weights, residuals, log_post
 
 
+def segment_precompute(
+    input_matrix_past: NDArray[np.float64],
+    output_matrix_past: NDArray[np.float64],
+    num_inputs: int,
+    *,
+    segment_length: int = 25,
+    ridge: float = 0.1,
+) -> Dict[str, Any]:
+    """
+    Offline part of segment sampling. Segment j holds the `segment_length` consecutive columns starting at j; it is
+    kept only if they come from one contiguous recording (each column's past inputs are the next column's shifted by
+    one step), so the segment is a Hankel matrix of one trajectory piece. For its past data A_j, the affine ridge fit
+    min ||A g - w||^2 + ridge ||g||^2 s.t. sum(g) = 1 has the residual e_j(w) = M_j w + b_j, with M_j = A P A^T - I and
+    b_j = A q from the inverse KKT matrix [[P, q], [q^T, s]]. M_j and b_j depend only on the data.
+    """
+    G = segment_length
+    H = np.vstack([input_matrix_past, output_matrix_past])
+    U, m = input_matrix_past, num_inputs
+    contiguous = np.all(np.isclose(U[m:, :-1], U[:-m, 1:], atol=1e-8, rtol=0), axis=0)  # pair (j, j+1)
+    breaks = np.concatenate([[0], np.cumsum(~contiguous)])
+    starts = np.arange(H.shape[1] - G + 1)
+    starts = starts[breaks[starts + G - 1] == breaks[starts]]  # no break inside the segment
+
+    A = np.lib.stride_tricks.sliding_window_view(H, G, axis=1)[:, starts].transpose(1, 0, 2)  # (S, rows, G)
+    K = np.zeros((len(starts), G + 1, G + 1))
+    K[:, :G, :G] = A.transpose(0, 2, 1) @ A + ridge * np.eye(G)
+    K[:, :G, G] = K[:, G, :G] = 1.0
+    K_inv = np.linalg.inv(K)
+    P, q = K_inv[:, :G, :G], K_inv[:, :G, G]
+    M = A @ P @ A.transpose(0, 2, 1) - np.eye(H.shape[0])
+    b = np.einsum("srg,sg->sr", A, q)
+    return {"starts": starts, "M": M, "b": b, "segment_length": G, "num_columns": H.shape[1]}
+
+
+def segment_sampling(
+    cache: Dict[str, Any],
+    initial_inputs: NDArray[np.float64],
+    initial_outputs: NDArray[np.float64],
+    num_samples: int,
+) -> NDArray[np.int_]:
+    """
+    Segment sampling: the columns of the recorded segments whose local affine behaviour best explains the initial
+    window w (see segment_precompute). Segments are ranked by their residual ||M_j w + b_j||; the best ones are taken
+    greedily without overlap, so the QP data is a mosaic Hankel matrix of disjoint trajectory pieces. Segments of a
+    single column reduce this to a distance-based (contextual) selection. No labels: conditions only need to be
+    constant within one segment.
+    """
+    w = np.concatenate([initial_inputs, initial_outputs])
+    residuals = np.linalg.norm(cache["M"] @ w + cache["b"], axis=1)
+    G = cache["segment_length"]
+    used = np.zeros(cache["num_columns"], dtype=bool)
+    selected = []
+    for j in cache["starts"][np.argsort(residuals)]:
+        if used[j:j + G].any():
+            continue
+        used[j:j + G] = True
+        selected.append(np.arange(j, j + G))
+        if len(selected) * G >= num_samples:
+            break
+    return np.concatenate(selected)[:num_samples]
+
+
 def contextual_sampling(
     input_matrix_past: NDArray[np.float64],
     input_matrix_future: NDArray[np.float64],

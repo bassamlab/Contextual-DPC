@@ -26,6 +26,8 @@ from dataset.data_sampling.samplers import (
     leverage_score_sampling_stochastic,
     contextual_sampling,
     evidence_weights,
+    segment_precompute,
+    segment_sampling,
     path_distance_sampling,
 )
 from dataset.alignment import get_align_fcn, get_matrix_align_fcn
@@ -360,6 +362,14 @@ class TrajectoryDataset:
                 outdir=outdir,
                 viz_once=viz_once,
             )
+        elif method_lower == "segment":
+            if getattr(self, "_segment_cache", None) is None:  # data-only part, computed once
+                self._segment_cache = segment_precompute(
+                    reduced_input_matrix_past, reduced_output_matrix_past, ctrl.num_inputs,
+                    segment_length=int(pconf.get("segment_length", 25)), ridge=float(pconf.get("segment_ridge", 0.1)),
+                )
+            selected_indices = segment_sampling(self._segment_cache, initial_inputs, initial_outputs,
+                                                selected_trajectory_count)
         elif method_lower == "contextual":
             if initial_outputs is None or initial_inputs is None:
                 raise ValueError("Contextual sampling requires initial_inputs and outputs")
