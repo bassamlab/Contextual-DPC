@@ -148,6 +148,9 @@ class DPC(PredictiveController):
         data_fraction = counts / counts.sum()
 
         meta = {"usage_fraction": usage_fraction, "data_fraction": data_fraction, "unique_labels": unique_labels}
+        if "evidence_weights" in self.meta:  # evidence-weighted sampling: the sampler's posterior over the datasets
+            meta["evidence_labels"] = np.asarray(self.meta["evidence_labels"])
+            meta["evidence_weights"] = np.asarray(self.meta["evidence_weights"])
 
         # for lab, df, uf in zip(unique_labels, data_fraction, usage_fraction):
         #     print(f"dataset {lab}: data_fraction={df:.4%}, usage_fraction={uf:.4%}")
@@ -210,7 +213,8 @@ class DPC(PredictiveController):
 
         objective += (
                 trajectory_weight_penalty
-                * cvxpy.quad_form(self.trajectory_weights, np.diag(np.ones(ctrl.num_traj)))
+                # = quad_form(g, I); sum_squares avoids cvxpy's ARPACK PSD check, which fails for some num_traj
+                * cvxpy.sum_squares(self.trajectory_weights)
                 * ctrl.num_traj
         )
         objective += ctrl.num_traj * output_slack_penalty * cvxpy.quad_form(

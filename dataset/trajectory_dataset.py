@@ -515,7 +515,9 @@ class TrajectoryDataset:
 
                 # A cached preprocessed match only represents this one run folder, so it must not
                 # short-circuit merge_data (which wants every compatible raw run combined).
-                if matches and not merge_data:
+                # dataset.reuse_cached_merge=true restores the old behaviour, where the newest cache in the
+                # first run folder is used (it holds the merged dataset the simulation results were made with).
+                if matches and (not merge_data or cfg.dataset.get("reuse_cached_merge", False)):
                     matches.sort(key=lambda tup: tup[0].stat().st_mtime, reverse=True)
                     npy_file, actual_preprocess, yfile = matches[0]
                     loaded = np.load(npy_file, allow_pickle=True)

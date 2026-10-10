@@ -73,6 +73,7 @@ class ExperimentLogger:
         output_slack_past: Optional[np.ndarray] = None,
         output_slack_future: Optional[np.ndarray] = None,
         dataset_labels: Optional[np.ndarray] = None,
+        **_extra,  # fields only the lab logger records (e.g. evidence_weights)
     ) -> None:
         if self._dpc_buf is None:
             self._dpc_buf = {
