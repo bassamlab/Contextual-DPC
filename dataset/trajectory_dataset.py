@@ -366,7 +366,7 @@ class TrajectoryDataset:
             if getattr(self, "_segment_cache", None) is None:  # data-only part, computed once
                 self._segment_cache = segment_precompute(
                     reduced_input_matrix_past, reduced_output_matrix_past, ctrl.num_inputs,
-                    segment_length=int(pconf.get("segment_length", 25)), ridge=float(pconf.get("segment_ridge", 0.1)),
+                    segment_length=int(pconf.get("segment_length", 25)), ridge=float(pconf.get("segment_ridge", 0.01)),
                 )
             selected_indices = segment_sampling(self._segment_cache, initial_inputs, initial_outputs,
                                                 selected_trajectory_count)
@@ -389,6 +389,24 @@ class TrajectoryDataset:
                 column_weights = ev_weights[np.searchsorted(ev_labels, labels)]
                 evidence_meta = {"evidence_labels": ev_labels, "evidence_weights": ev_weights,
                                  "evidence_residuals": ev_residuals}
+            # Optional segment gate (controller.path_sampling.segment_gate, columns): the best-fitting segment (see
+            # samplers.segment_sampling) admits only columns of its own recording within +-gate of it.
+            gate = int(pconf.get("segment_gate", 0)) if pconf is not None else 0
+            if gate > 0:
+                if getattr(self, "_segment_cache", None) is None:
+                    self._segment_cache = segment_precompute(
+                        reduced_input_matrix_past, reduced_output_matrix_past, ctrl.num_inputs,
+                        segment_length=int(pconf.get("segment_length", 25)), ridge=float(pconf.get("segment_ridge", 0.01)),
+                    )
+                best = segment_sampling(self._segment_cache, initial_inputs, initial_outputs, 1)[0]
+                cols = np.arange(self._segment_cache["num_columns"])
+                breaks = self._segment_cache["breaks"]
+                admissible = ((breaks[cols] == breaks[best]) & (np.abs(cols - best) <= gate)).astype(float)
+                column_weights = admissible if column_weights is None else column_weights * admissible
+            oracle = getattr(self, "oracle_label", None)  # diagnostic: only the dataset of the true condition
+            if oracle is not None:
+                mask = (np.asarray(self.dataset_labels) == oracle).astype(float)
+                column_weights = mask if column_weights is None else column_weights * mask
             selected_indices = contextual_sampling(
                 reduced_input_matrix_past,
                 reduced_input_matrix_future,

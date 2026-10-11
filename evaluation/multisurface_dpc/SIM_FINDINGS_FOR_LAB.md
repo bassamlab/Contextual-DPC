@@ -1,91 +1,76 @@
 # Simulation findings for the CPM lab (2026-10-11)
 
-Question: why does DPC select friction-consistent data in simulation but not in the lab, and does
-segment sampling help? All results on l_shape (multisurface-racing repo, 10 Hz), single runs. "Usage" =
-share of the QP solution coming from each friction dataset; "corners" = lateral acceleration in the top 20%.
+Question: why does DPC select friction-consistent data in simulation but not in the lab? All results on
+l_shape (multisurface-racing repo, 10 Hz, T_ini = 5), single runs. "Usage" = share of the QP solution from
+each friction dataset; "corners" = lateral acceleration in the top 20%. Details and scripts:
+`evaluation/exploratory/segment_sampling/` (README) in the multisurface-racing repo.
 
-## Status: sampling alone is not the solution yet
+## Most likely cause in the lab: the reference, then the data
 
-In simulation the clear friction selection comes from the QP (the original paper's mechanism); segment
-sampling enriches the candidate pool (~60% matching data in corners) and the QP sharpens it (73-78%).
-If the lab QP does not select, sampling alone gives roughly the pool purity, which is not enough. Two
-routes, in this order:
+1. **An infeasible reference breaks the controller whatever data it gets.** With the speed profile at
+   1.1x (and above) at mu=0.5, the car leaves the track at the first corner. Just before, the baseline QP
+   shifts to mu=1.1 data (55-63% usage, vs 31% at 1.0x): the "false promise" seen in the lab. But an
+   **oracle** that samples only from the matching dataset fails the same way. Wrong data is the symptom,
+   not the cause. There is no range where the reference is too aggressive but drivable: 1.0x is fine,
+   1.1x fails.
+2. **Paired coverage is a precondition.** With mu=0.5 recorded at a different speed than mu=1.1, neither
+   the QP nor any sampler selects (corner usage 14-19% separation). The data must contain the same
+   maneuvers at the same operating points with both tyre sets.
+3. Input slack (as in the lab) changes nothing. A short window (T_ini = 2) removes the QP's own selection,
+   but the lab already tried longer T_ini without effect.
 
-1. **Recreate the original mechanism in the lab.** Then it must work *without* sampling; sampling
-   only aids it. Find out what breaks it (data coverage and the reference are the main suspects below).
-2. **Or sample so that the mechanism is not needed**, i.e. the pool alone is (nearly) pure. Only then
-   does combining with an honest predictor (gamma-DDPC, see the end) make sense.
+## Checks for the lab, in order
 
-## Lab vs simulation: what explains the difference
+1. **Feasible reference:** rerun with a speed profile that the slippery tyres can drive. If the QP's
+   selection comes back, the reference was the problem (and the original paper mechanism holds).
+2. **Oracle DPC:** you know which tyres are mounted, so sample only from that tyre set's dataset. If even
+   the oracle fails, data selection is not the problem.
+3. **Data:** check that both tyre sets cover the same maneuvers and speeds (recording with an MPC that
+   fails in different places breaks this).
+4. Log the prediction ("promise") gap: planned position 0.9 s ahead vs where the car is then. A false
+   promise shows as a large gap; correct data lowered it by ~20% in simulation.
 
-| condition (sim) | QP's own friction selection | segment sampling (4 s x 6) |
-|---|---|---|
-| original setup (T_ini = 5 = 0.5 s, paired data) | works (uniform corners 45%, corr 0.81) | better (73%, corr 0.87) |
-| input slack on (as in the lab) | unchanged (44%, 0.82) | unchanged (74%, 0.86) |
-| short window T_ini = 2 (0.2 s) | **gone** (0%, 0.29), tracking much worse | **restored** (55%, 0.83) |
-| unpaired data (mu=0.5 recorded at another speed) | **gone** (14%, 0.22) | **cannot help** (19%, 0.05) |
-| measurement noise 5 cm / 0.01 rad | controller fails at mu=0.5 with any sampler | (not testable at this level) |
+## Oracle in simulation (what correct data buys)
 
-Separation = (implied mu at 1.1) - (implied mu at 0.5), as a share of 0.6, uniform friction, corners.
-Corr = correlation of implied friction with true friction on the multi-friction track, corners.
+| variant | tracking uniform mu=0.5 / 1.1 [m] | promise gap [m] | tracking multi [m] | multi corners usage corr |
+|---|---|---|---|---|
+| contextual sampling (baseline) | 0.155 / 0.208 | 0.17 / 0.16 | 0.191 | 0.81 |
+| segment-gated (below) | 0.174 / 0.194 | 0.14 / 0.13 | 0.191 | 0.95 |
+| oracle | 0.182 / 0.180 | 0.14 / 0.13 | 0.192 | 0.98 |
 
-1. **Input slack is not the cause.** With the slack penalized by lambda_sigma * num_traj it stays tiny.
-2. **Window length matters**, but note the lab already tried larger T_ini without much effect.
-3. **Paired coverage is a precondition for any selection.** The data must contain the *same maneuvers
-   at the same operating points* with both tyre sets. If one tyre set is driven differently (other
-   speeds, other lines, or an MPC that fails in different places), there is nothing to select between.
-   Neither the QP nor any sampler can fix this. Most likely lab issue given the data collection.
-4. Noise: untested at realistic lab levels; 5 cm / 0.01 rad without filtering breaks the controller.
+Correct data gives more honest predictions but not better tracking overall (better at mu=1.1, worse at
+mu=0.5). In simulation the QP's own selection is already good enough at a feasible reference.
 
-## Hypothesis to test in the lab: the reference makes the wrong data cheaper
+## If selection is needed: what works
 
-The lab reference is designed for high friction. In a tight corner on slippery tyres, high-friction
-columns let the predicted trajectory follow the reference, so the tracking cost outweighs the past-
-consistency penalty: the QP picks the data that *promises* the turn, not the data that matches the
-car. Checks:
-- log predicted vs realized trajectory in tight corners, together with the usage share per dataset;
-  a false promise shows as large prediction error exactly when high-friction usage is high
-- rerun with a reference that is feasible on low friction (slower speed profile): if selection
-  improves, the reference is the driver
-- larger lambda_sigma (past consistency more expensive) should shift usage toward the matching data
+- **The fit needs freedom.** Deciding the friction by how well a dataset's columns reproduce the initial
+  window (affine fit) is 96-98% correct in corners with 40 columns and ridge 0.01, but only ~70% with
+  20 columns and ridge 0.1. The lab's evidence weighting (`path_sampling.evidence`, defaults neighbours
+  20, ridge 0.1) sits in the weak regime; use neighbours 40, ridge 0.01.
+- **Segment-gated contextual sampling** (no labels): the best-fitting recorded segment (25 columns, ridge
+  0.01) admits only its own recording (or +-gate columns of it); contextual sampling draws within it.
+  Corners 100% correct (sampled = used), tracking as baseline:
 
-## Segment sampling (label-free, deterministic)
+      controller.path_sampling.sampling=contextual
+      ++controller.path_sampling.segment_gate=100000     # columns; 500 = +-1 lap works as well
+      ++controller.path_sampling.segment_length=25
 
-Rank short recorded segments by how well their own columns reproduce the current initial window
-(affine ridge fit, sum g = 1); give the QP the columns of the best k non-overlapping segments.
-Contextual sampling is the special case of one-column segments. Offline precompute per segment;
-~2 ms per step. Code: dpc repo (`samplers.segment_precompute`, `samplers.segment_sampling`,
-dispatch `sampling: segment` in `trajectory_dataset.py`).
+  It needs the data's time structure (shuffled columns break it) and paired data. Pure segment sampling
+  (`sampling=segment`, the QP gets only the best segments) selects well too but tracks 2-3 cm worse:
+  a few passes lack the diversity the QP needs.
+- The evidence weighting with forgetting hurt at friction changes (posterior inverted ~0.5 s).
 
-    controller.path_sampling.sampling=segment
-    ++controller.path_sampling.segment_length=40   # columns per segment
-    controller.num_traj=240                        # = k * segment_length
+## Practical
 
-- Set `OPENBLAS_NUM_THREADS=1`; otherwise the batched small solves oversubscribe threads (10x slower).
-- Segment length is in columns: 40 columns = 4 s at 10 Hz, but 0.8 s at 50 Hz. Lower bound from the
-  fundamental lemma: m * T_ini + n columns; upper bound: conditions constant within a segment.
-- Fewer/longer segments separate more but get fragile at mu=0.5 (5 s x 2 failed there).
-- The evidence weighting (forgetting factor) hurt in simulation at friction changes: the posterior
-  is inverted for ~0.5 s after a change. Segment sampling has no memory.
-
-## Offline checks that need no vehicle
-
-`evaluation/exploratory/segment_sampling/offline/` in the multisurface-racing repo (paths and rates are
-hard-coded for the sim data; the folder's README indexes all diagnostics and results):
-- `offline_tuning.py`: share of the selected columns from the matching dataset in corners. Predicted
-  the closed-loop ranking of the friction separation in simulation.
-- `offline_qp_replay.py`: runs the real controller on recorded windows. Does **not** predict
-  robustness at low friction (failures only appear in closed loop).
-- Run the first one on lab data with paired recordings before any hardware run; if the matching share
-  is ~50% in corners, the data is the problem, not the controller.
+- Batch runs: `OPENBLAS_NUM_THREADS=1` (segment code: 10x slower otherwise).
+- `controller.solver_options` passes OSQP settings through (eps 1e-4, no polish: ~10% faster, for
+  screening).
+- Sim-side switches (multisurface-racing `DPC.py`): `DPC_ORACLE`, `DPC_ABORT_ERROR`, `DPC_MAX_TIME`,
+  `DPC_NO_LIDAR`, and the planned trajectory is logged (`pred_xy`).
 
 ## Outlook: gamma-DDPC (not tested)
 
-The "false promise" is a known property of regularized DeePC: g is chosen jointly with the tracking
-objective, so the prediction bends toward what makes the reference cheap. gamma-DDPC (Breschi, Chiuso,
-Formentin) and the projection regularizer ||(I - Pi) g||^2 (Doerfler, Coulson, Markovsky) fix the part
-of the predictor that the initial window determines, which removes the false promise. But with pooled
-mixed-friction data an honest least-squares predictor averages the frictions instead of selecting one,
-and the QP's implicit selection disappears. So it needs a pure pool (route 2 above). It is derived for
-LTI systems; for the vehicle it would run on the locally sampled data, recomputed each step, and needs
-at least (T_ini + N)(m + p) columns. References to verify.
+The false promise is a known property of regularized DeePC (g chosen jointly with the tracking objective).
+gamma-DDPC (Breschi, Chiuso, Formentin) or the projection regularizer ||(I - Pi) g||^2 (Doerfler, Coulson,
+Markovsky) remove it, but with mixed-friction data they average instead of select, so they need a pure
+pool, e.g. from the gated sampling. References to verify.

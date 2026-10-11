@@ -53,6 +53,8 @@ class DPC(PredictiveController):
             solver_kwargs={
                 # Start OSQP from the previous step's solution (cvxpy's solve() defaults to False).
                 "warm_start": True,
+                # e.g. controller.solver_options={eps_abs: 1e-4, eps_rel: 1e-4, polish: false}
+                **self.config.controller.get("solver_options", {}),
                 #"solver": "CPLEX",
                 #"warm_start": False,
                 #"ignore_dpp": True,

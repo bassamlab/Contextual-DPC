@@ -715,7 +715,7 @@ def segment_precompute(
     num_inputs: int,
     *,
     segment_length: int = 25,
-    ridge: float = 0.1,
+    ridge: float = 0.01,
 ) -> Dict[str, Any]:
     """
     Offline part of segment sampling. Segment j holds the `segment_length` consecutive columns starting at j; it is
@@ -740,7 +740,7 @@ def segment_precompute(
     P, q = K_inv[:, :G, :G], K_inv[:, :G, G]
     M = A @ P @ A.transpose(0, 2, 1) - np.eye(H.shape[0])
     b = np.einsum("srg,sg->sr", A, q)
-    return {"starts": starts, "M": M, "b": b, "segment_length": G, "num_columns": H.shape[1]}
+    return {"starts": starts, "M": M, "b": b, "segment_length": G, "num_columns": H.shape[1], "breaks": breaks}
 
 
 def segment_sampling(
