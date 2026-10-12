@@ -211,7 +211,8 @@ class DPC(PredictiveController):
         ctrl = self.config.controller
         trajectory_weight_penalty = self.lambda_g_param
         output_slack_penalty = self.lambda_sigma_param
-        input_slack_penalty = self.lambda_sigma_param
+        # Optional separate penalty for the past-input slack (controller.lambda_sigma_u); defaults to lambda_sigma.
+        input_slack_penalty = ctrl.get("lambda_sigma_u", None) or self.lambda_sigma_param
 
         objective += (
                 trajectory_weight_penalty
@@ -223,8 +224,11 @@ class DPC(PredictiveController):
             cvxpy.vec(self.output_slack_past),
             np.diag(np.ones(self.output_dim * ctrl.initialization_horizon)),
         )
+        # Optional relative weight per input (controller.input_slack_weights, e.g. [throttle, steering]); default all 1.
+        # cvxpy.vec stacks column-wise: [u1(0), u2(0), u1(1), ...], so the weights repeat per time step.
+        input_slack_weights = np.asarray(ctrl.get("input_slack_weights", None) or np.ones(ctrl.num_inputs), dtype=float)
         objective += ctrl.num_traj * input_slack_penalty * cvxpy.quad_form(
-            cvxpy.vec(self.input_slack_past), np.diag(np.ones(ctrl.num_inputs * ctrl.initialization_horizon))
+            cvxpy.vec(self.input_slack_past), np.diag(np.tile(input_slack_weights, ctrl.initialization_horizon))
         )
         # Penalize change from last initial input to first future input
         last_initial_input = self.initial_inputs[:, -1]
