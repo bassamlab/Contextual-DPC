@@ -716,6 +716,7 @@ def segment_precompute(
     *,
     segment_length: int = 25,
     ridge: float = 0.01,
+    stride: int = 1,
 ) -> Dict[str, Any]:
     """
     Offline part of segment sampling. Segment j holds the `segment_length` consecutive columns starting at j; it is
@@ -727,7 +728,9 @@ def segment_precompute(
     G = segment_length
     H = np.vstack([input_matrix_past, output_matrix_past])
     U, m = input_matrix_past, num_inputs
-    contiguous = np.all(np.isclose(U[m:, :-1], U[:-m, 1:], atol=1e-8, rtol=0), axis=0)  # pair (j, j+1)
+    # pair (j, j+1) is contiguous if column j+1 is column j shifted by `stride` samples (the Hankel stride)
+    shift = m * stride
+    contiguous = np.all(np.isclose(U[shift:, :-1], U[:-shift, 1:], atol=1e-8, rtol=0), axis=0)
     breaks = np.concatenate([[0], np.cumsum(~contiguous)])
     starts = np.arange(H.shape[1] - G + 1)
     starts = starts[breaks[starts + G - 1] == breaks[starts]]  # no break inside the segment

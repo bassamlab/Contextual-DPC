@@ -367,6 +367,7 @@ class TrajectoryDataset:
                 self._segment_cache = segment_precompute(
                     reduced_input_matrix_past, reduced_output_matrix_past, ctrl.num_inputs,
                     segment_length=int(pconf.get("segment_length", 25)), ridge=float(pconf.get("segment_ridge", 0.01)),
+                    stride=int(ctrl.get("preprocess", {}).get("stride", 1)),
                 )
             selected_indices = segment_sampling(self._segment_cache, initial_inputs, initial_outputs,
                                                 selected_trajectory_count)
@@ -397,6 +398,7 @@ class TrajectoryDataset:
                     self._segment_cache = segment_precompute(
                         reduced_input_matrix_past, reduced_output_matrix_past, ctrl.num_inputs,
                         segment_length=int(pconf.get("segment_length", 25)), ridge=float(pconf.get("segment_ridge", 0.01)),
+                        stride=int(ctrl.get("preprocess", {}).get("stride", 1)),
                     )
                 best = segment_sampling(self._segment_cache, initial_inputs, initial_outputs, 1)[0]
                 cols = np.arange(self._segment_cache["num_columns"])
