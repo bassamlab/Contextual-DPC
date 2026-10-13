@@ -394,6 +394,7 @@ def _euclidean_distance_weighted(
     output_weight_matrix: Optional[NDArray[np.float64]] = None,
     *,
     debug: bool = False,
+    future_weight: float = 1.0,
 ) -> NDArray[np.float64]:
     """
     Default distance calculation used by both contextual and path sampling.
@@ -507,7 +508,9 @@ def _euclidean_distance_weighted(
     dists_past = (dists_past - np.mean(dists_past)) / (np.std(dists_past) + eps)
     dists_future = (dists_future - np.mean(dists_future)) / (np.std(dists_future) + eps)
 
-    dists = dists_past + dists_future
+    # future_weight: weight of the future-vs-reference part relative to the past-vs-initial part (1 = equal; 0 = select
+    # by the fit to the current initial window only)
+    dists = dists_past + future_weight * dists_future
 
     log.debug(
         "_default_stacked_distance: N=%d mean=%.4f std=%.4f min=%.4f max=%.4f",
@@ -793,6 +796,8 @@ def contextual_sampling(
     debug: bool = False,
     outdir: Optional[str] = None,
     viz_once: bool = False,
+    temperature: float = 1.0,
+    future_weight: float = 1.0,
 ) -> NDArray[np.int_]:
     """
     Contextual sampling selects the num_samples columns with smallest distances
@@ -808,7 +813,8 @@ def contextual_sampling(
         raise ValueError("num_samples cannot exceed available columns.")
 
     # Use provided distance function else default stacked distance
-    distance_callable = distance_func if distance_func is not None else _euclidean_distance_weighted
+    distance_callable = distance_func if distance_func is not None else (
+        lambda *a, **k: _euclidean_distance_weighted(*a, future_weight=future_weight, **k))
     dists = distance_callable(
         input_matrix_past,
         input_matrix_future,
@@ -823,8 +829,8 @@ def contextual_sampling(
         debug=debug,
     )
 
-    temperature = 1.0
-    probabilities = np.exp(-dists / (temperature + 1e-12))
+    # temperature (controller.path_sampling.temperature): lower = draw more strictly from the closest columns
+    probabilities = np.exp(-(dists - np.min(dists)) / (temperature + 1e-12))
     if column_weights is not None:  # e.g. evidence weight of each column's dataset (evidence_weights)
         probabilities = probabilities * column_weights
     probabilities /= np.sum(probabilities)

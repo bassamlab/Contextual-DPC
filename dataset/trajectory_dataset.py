@@ -425,6 +425,8 @@ class TrajectoryDataset:
                 debug=debug,
                 outdir=outdir,
                 viz_once=viz_once,
+                temperature=float(pconf.get("temperature", 1.0)) if pconf is not None else 1.0,
+                future_weight=float(pconf.get("future_weight", 1.0)) if pconf is not None else 1.0,
             )
         elif method_lower in ("path", "path-distance"):
             if initial_outputs is None or reference_future is None:
