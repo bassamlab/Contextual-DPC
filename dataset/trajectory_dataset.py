@@ -406,8 +406,10 @@ class TrajectoryDataset:
                 admissible = ((breaks[cols] == breaks[best]) & (np.abs(cols - best) <= gate)).astype(float)
                 column_weights = admissible if column_weights is None else column_weights * admissible
             oracle = getattr(self, "oracle_label", None)  # diagnostic: only the dataset of the true condition
+            if oracle is None and pconf is not None:  # or fixed labels, e.g. ++controller.path_sampling.oracle_labels=[7,8]
+                oracle = pconf.get("oracle_labels", None)
             if oracle is not None:
-                mask = (np.asarray(self.dataset_labels) == oracle).astype(float)
+                mask = np.isin(np.asarray(self.dataset_labels), np.atleast_1d(np.asarray(oracle))).astype(float)
                 column_weights = mask if column_weights is None else column_weights * mask
             selected_indices = contextual_sampling(
                 reduced_input_matrix_past,
