@@ -1,0 +1,11 @@
+# Controller of the multisurface paper's simulation (multisurface-racing-with-dpc, evaluation/02_tracking/run_eval.sh):
+# fullscale_controller with the setting tuned for pooled tracking (lambda_g 5, lambda_sigma 50, speed weight 300).
+# Use with: +experiment=vehicle_dpc_eval_multisurface controller=multisurface_sim
+defaults:
+  - fullscale_controller@_here_
+  - _self_
+
+lambda_g: 5
+lambda_sigma: 50
+q_k: [[10.1, 0, 0, 0], [0, 10.1, 0, 0], [0, 0, 300, 0], [0, 0, 0, 20.1]]
+q_fk: [[10.1, 0, 0, 0], [0, 10.1, 0, 0], [0, 0, 300, 0], [0, 0, 0, 20.1]]
