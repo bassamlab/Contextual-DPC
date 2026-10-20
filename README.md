@@ -1,5 +1,24 @@
 # Trajectory-Following Controllers for Autonomous Vehicles
 
+## Multisurface racing with DPC
+
+This branch is the DPC code of "Data-Driven Predictive Control for Autonomous Racing under Varying Friction" (Beerwerth,
+Tischbein, Alrifaee): a DPC on pooled data recorded at different friction levels, with contextual sampling of the trajectory
+columns and an optional slack on the past inputs (used on the vehicles). The paper's experiments, data, results and figures are
+in [multisurface-racing-with-dpc](https://github.com/BeerwerthJulius2/multisurface-racing-with-dpc), which includes this branch as
+the submodule `external/dpc`; its README describes how to reproduce each figure and table. The simulation setting is the
+controller config `multisurface_sim` (`+experiment=vehicle_dpc_eval_multisurface controller=multisurface_sim`); the vehicle
+experiments ran this code inside a ROS2 node of the CPM Lab.
+
+```
+@unpublished{beerwerth2026datadriven,
+  title={Data-Driven Predictive Control for Autonomous Racing under Varying Friction},
+  author={Beerwerth, Julius and Tischbein, Julius and Alrifaee, Bassam},
+  note={Manuscript in preparation},
+  year={2026}
+}
+```
+
 Research code for data-driven trajectory-following controllers in simulation. The repository is designed for:
 - Reproducible experiments
 - Easy onboarding for new students
