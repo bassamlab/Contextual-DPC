@@ -1,6 +1,16 @@
 # Trajectory-Following Controllers for Autonomous Vehicles and Quadrotors
 
-This repository contains research code for data-driven trajectory-following controllers in simulation. It is designed to support reproducible experiments, easy onboarding for new students, and modular integration with simulation environments like [F1TENTH Gym](https://github.com/f1tenth/f1tenth_gym) and [gym-pybullet-drones](https://github.com/utiasDSL/gym-pybullet-drones).
+This is the code for the ECC 2026 paper *Less is More: Contextual Sampling for Nonlinear Data-Driven Predictive Control* ([IEEE Xplore](https://ieeexplore.ieee.org/document/11625380), [project page](https://bassamlab.github.io/DeePC-Contextual-Sampling/)). The experiments run in [F1TENTH Gym](https://github.com/f1tenth/f1tenth_gym) and [gym-pybullet-drones](https://github.com/utiasDSL/gym-pybullet-drones). If you use this work, please cite:
+
+```bibtex
+@inproceedings{beerwerth2026less,
+  title     = {Less is More: Contextual Sampling for Nonlinear Data-Driven Predictive Control},
+  author    = {Beerwerth, Julius and Alrifaee, Bassam},
+  booktitle = {2026 European Control Conference (ECC)},
+  year      = {2026},
+  url       = {https://ieeexplore.ieee.org/document/11625380}
+}
+```
 
 ---
 
